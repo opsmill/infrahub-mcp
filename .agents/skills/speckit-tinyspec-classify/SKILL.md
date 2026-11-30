@@ -5,6 +5,9 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Quratulain-bilal
   source: tinyspec:commands/speckit.tinyspec.classify.md
+  version: 1.0.0
+user-invocable: true
+disable-model-invocation: false
 ---
 
 # Classify Task Complexity
