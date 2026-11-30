@@ -5,6 +5,9 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: github-spec-kit
   source: reconcile-opsmill:commands/speckit.reconcile.run.md
+  version: 1.1.0
+user-invocable: true
+disable-model-invocation: false
 ---
 
 Act as the **Chief Software Architect** and **Implementation Auditor**.
