@@ -10,8 +10,8 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.connection import get_client
+from infrahub_mcp.errors import raise_tool_error
 from infrahub_mcp.traversal import NodeResolutionError, run_find_paths, run_find_reachable
-from infrahub_mcp.utils import _log_and_raise_error
 
 mcp: FastMCP = FastMCP(name="Infrahub Traversal")
 
@@ -31,11 +31,11 @@ async def _run_traversal(ctx: Context, coro: Coroutine[Any, Any, dict[str, Any]]
     try:
         result = await coro
     except VersionNotSupportedError as exc:
-        await _log_and_raise_error(ctx=ctx, error=str(exc), remediation=_VERSION_REMEDIATION)
+        await raise_tool_error(ctx=ctx, error=str(exc), remediation=_VERSION_REMEDIATION)
     except NodeResolutionError as exc:
-        await _log_and_raise_error(ctx=ctx, error=str(exc), remediation=_RESOLUTION_REMEDIATION)
+        await raise_tool_error(ctx=ctx, error=str(exc), remediation=_RESOLUTION_REMEDIATION)
     except GraphQLError as exc:
-        await _log_and_raise_error(ctx=ctx, error=str(exc), remediation=_TRAVERSAL_ERROR_REMEDIATION)
+        await raise_tool_error(ctx=ctx, error=str(exc), remediation=_TRAVERSAL_ERROR_REMEDIATION)
     return toon.encode(result)
 
 

@@ -1,0 +1,143 @@
+"""Error mapping shared by the tools and resources.
+
+This module turns failures into the error texts clients receive:
+
+- ``format_error`` and ``raise_tool_error`` build tool errors with an optional remediation hint.
+- ``kind_not_found`` and ``resolve_kind_schema`` handle an unknown schema kind the same way everywhere.
+- ``check_graphql_document`` holds the GraphQL document policy of ``query_graphql`` and ``mutate_graphql``.
+"""
+
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
+
+from fastmcp import Context
+from fastmcp.exceptions import ToolError
+from graphql import OperationType
+from graphql import parse as gql_parse
+from graphql.error import GraphQLSyntaxError
+from infrahub_sdk.exceptions import SchemaNotFoundError
+
+from infrahub_mcp.schema import get_valid_kinds_summary
+
+if TYPE_CHECKING:
+    from infrahub_sdk.client import InfrahubClient
+    from infrahub_sdk.schema import MainSchemaTypesAPI
+
+DEFAULT_KIND_NEXT_STEP = "Call get_schema() for details on any kind."
+
+# Infrahub built-in mutations that operate independently of the target branch and
+# would escape session-branch isolation: branch management can merge into / delete the
+# default branch outside the propose_changes review gate; schema mutations alter the
+# instance globally. Names confirmed against infrahub-sdk; update if the SDK adds more.
+_BLOCKED_MUTATIONS = frozenset(
+    {
+        "BranchCreate",
+        "BranchDelete",
+        "BranchMerge",
+        "BranchRebase",
+        "BranchUpdate",
+        "BranchValidate",
+        "SchemaDropdownAdd",
+        "SchemaDropdownRemove",
+        "SchemaEnumAdd",
+        "SchemaEnumRemove",
+    }
+)
+
+
+def format_error(error: str | Exception, remediation: str | None = None) -> str:
+    """Return the error text, followed by ``Remediation: <remediation>`` when a remediation is given."""
+    msg = str(error) if isinstance(error, Exception) else error
+    if remediation:
+        msg = f"{msg}\n\nRemediation: {remediation}"
+    return msg
+
+
+async def raise_tool_error(ctx: Context, error: str | Exception, remediation: str | None = None) -> NoReturn:
+    """Send the error text to the client log, then raise a ``ToolError`` with the remediation hint."""
+    msg = str(error) if isinstance(error, Exception) else error
+    await ctx.error(message=msg)
+    raise ToolError(format_error(msg, remediation))
+
+
+async def kind_not_found(
+    client: "InfrahubClient",
+    kind: str,
+    branch: str | None,
+    *,
+    next_step: str = DEFAULT_KIND_NEXT_STEP,
+) -> tuple[str, str]:
+    """Return the ``(error, remediation)`` pair for an unknown kind, listing the valid kinds."""
+    valid = await get_valid_kinds_summary(client, branch=branch)
+    return f"Schema not found for kind: {kind}.", f"{valid}\n{next_step}"
+
+
+async def resolve_kind_schema(
+    ctx: Context, client: "InfrahubClient", kind: str, branch: str | None
+) -> "MainSchemaTypesAPI":
+    """Return the schema of ``kind``, or raise the kind-not-found tool error."""
+    try:
+        return await client.schema.get(kind=kind, branch=branch)
+    except SchemaNotFoundError:
+        await raise_tool_error(ctx, *await kind_not_found(client, kind, branch))
+
+
+def _collect_field_names(node: Any) -> Iterator[str]:
+    """Yield every field name reachable from a node's selection set.
+
+    Recurses through inline fragments and nested selections so a privileged field
+    cannot hide inside ``... on Mutation { ... }``. Named fragment definitions are
+    scanned separately as top-level document definitions.
+    """
+    selection_set = getattr(node, "selection_set", None)
+    if selection_set is None:
+        return
+    for selection in selection_set.selections:
+        if getattr(selection, "kind", "") == "field":
+            yield selection.name.value
+        yield from _collect_field_names(selection)
+
+
+def check_graphql_document(query: str, *, allow: Literal["query", "mutation"]) -> None:
+    """Reject a GraphQL document that the calling tool does not accept.
+
+    - ``allow="query"`` (``query_graphql``): rejects invalid syntax and any mutation operation.
+    - ``allow="mutation"`` (``mutate_graphql``): rejects invalid syntax, any non-mutation
+      operation, and branch- and schema-management mutations. Those bypass session-branch
+      isolation and the human-review gate: branch changes go through ``reset_session_branch``
+      and merges through ``propose_changes``. Field names are inspected recursively (inline
+      fragments, fragment definitions) so a blocked mutation cannot be smuggled in via
+      ``... on Mutation { ... }``.
+
+    Raises:
+        ToolError: When the document is not accepted.
+    """
+    try:
+        document = gql_parse(query)
+    except GraphQLSyntaxError as exc:
+        if allow == "query":
+            msg = f"Invalid GraphQL syntax: {exc}"
+        else:
+            msg = f"Invalid GraphQL syntax: {exc}. Fix the mutation and retry; read infrahub://graphql-schema for the SDL."
+        raise ToolError(msg) from exc
+
+    if allow == "query":
+        for definition in document.definitions:
+            if getattr(definition, "operation", None) == OperationType.MUTATION:
+                msg = "Mutations are not allowed in query_graphql. Use mutate_graphql instead."
+                raise ToolError(msg)
+        return
+
+    for definition in document.definitions:
+        operation = getattr(definition, "operation", None)
+        if operation is not None and operation != OperationType.MUTATION:
+            msg = "mutate_graphql only accepts GraphQL mutations; use query_graphql for reads."
+            raise ToolError(msg)
+        for name in _collect_field_names(definition):
+            if name in _BLOCKED_MUTATIONS:
+                msg = (
+                    f"Mutation '{name}' is not allowed via mutate_graphql. Branch and schema "
+                    "management bypass session-branch isolation and the review gate. Use "
+                    "reset_session_branch for branch changes and propose_changes to merge."
+                )
+                raise ToolError(msg)

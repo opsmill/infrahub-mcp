@@ -1,22 +1,11 @@
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any
 
-from fastmcp import Context
-from fastmcp.exceptions import ToolError
 from infrahub_sdk.exceptions import Error as SdkError
 from infrahub_sdk.exceptions import NodeNotFoundError
 from infrahub_sdk.node import Attribute, InfrahubNode, RelatedNode, RelationshipManager
 
 CURRENT_DIRECTORY = Path(__file__).parent.resolve()
-
-
-async def _log_and_raise_error(ctx: Context, error: str | Exception, remediation: str | None = None) -> NoReturn:
-    """Log an error and raise ToolError with remediation hint."""
-    msg = str(error) if isinstance(error, Exception) else error
-    await ctx.error(message=msg)
-    if remediation:
-        msg = f"{msg}\n\nRemediation: {remediation}"
-    raise ToolError(msg)
 
 
 def get_node_label(node: InfrahubNode, *, include_kind: bool = True) -> str:

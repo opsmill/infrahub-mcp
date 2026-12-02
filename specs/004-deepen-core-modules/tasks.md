@@ -156,7 +156,7 @@
 
 **Independent test**: `uv run pytest tests/unit/test_errors.py` passes. The tests cover the error texts in a table, the kind-not-found pair, and the document policy for both `allow` values.
 
-- [ ] T025 [US4] Create `src/infrahub_mcp/errors.py`:
+- [X] T025 [US4] Create `src/infrahub_mcp/errors.py`:
   - **`format_error(error, remediation=None)`**.
   - **`raise_tool_error(ctx, error, remediation=None)`**: the same behaviour as `utils._log_and_raise_error`. It calls `await ctx.error(message=<error text>)`, then raises `ToolError(format_error(...))`.
   - **`DEFAULT_KIND_NEXT_STEP = "Call get_schema() for details on any kind."`**.
@@ -166,27 +166,27 @@
     - Move `_BLOCKED_MUTATIONS`, `_collect_field_names` and `_assert_no_privileged_mutations` from `src/infrahub_mcp/tools/write.py` for `allow="mutation"`.
     - Move the parse and mutation check from `src/infrahub_mcp/tools/gql.py`, lines 51–60, for `allow="query"`.
     - Keep each mode's current error texts exactly.
-- [ ] T026 [US4] Replace the kind-not-found blocks:
+- [X] T026 [US4] Replace the kind-not-found blocks:
   - In `src/infrahub_mcp/tools/write.py` (`node_upsert`, `node_delete`) and `src/infrahub_mcp/tools/nodes.py` (`get_nodes`, `search_nodes`), use `resolve_kind_schema`.
   - In `src/infrahub_mcp/tools/schema.py`, keep the `get_schema_detail` call and, on `SchemaNotFoundError`, call `raise_tool_error(ctx, *await kind_not_found(client, kind, branch, next_step="Call get_schema() for the full catalog, or get_schema(kind='<kind>') for details."))`.
-- [ ] T027 [US4] Replace every `_log_and_raise_error` call and import with `raise_tool_error` from `infrahub_mcp.errors`, in:
+- [X] T027 [US4] Replace every `_log_and_raise_error` call and import with `raise_tool_error` from `infrahub_mcp.errors`, in:
   - `src/infrahub_mcp/tools/write.py`, `nodes.py`, `gql.py`, `traversal.py` and `schema.py`.
   - `src/infrahub_mcp/session_branch.py`.
 
   Then delete `_log_and_raise_error` from `src/infrahub_mcp/utils.py`.
-- [ ] T028 [US4] Use the document policy in both tools:
+- [X] T028 [US4] Use the document policy in both tools:
   - `src/infrahub_mcp/tools/gql.py` calls `check_graphql_document(query, allow="query")`.
   - `src/infrahub_mcp/tools/write.py` (`mutate_graphql`) calls `check_graphql_document(query, allow="mutation")`.
   - Remove the `graphql` imports from both files.
-- [ ] T029 [US4] In `src/infrahub_mcp/resources/schema.py` (`schema_kind_detail`), on `SchemaNotFoundError`, raise `ResourceError(format_error(*await kind_not_found(client, kind, None, next_step="Read infrahub://schema to list valid kind names.")))` (FR-012).
-- [ ] T030 [US4] Write `tests/unit/test_errors.py`:
+- [X] T029 [US4] In `src/infrahub_mcp/resources/schema.py` (`schema_kind_detail`), on `SchemaNotFoundError`, raise `ResourceError(format_error(*await kind_not_found(client, kind, None, next_step="Read infrahub://schema to list valid kind names.")))` (FR-012).
+- [X] T030 [US4] Write `tests/unit/test_errors.py`:
   - `format_error` with and without a remediation.
   - `raise_tool_error` calls `ctx.error` once, with the error text only.
   - `kind_not_found` returns a pair that lists the sorted valid kinds.
   - `check_graphql_document` for syntax errors, a mutation in query mode, a query in mutation mode, a blocked mutation inside an inline fragment, and a valid document in each mode.
   - Move the `_assert_no_privileged_mutations` tests from `tests/unit/test_write_graphql.py` here.
   - Add a resource test: reading `infrahub://schema/Unknown` gives an error that contains "Valid kinds:".
-- [ ] T031 [US4] Check SC-005:
+- [X] T031 [US4] Check SC-005:
   - Run the greps from `quickstart.md`: "Schema not found for kind" has 1 hit and `gql_parse(` has 1 hit, both in `errors.py`.
   - Run the phase gate, then commit with the message "refactor: error mapping module for kind resolution, tool errors and GraphQL document policy".
 

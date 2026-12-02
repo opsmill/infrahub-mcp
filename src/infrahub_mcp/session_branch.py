@@ -26,7 +26,7 @@ from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError
 from infrahub_mcp.auth import get_caller_identity, get_user_from_token
 from infrahub_mcp.connection import get_client
 from infrahub_mcp.context import AppContext, get_app_context
-from infrahub_mcp.utils import _log_and_raise_error
+from infrahub_mcp.errors import raise_tool_error
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -454,7 +454,7 @@ async def recover_after_write_error(ctx: Context, exc: GraphQLError) -> None:
     detail = await _clear_if_session_branch_stale(ctx)
     if detail is None:
         return
-    await _log_and_raise_error(
+    await raise_tool_error(
         ctx=ctx,
         error=f"Session branch {detail}; it was cleared during the write.",
         remediation="Retry the operation — a fresh session branch will be created automatically.",
@@ -487,7 +487,7 @@ async def reset_or_switch_session_branch(ctx: Context, branch: str | None) -> di
         try:
             assert_writable_branch(branch, default_branch=default_branch)
         except ValueError as exc:
-            await _log_and_raise_error(ctx=ctx, error=str(exc))
+            await raise_tool_error(ctx=ctx, error=str(exc))
 
         client = get_client(ctx)
         created = False
@@ -495,7 +495,7 @@ async def reset_or_switch_session_branch(ctx: Context, branch: str | None) -> di
             existing = await client.branch.get(branch_name=branch)
         except BranchNotFoundError:
             if not branch_name_conforms(branch, app_ctx.config.branch_pattern):
-                await _log_and_raise_error(
+                await raise_tool_error(
                     ctx=ctx,
                     error=f"Branch {branch!r} does not exist and does not match the configured "
                     f"branch pattern {app_ctx.config.branch_pattern!r}.",
@@ -506,7 +506,7 @@ async def reset_or_switch_session_branch(ctx: Context, branch: str | None) -> di
             try:
                 await client.branch.create(branch_name=branch, sync_with_git=False, wait_until_completion=True)
             except GraphQLError as exc:
-                await _log_and_raise_error(
+                await raise_tool_error(
                     ctx=ctx,
                     error=f"Failed to create branch {branch!r}: {exc}",
                     remediation="Choose a different name, or omit 'branch' to auto-create a session branch.",
@@ -516,13 +516,13 @@ async def reset_or_switch_session_branch(ctx: Context, branch: str | None) -> di
             # Resolve is_default on the actual branch — robust against case/alias
             # variants that a name-only compare in assert_writable_branch would miss.
             if existing.is_default:
-                await _log_and_raise_error(
+                await raise_tool_error(
                     ctx=ctx,
                     error=f"Branch {branch!r} resolves to the instance default branch; writes to it are not allowed.",
                     remediation="Use the session branch or a feature branch; merge via propose_changes.",
                 )
             if existing.status in _UNWRITABLE_STATUSES:
-                await _log_and_raise_error(
+                await raise_tool_error(
                     ctx=ctx,
                     error=f"Branch {branch!r} is read-only (status {existing.status.value}); "
                     "cannot target it for writes.",

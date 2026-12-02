@@ -8,6 +8,7 @@ from fastmcp.exceptions import ResourceError
 from infrahub_sdk.exceptions import BranchNotFoundError, SchemaNotFoundError
 
 from infrahub_mcp.connection import get_client, get_config
+from infrahub_mcp.errors import format_error, kind_not_found
 from infrahub_mcp.schema import get_schema_catalog, get_schema_detail
 
 mcp: FastMCP = FastMCP(name="Infrahub Schema Resources")
@@ -58,8 +59,10 @@ async def schema_kind_detail(kind: str, ctx: Context) -> str:
     try:
         payload = await get_schema_detail(client, kind=kind, expand_peers=config.schema_expand_peers)
     except SchemaNotFoundError as exc:
-        msg = f"Schema not found for kind '{kind}'. Read infrahub://schema to list valid kind names."
-        raise ResourceError(msg) from exc
+        error, remediation = await kind_not_found(
+            client, kind, None, next_step="Read infrahub://schema to list valid kind names."
+        )
+        raise ResourceError(format_error(error, remediation)) from exc
 
     return toon.encode(payload)
 

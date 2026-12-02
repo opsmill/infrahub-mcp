@@ -4,15 +4,16 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 import toon
 from fastmcp import Context, FastMCP
-from infrahub_sdk.exceptions import GraphQLError, SchemaNotFoundError
+from infrahub_sdk.exceptions import GraphQLError
 from infrahub_sdk.schema import MainSchemaTypesAPI
 from infrahub_sdk.types import Order
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.connection import get_client
-from infrahub_mcp.schema import get_filter_list, get_valid_kinds_summary
-from infrahub_mcp.utils import _log_and_raise_error, convert_node_to_dict, get_node_label
+from infrahub_mcp.errors import raise_tool_error, resolve_kind_schema
+from infrahub_mcp.schema import get_filter_list
+from infrahub_mcp.utils import convert_node_to_dict, get_node_label
 
 if TYPE_CHECKING:
     from infrahub_sdk.client import InfrahubClient
@@ -104,11 +105,11 @@ async def _validate_filters(  # noqa: PLR0913, PLR0917
         filters: Filter dict provided by the caller.
 
     Raises:
-        RuntimeError: Via ``_log_and_raise_error`` when unknown filter keys are found.
+        RuntimeError: Via ``raise_tool_error`` when unknown filter keys are found.
     """
     reserved = set(filters) & _RESERVED_FILTER_KEYS
     if reserved:
-        await _log_and_raise_error(
+        await raise_tool_error(
             ctx=ctx,
             error=f"Filters contain reserved key(s): {sorted(reserved)}.",
             remediation=(f"Remove reserved key(s) and check infrahub://schema/{kind} for valid filter names."),
@@ -119,7 +120,7 @@ async def _validate_filters(  # noqa: PLR0913, PLR0917
     invalid_keys = set(filters.keys()) - valid_filters - _RESERVED_FILTER_KEYS
     if invalid_keys:
         sorted_valid = ", ".join(sorted(valid_filters))
-        await _log_and_raise_error(
+        await raise_tool_error(
             ctx=ctx,
             error=f"Invalid filter(s) for {kind}: {sorted(invalid_keys)}.",
             remediation=(
@@ -218,7 +219,7 @@ async def get_nodes(  # pylint: disable=too-many-arguments,too-many-positional-a
         ``offset`` / ``limit`` for context.
 
     Raises:
-        RuntimeError: Via ``_log_and_raise_error`` when the schema is not found or the query fails.
+        RuntimeError: Via ``raise_tool_error`` when the schema is not found or the query fails.
     """
     client = get_client(ctx)
     req_id = ctx.request_id
@@ -227,15 +228,7 @@ async def get_nodes(  # pylint: disable=too-many-arguments,too-many-positional-a
         f"filter_keys={sorted(filters) if filters else []}, limit={limit}, offset={offset}"
     )
 
-    try:
-        schema = await client.schema.get(kind=kind, branch=branch)
-    except SchemaNotFoundError:
-        valid = await get_valid_kinds_summary(client, branch=branch)
-        await _log_and_raise_error(
-            ctx=ctx,
-            error=f"Schema not found for kind: {kind}.",
-            remediation=f"{valid}\nCall get_schema() for details on any kind.",
-        )
+    schema = await resolve_kind_schema(ctx, client, kind, branch)
 
     if filters:
         await _validate_filters(ctx=ctx, client=client, schema=schema, kind=kind, branch=branch, filters=filters)
@@ -252,7 +245,7 @@ async def get_nodes(  # pylint: disable=too-many-arguments,too-many-positional-a
             client, schema, branch, filters, partial_match, include_attributes, sdk_limit, sdk_offset
         )
     except GraphQLError as exc:
-        await _log_and_raise_error(
+        await raise_tool_error(
             ctx=ctx,
             error=exc,
             remediation=f"Check the provided filters against infrahub://schema/{kind}.",
@@ -341,27 +334,19 @@ async def search_nodes(
         A list of matching node labels (``display_label`` / HFID / UUID).
 
     Raises:
-        RuntimeError: Via ``_log_and_raise_error`` when the schema is not found or the query fails.
+        RuntimeError: Via ``raise_tool_error`` when the schema is not found or the query fails.
     """
     client = get_client(ctx)
     req_id = ctx.request_id
     query = query.strip()
     if not query:
-        await _log_and_raise_error(
+        await raise_tool_error(
             ctx=ctx,
             error="Search query must not be blank after stripping whitespace.",
         )
     await ctx.info(f"Searching {kind} nodes: request_id={req_id!r}, branch={branch!r}, query_len={len(query)}")
 
-    try:
-        schema = await client.schema.get(kind=kind, branch=branch)
-    except SchemaNotFoundError:
-        valid = await get_valid_kinds_summary(client, branch=branch)
-        await _log_and_raise_error(
-            ctx=ctx,
-            error=f"Schema not found for kind: {kind}.",
-            remediation=f"{valid}\nCall get_schema() for details on any kind.",
-        )
+    schema = await resolve_kind_schema(ctx, client, kind, branch)
 
     try:
         nodes = await client.filters(
@@ -374,7 +359,7 @@ async def search_nodes(
             limit=limit,
         )
     except GraphQLError as exc:
-        await _log_and_raise_error(ctx=ctx, error=exc)
+        await raise_tool_error(ctx=ctx, error=exc)
 
     results: list[str] = [get_node_label(obj, include_kind=True) for obj in nodes[:limit]]
     await ctx.debug(f"Found {len(results)} matches in {kind}: query_len={len(query)} (request_id={req_id!r})")
