@@ -1,0 +1,153 @@
+src/infrahub_mcp/tools/schema.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 63-65,68,74
+  s_dbb8b6639ede7b::t_4b101509291ba8 79
+specs/archive/20260504-203256-schema-cache/research.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-211
+pyproject.toml
+  s_dbb8b6639ede7b::t_290a5e49f719b8 38
+specs/002-traversal-tools/spec.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 5
+dev/adr/0010-hash-validated-schema-cache.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-92
+README.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 44,46,58
+src/infrahub_mcp/config.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 69-101,141-145
+src/infrahub_mcp/tools/nodes.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 89,101-103
+  s_dbb8b6639ede7b::t_67979371ad261e 121
+dev/adr/0002-middleware-stack-ordering.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 6,21,23,27-34,36,49,54
+tests/unit/test_token_passthrough.py
+  s_dbb8b6639ede7b::t_0bb8b2eaa3c818 514
+  s_dbb8b6639ede7b::t_290a5e49f719b8 505-513,515-520
+  s_dbb8b6639ede7b::t_33470cdbe4514d 521
+dev/knowledge/architecture.md
+  s_dbb8b6639ede7b::t_98d031405e8e04 29-30,79,86-88
+  s_dbb8b6639ede7b::t_290a5e49f719b8 17-19,107-110,113-119,135-136,144-147,155-160,180-182,202-213
+specs/archive/20260504-203256-schema-cache/data-model.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-168
+tests/unit/test_schema_cache.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-32,35,37-49,51-188,190-201,204-421,423-473,475-1103,1105-2340,2342-4260,4266-4268,4270-4334
+  s_dbb8b6639ede7b::t_57933c7aacb993 34
+  s_dbb8b6639ede7b::t_26a97d79a0b05a 33,36,50,189,202-203,1104,2341,4261-4265,4269
+  s_dbb8b6639ede7b::t_7f8aef860ed3c8 422
+  s_dbb8b6639ede7b::t_5bb519f6f1fb86 474
+AGENTS.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 9-10,16,18,23-27,40-45,47-51,53,55-57,63-65,69,108-110
+specs/archive/20260504-203256-schema-cache/tasks.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-207
+src/infrahub_mcp/schema_cache.py
+  s_dbb8b6639ede7b::t_34d887a54c50e8 69-75
+  s_dbb8b6639ede7b::t_95c31fbc4de70f 1011,1138,1223
+  s_dbb8b6639ede7b::t_7f8aef860ed3c8 1275
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-53,57-68,76-1010,1012-1137,1139-1222,1224-1274,1276-1283
+  s_dbb8b6639ede7b::t_57933c7aacb993 55
+  s_dbb8b6639ede7b::t_f681b38cf91b4d 54,56
+tasks.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 4,6,13-31,35,37-45,53-57,59,66,75-81,88-147,150-159,161-180,187,191,193-281,294-311
+tests/unit/test_middleware.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 22,645-647,828-830
+dev/adr/0004-tag-based-read-only-mode.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 15,19
+specs/archive/20260504-203256-schema-cache/plan.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-115
+dev/guidelines/python.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 10,12,75-77
+src/infrahub_mcp/context.py
+  s_dbb8b6639ede7b::t_6f5243fb2ed85f 5-6,14,17-18,21,34-37
+  s_dbb8b6639ede7b::t_98d031405e8e04 27-28
+src/infrahub_mcp/keyed_locks.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-76
+tests/unit/test_schema_expand.py
+  s_dbb8b6639ede7b::t_8fa8e1fd534007 13,76,204-206,208,218,220-221,226-234,237,299
+  s_dbb8b6639ede7b::t_57933c7aacb993 247-248
+  s_dbb8b6639ede7b::t_290a5e49f719b8 5-7,16-18,49-62,64,69-75,77-78,100-101,109-110,119-120,134-135,150-155,164-165,249-298,300-317
+src/infrahub_mcp/resources/schema.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 13,31,79-86
+  s_dbb8b6639ede7b::t_bd8c2448b0dc04 56,59,62
+tests/unit/test_resources_schema.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-57
+specs/003-towncrier-release-process/tasks.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 69
+specs/002-traversal-tools/tasks.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 29,39-40,51,62,73,81
+specs/003-towncrier-release-process/spec.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 5
+.github/instructions/tooling.instructions.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 8-9
+tests/unit/test_keyed_locks.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-82
+docs/docs/references/configuration.mdx
+  s_dbb8b6639ede7b::t_290a5e49f719b8 54,62-88,173-181,213
+changelog/84.added.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1
+development/docker-compose.yml
+  s_dbb8b6639ede7b::t_290a5e49f719b8 25-29
+server.json
+  s_dbb8b6639ede7b::t_290a5e49f719b8 186-220
+tests/transport/test_server.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 150,152,177,204,282
+specs/001-infrahub-testcontainers/tasks.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 79
+src/infrahub_mcp/errors.py
+  s_dbb8b6639ede7b::t_098a7cd630ceb8 21,68,76,85,87
+tests/unit/test_errors.py
+  s_dbb8b6639ede7b::t_c25276d69fa967 111-112,227-228
+  s_dbb8b6639ede7b::t_250b9e438b8a5d 4,75-78,81,85-89,96-99,103-110,221-226
+.github/file-filters.yml
+  s_dbb8b6639ede7b::t_290a5e49f719b8 24-25
+tests/unit/test_get_nodes_pagination.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 43-44,46,66-67,69,88-89,91
+  s_dbb8b6639ede7b::t_0bb8b2eaa3c818 45,68,90
+dev/README.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 40,57
+docker-compose.yml
+  s_dbb8b6639ede7b::t_290a5e49f719b8 33-37
+.vale/styles/technical-terms.txt
+  s_dbb8b6639ede7b::t_290a5e49f719b8 70-72
+dev/guidelines/feature-completion.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-91
+src/infrahub_mcp/connection.py
+  s_dbb8b6639ede7b::t_f681b38cf91b4d 252-260
+tests/transport/_server.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 11,24-50,52-59,61-62,64-67,78,88-93,97-98,101-110
+.agents/commands/pr.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 24,28,31,35,38,42,44,56,60,63,67,70,82,86,88,92,94,98,118,130,159-168,175,179,189,194,198,202,204,209,218,223,229
+.github/instructions/python.instructions.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 7,22,24-25
+specs/archive/20260504-203256-schema-cache/checklists/requirements.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-36
+specs/archive/20260504-203256-schema-cache/spec.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-162
+specs/archive/20260504-203256-schema-cache/quickstart.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 1-222
+src/infrahub_mcp/middleware.py
+  s_dbb8b6639ede7b::t_290a5e49f719b8 80-89,473-539,556-564,591,594-605,643-652,848,983,986,989
+src/infrahub_mcp/schema.py
+  s_dbb8b6639ede7b::t_d3c6261c1cf85b 13,32,137,142,150
+  s_dbb8b6639ede7b::t_290a5e49f719b8 15,18,23-28,31,33-41,43-58,60-75,155-160,165-166,173-176,178,182,190-207,227-232,236-238,240
+specs/001-infrahub-testcontainers/spec.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 5
+dev/constitution.md
+  s_dbb8b6639ede7b::t_290a5e49f719b8 4-19,82,230-234,236-237,283
+  s_dbb8b6639ede7b::t_7874f147ca0fa4 1-3
+uv.lock
+  s_dbb8b6639ede7b::t_a26771fe65521c 481,483,485,905,946,956,958
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "23a43730c23e4290bac8f94d0a12a590b13e7f9a",
+  "prompts": {},
+  "sessions": {
+    "s_dbb8b6639ede7b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23666-d38e-7781-9d4c-81fa6f40000f",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
