@@ -11,7 +11,7 @@ The source is the inline request passed to `speckit-opsmill-prep`. It contains "
 ## Findings
 
 | Severity | Category | Request reference | Spec reference | Description |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Minor | changed | Item 1: move `sanitize_user_for_branch` from `auth.py` into the session branch module | Spec FR-003, research R2, task T006 | `sanitize_user_for_branch` stays in `auth.py`. Its only caller is `get_user_from_token`, which builds the caller identity, not a branch rule. Moving it would make `auth` import `session_branch`. `assert_writable_branch` moves as the request asks. |
 | Minor | changed | Item 4: "Avoid double logging" | Spec FR-013, research R8 | Reading the code showed that the two calls write to different channels. `ctx.error` sends an MCP log notification to the client, and the middleware writes the server log. The spec keeps both and requires one server log record, so the client keeps the notifications it gets today (non-goal: no change to client-visible behaviour). |
 | Minor | added | Item 1: `propose_changes` uses the shared default-branch lookup | Spec Assumptions | The spec adds a consequence of this requirement: the default branch is now cached for the server's lifetime. This follows from the request and is not new scope. |

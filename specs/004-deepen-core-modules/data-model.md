@@ -7,7 +7,7 @@ This feature adds no persistent data. The entities below are in-memory state and
 The context of the server process. The FastMCP lifespan creates it.
 
 | Field | Type | Notes |
-|---|---|---|
+| --- | --- | --- |
 | `client` | `InfrahubClient \| None` | Shared client; `None` in the passthrough modes |
 | `config` | `ServerConfig` | Validated at startup |
 | `session_branches` | `SessionBranches` | Owned by `session_branch.py`; other modules never read its attributes |
@@ -19,7 +19,7 @@ The `default_branch`, `_default_branch_lock`, `_session_branches`, `_session_loc
 The state of each caller's session branch, plus the cached default branch for the whole instance.
 
 | Attribute | Type | Rule |
-|---|---|---|
+| --- | --- | --- |
 | `_branches` | `OrderedDict[str, str]` | Maps a key to a branch name. LRU; holds at most 1024 entries |
 | `_locks` | `OrderedDict[str, asyncio.Lock]` | One lock per key. A lock is dropped only when no task holds it or waits for it |
 | `_lock_users` | `dict[str, int]` | Counts the tasks that hold or wait for each lock |
@@ -45,7 +45,7 @@ any --reset(name)--> cached(name)   [rejects the default branch and read-only br
 A frozen value object built from an environment mapping. Lookups ignore letter case.
 
 | Field | Source variable |
-|---|---|
+| --- | --- |
 | `address` | `INFRAHUB_ADDRESS` |
 | `api_token` | `INFRAHUB_API_TOKEN` |
 | `username` | `INFRAHUB_USERNAME` |

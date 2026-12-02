@@ -38,7 +38,7 @@ Decisions and evidence are in [research.md](research.md). The module interfaces 
 ## Constitution Check
 
 | Principle | Status | Notes |
-|---|---|---|
+| --- | --- | --- |
 | I. MCP protocol compliance | Pass | No change to tools, resources or prompts. Errors still go through `ToolResultErrorHandlingMiddleware` |
 | II. Infrahub SDK integration | Pass | All Infrahub calls still go through the SDK client |
 | III. Branch-safe by default | Pass | Session branch rules move without change. `assert_writable_branch` and the read-only recovery are kept |
