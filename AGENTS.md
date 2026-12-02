@@ -56,7 +56,7 @@ uv run pre-commit install        # Optional: run those same hooks on every commi
 
 ## Changelog
 
-Every pull request that changes behaviour carries a news fragment in `changelog/`. The pull-request check in `.github/workflows/changelog-check.yml` is disabled (its `pull_request` trigger is commented out since 2026-09-16), so no check enforces a fragment per pull request. The **Auto bump version** workflow only refuses to release when `changelog/` holds no fragments at all. `CHANGELOG.md` is assembled from those fragments by towncrier at release time, so entries never collide on a shared file.
+Every pull request that changes behaviour carries a news fragment in `changelog/`. The pull-request check in `.github/workflows/changelog-check.yml` is disabled (its `pull_request` trigger is commented out since 2026-09-16), so no check enforces a fragment per pull request. The **Auto bump version** workflow (`.github/workflows/auto-bump.yml`) refuses to prepare a release when it runs from a branch other than `stable`, when the version is not a three-part PEP 440 version (such as `1.4.0`) newer than the current one, when a tag for that version already exists, or when `changelog/` holds no fragments or an empty one. `CHANGELOG.md` is assembled from those fragments by towncrier at release time, so entries never collide on a shared file.
 
 - `uv run towncrier create -c "Fixed the thing" 42.fixed.md` — one fragment per change, named `<issue>.<type>.md`. With no issue or PR number, use a descriptive slug prefixed with `+`, e.g. `+schema-cache-ttl.added.md`.
 - Types: `security`, `removed`, `deprecated`, `added`, `changed`, `fixed`, `housekeeping`. Internal and tooling work is `housekeeping`.
