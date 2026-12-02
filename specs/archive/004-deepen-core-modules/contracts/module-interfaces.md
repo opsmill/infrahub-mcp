@@ -4,6 +4,10 @@ The external MCP contract (tool, resource and prompt names, parameters and resul
 
 This file fixes the internal interfaces that tools and tests may use. Anything not listed here is private to its module.
 
+After the schema cache from ADR 0010 landed on `stable`, schema readers gained
+a `Context` and an optional request client. ADR 0011 and the implementation
+report record that integration.
+
 ## `infrahub_mcp.context`
 
 ```python
@@ -12,6 +16,8 @@ class AppContext:
     client: InfrahubClient | None
     config: ServerConfig
     session_branches: SessionBranches
+    schema_cache: OrderedDict[str, CachedSchemaEntry]
+    schema_cache_cold_failures: dict[str, float]
 
 
 def get_app_context(ctx: Context) -> AppContext: ...
@@ -78,6 +84,7 @@ class ConnectionSettings:
 def validate_startup(auth_mode: str, environ: Mapping[str, str] | None = None) -> None: ...
 def create_shared_client(auth_mode: str) -> InfrahubClient | None: ...
 def get_client(ctx: Context) -> InfrahubClient: ...
+def resolve_client(ctx: Context, client: InfrahubClient | None) -> InfrahubClient: ...
 def get_config(ctx: Context) -> ServerConfig: ...
 ```
 
@@ -86,9 +93,20 @@ When `environ` is `None`, the functions read `os.environ`.
 ## `infrahub_mcp.schema` (additions)
 
 ```python
-async def fetch_peer_schemas(client, schema, branch: str | None) -> dict[str, Any]: ...
-def build_filter_list(schema, peer_schemas: Mapping[str, Any]) -> list[dict[str, str]]: ...
-async def get_filter_list(client, schema, branch: str | None) -> list[dict[str, str]]: ...
+async def get_peer_schemas(
+    ctx: Context,
+    schema: MainSchemaTypesAPI,
+    branch: str | None = None,
+    *,
+    client: InfrahubClient | None = None,
+    branch_nodes: Mapping[str, MainSchemaTypesAPI] | None = None,
+) -> dict[str, MainSchemaTypesAPI]: ...
+def build_filter_list(
+    schema: MainSchemaTypesAPI, peer_schemas: Mapping[str, MainSchemaTypesAPI]
+) -> list[dict[str, str]]: ...
+async def get_filter_list(
+    ctx: Context, client: InfrahubClient, schema: MainSchemaTypesAPI, branch: str | None
+) -> list[dict[str, str]]: ...
 ```
 
 ## `infrahub_mcp.errors`
@@ -97,7 +115,7 @@ async def get_filter_list(client, schema, branch: str | None) -> list[dict[str, 
 def format_error(error: str | Exception, remediation: str | None = None) -> str: ...
 async def raise_tool_error(ctx: Context, error: str | Exception, remediation: str | None = None) -> NoReturn: ...
 async def kind_not_found(
-    client, kind: str, branch: str | None, *, next_step: str = DEFAULT_KIND_NEXT_STEP
+    ctx: Context, client, kind: str, branch: str | None, *, next_step: str = DEFAULT_KIND_NEXT_STEP
 ) -> tuple[str, str]: ...
 async def resolve_kind_schema(ctx: Context, client, kind: str, branch: str | None) -> MainSchemaTypesAPI: ...
 def check_graphql_document(query: str, *, allow: Literal["query", "mutation"]) -> None: ...

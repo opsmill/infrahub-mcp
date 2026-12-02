@@ -2,7 +2,7 @@
 
 **Feature Branch**: `feat/deepen-core-modules`
 **Created**: 2026-12-02
-**Status**: Draft
+**Status**: Completed
 **Input**: User description: "for 1, 2, 3 and 4 in this order" — candidates 1 to 4 of the architecture review of `stable` at 986867a: session branch module, Infrahub connection module, one source for `get_nodes` filters, error mapping module. Behaviour-preserving, except for one bug fix in `get_session_info`.
 
 ## Context
@@ -141,7 +141,7 @@ An AI assistant calls a tool or reads a resource with an unknown kind, or sends 
 - "Behaviour-preserving" means identical results and error categories for clients. Error text may change only where this spec says so (FR-012) or where two copies already differ; in that case the most informative existing text is kept.
 - The modules may be new files or existing files; the spec does not fix file names.
 - The utilities module may shrink but is not removed (candidate 5 is out of scope). The traversal `_impl` functions are out of scope (candidate 6).
-- Because of FR-004, `propose_changes` uses the cached default branch. If an operator renames the default branch while the server runs, the server keeps using the old name until it restarts. `reset_session_branch` already behaves this way today.
+- Because of FR-004, `propose_changes` uses the shared default-branch lookup. An observed default branch stays cached until restart; when Infrahub reports none, the `main` fallback is returned without caching so a later lookup can discover the default.
 - A changelog fragment is needed for the `get_session_info` fix (`fixed`) and one for the refactor (`housekeeping`).
 - `dev/knowledge/architecture.md` is updated to name the four modules, as the constitution requires for architecture changes.
 - No user-facing documentation change is needed, because tool behaviour does not change.

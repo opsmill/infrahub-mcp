@@ -1,7 +1,7 @@
 # Implementation Plan: Deepen the core modules of the Infrahub MCP server
 
 **Branch**: `feat/deepen-core-modules` | **Date**: 2026-12-02 | **Spec**: [spec.md](spec.md)
-**Input**: Feature specification from `specs/004-deepen-core-modules/spec.md`
+**Input**: Feature specification from `specs/archive/004-deepen-core-modules/spec.md`
 
 ## Summary
 
@@ -19,7 +19,7 @@ Decisions and evidence are in [research.md](research.md). The module interfaces 
 ## Technical Context
 
 - **Language/Version**: Python 3.13.
-- **Primary dependencies**: FastMCP 3.x, infrahub-sdk, pydantic-settings and python-dotenv, all already installed. No new dependencies.
+- **Primary dependencies**: FastMCP 4.1.3, infrahub-sdk, pydantic-settings and python-dotenv, all already installed. No new dependencies.
 - **Storage**: none. State is in memory, in `AppContext`.
 - **Testing**:
   - pytest and pytest-asyncio, through `uv run pytest tests/unit tests/transport`.
@@ -55,7 +55,7 @@ The post-design re-check passes. No violations, so Complexity Tracking is empty.
 ### Documentation (this feature)
 
 ```text
-specs/004-deepen-core-modules/
+specs/archive/004-deepen-core-modules/
 ├── spec.md
 ├── plan.md
 ├── research.md
@@ -74,7 +74,7 @@ src/infrahub_mcp/
 ├── session_branch.py   # NEW  SessionBranches and the session branch lifecycle (step 1)
 ├── connection.py       # NEW  env resolution, startup validation, client factory (step 2)
 ├── errors.py           # NEW  raise_tool_error, kind_not_found, GraphQL document policy (step 4)
-├── schema.py           # + fetch_peer_schemas, build_filter_list, get_filter_list (step 3)
+├── schema.py           # + build_filter_list, get_filter_list (step 3)
 ├── utils.py            # shrinks to node rendering only (get_node_label, convert_node_to_dict)
 ├── config.py           # loses env_get and _prime_env_from_dotenv (step 2)
 ├── auth.py             # loses assert_writable_branch (step 1)

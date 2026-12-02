@@ -1,7 +1,7 @@
 # Implementation report: Deepen the core modules of the Infrahub MCP server
 
 - **Status**: DONE
-- **Spec directory**: `specs/004-deepen-core-modules`
+- **Spec directory**: `specs/archive/004-deepen-core-modules`
 - **Branch**: `feat/deepen-core-modules`
 - **Base commit**: `1a7f7d9` (end of prep). The branch was created from `stable` at `986867a`.
 - **Head commit**: the commit that adds this report. Code head: `8bcbb31`.
@@ -78,11 +78,27 @@ The orchestrator also fixed one finding that `ty check .` reported in CI: in `te
 - **`SessionBranches` interface**: it has public methods `get`, `set`, `discard`, `lock` and `default_branch`, which the contract does not list. Without them, the module functions would need `noqa: SLF001`. Its private attributes are still not accessed outside the class.
 - **Review triage**: the five nits introduced by this branch were small and in one place each, so they were fixed. The pre-existing findings were left for separate work.
 - **Hivemind**: the subagents did not read Hivemind. The orchestrator read it at the end. No recorded decision conflicts with the new layout. One note says the planned telemetry work (INFP-782) uses `utils._validated_session_id`, which now lives in `session_branch.py`. Two notes were added: the module layout and decisions, and the pre-existing bugs.
-- **Plan text**: the plan says "FastMCP 3.x", but the repository pins FastMCP 4.1.3. That does not affect the code.
+- **Plan text**: the plan originally said "FastMCP 3.x"; it was corrected to the repository's pinned FastMCP 4.1.3 during archival.
 - **`ruff format` and the contract file**: `ruff format` rewrites the Python blocks in `contracts/module-interfaces.md`. Each chunk reverted that file.
 
 ## 6. Suggested next steps
 
 1. Review the branch and open a pull request with the label `changes/patch` or `changes/minor`. The branch carries a `fixed`, a `changed` and a `housekeeping` fragment.
 2. Open issues for the pre-existing findings. The most important are the fixed branch pattern that fails after a restart, and the `mutate_graphql` blocklist and proposed-change mutations.
-3. Run `/speckit.opsmill.extract` to record the new module layout in `dev/`, if you want it captured beyond `dev/knowledge/architecture.md`.
+3. Before merging, review [ADR 0011](../../../dev/adr/0011-core-module-ownership.md), which records the module boundaries and their integration with the schema cache.
+
+## 7. Integration with the current stable branch
+
+The branch was merged with `stable` at `adf470e`, which includes the schema
+cache from ADR 0010. Cache storage and locks now live on `context.AppContext`,
+and the cache reuses the request client through `connection.resolve_client()`.
+The kind-error helper reads through the cache, while `schema.build_filter_list()`
+remains the single source for the filters that schema detail advertises and
+`get_nodes` accepts. The older `fetch_peer_schemas()` described in the plan
+was replaced by the cache-aware `get_peer_schemas()`.
+
+The combined tree passed `uv run invoke format ci` (742 passed, 23 skipped,
+12 integration tests deselected) and the separate integration run
+`uv run pytest -m integration -q -p no:pytest-infrahub-performance-test`
+(12 passed). The final spec was archived and its durable decisions recorded
+in ADR 0011.

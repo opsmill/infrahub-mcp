@@ -1,6 +1,6 @@
 # Tasks: Deepen the core modules of the Infrahub MCP server
 
-**Input**: Design documents from `specs/004-deepen-core-modules/`
+**Input**: Design documents from `specs/archive/004-deepen-core-modules/`
 
 - **Main documents**: [plan.md](plan.md), [spec.md](spec.md), [research.md](research.md), [data-model.md](data-model.md), [contracts/module-interfaces.md](contracts/module-interfaces.md) and [quickstart.md](quickstart.md).
 - **Tests**: requested. SC-007 asks for interface-level tests of each module, and SC-008 asks for a test that fails before the fix and passes after it.
@@ -11,9 +11,9 @@
 
 - [X] T001 Record a baseline:
   - Run `uv sync`, `uv run invoke lint` and `uv run pytest tests/unit tests/transport -q`.
-  - Write the pass and fail counts into `specs/004-deepen-core-modules/baseline.md`.
+  - Write the pass and fail counts into `specs/archive/004-deepen-core-modules/baseline.md`.
   - Later phases are compared against this run.
-- [X] T002 Before any session-branch test is rewritten, list every test name in `tests/unit/test_session_branch_validation.py` and `tests/unit/test_reset_session_branch.py`, and save the list to `specs/004-deepen-core-modules/test-map.md`. This list is the starting point for the mapping in T009 (critique E7).
+- [X] T002 Before any session-branch test is rewritten, list every test name in `tests/unit/test_session_branch_validation.py` and `tests/unit/test_reset_session_branch.py`, and save the list to `specs/archive/004-deepen-core-modules/test-map.md`. This list is the starting point for the mapping in T009 (critique E7).
 
 ## Phase 2: Foundational
 
