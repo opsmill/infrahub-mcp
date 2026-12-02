@@ -196,18 +196,18 @@
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T032 [P] Add a "Core modules" section to `dev/knowledge/architecture.md`:
+- [X] T032 [P] Add a "Core modules" section to `dev/knowledge/architecture.md`:
   - Name `context`, `session_branch`, `connection`, `errors` and the filter functions in `schema`, with one line each on what the module owns.
   - Replace references to `utils.get_client`, `get_or_create_session_branch`, `_log_and_raise_error` and `env_get` in that file.
   - Leave the ADRs unchanged (critique E8).
-- [ ] T033 [P] Add two changelog fragments:
+- [X] T033 [P] Add two changelog fragments:
   - `uv run towncrier create -c "get_session_info now reports the Infrahub address when the environment variable name is lowercase." +session-info-address-case.fixed.md`
   - `uv run towncrier create -c "Moved the session branch, Infrahub connection, get_nodes filter and error mapping code into one module each. The schema resource now lists the valid kinds when a kind is not found." +deepen-core-modules.housekeeping.md`
-- [ ] T034 Run all the checks in `quickstart.md`:
+- [X] T034 Run all the checks in `quickstart.md`:
   - `uv run pre-commit run --all-files`.
   - `uv run pytest`, which includes the integration tests when Docker is available. Record in `baseline.md` whether they ran.
   - Compare the pass counts with T001.
-- [ ] T035 Re-read `src/infrahub_mcp/utils.py`. It must contain only `get_node_label` and `convert_node_to_dict` and their imports. Confirm that no source module still imports a moved name from `utils`.
+- [X] T035 Re-read `src/infrahub_mcp/utils.py`. It must contain only `get_node_label` and `convert_node_to_dict` and their imports. Confirm that no source module still imports a moved name from `utils`.
 
 ---
 

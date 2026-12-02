@@ -1,11 +1,8 @@
-from pathlib import Path
 from typing import Any
 
 from infrahub_sdk.exceptions import Error as SdkError
 from infrahub_sdk.exceptions import NodeNotFoundError
 from infrahub_sdk.node import Attribute, InfrahubNode, RelatedNode, RelationshipManager
-
-CURRENT_DIRECTORY = Path(__file__).parent.resolve()
 
 
 def get_node_label(node: InfrahubNode, *, include_kind: bool = True) -> str:

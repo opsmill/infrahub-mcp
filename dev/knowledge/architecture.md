@@ -20,17 +20,19 @@ The server is built on **FastMCP** and follows its composition pattern:
 
 ### Lifespan
 
-`app_lifespan()` validates environment variables and creates the
-`InfrahubClient` (unless in passthrough auth mode). The client and
-configuration are yielded as `AppContext`, available to all tools via
-FastMCP's dependency injection.
+`app_lifespan()` loads the `.env` file, checks the Infrahub connection
+variables with `connection.validate_startup()`, and creates the shared
+`InfrahubClient` with `connection.create_shared_client()` (no client in
+passthrough auth modes). It yields an `AppContext` that holds the client, the
+configuration and the `SessionBranches` state. Tools and resources read it with
+`context.get_app_context(ctx)`.
 
 ### Session-branch state (per caller, bounded)
 
 `AppContext` is shared by all callers for the process lifetime, so the active
-session branch must **not** be a single value on it. Instead it is held in two
-`OrderedDict` maps (branch name, and a per-key `asyncio.Lock`) keyed by the
-string from `_session_key()`. From MCP protocol version 2026-07-28 each request
+session branch must **not** be a single value on it. Instead
+`SessionBranches` in `session_branch.py` holds two `OrderedDict` maps (branch
+name, and a per-key `asyncio.Lock`) keyed by the string from `_session_key()`. From MCP protocol version 2026-07-28 each request
 gets a new session object, so the key joins an HMAC-SHA-256 digest of the
 authenticated caller (`get_caller_identity()` in `auth.py`) and the session id
 that the transport issued (`Connection.session_id`, set only for stateful
@@ -44,7 +46,7 @@ The branch map keeps at most 1024 keys and drops the least recently used key
 first; the lock map drops only locks that no task holds or waits for. A reset/recovery for one key never touches
 another. See [ADR 0009](../adr/0009-session-branch-key-without-mcp-sessions.md).
 
-`get_or_create_session_branch()` validates the cached branch before reuse via a
+`session_branch.resolve_session_branch()` validates the cached branch before reuse via a
 single `client.branch.get()`: a `BranchNotFoundError` (deleted) or a
 `BranchStatus` of `MERGED`/`DELETING` (present but read-only) clears the entry
 and provisions a fresh branch, warning the caller with the old and new names.
@@ -56,6 +58,31 @@ confirmed-stale branch the session entry is cleared and a retryable error return
 is the explicit operator override (reset to fresh, or switch to a named branch —
 created when the name matches `branch_pattern`). See
 [ADR 0007](../adr/0007-per-session-branch-recovery-and-reset.md).
+
+## Core modules
+
+Each of these modules in `src/infrahub_mcp/` owns one concern that tools,
+resources and middleware share:
+
+- `context.py`: the `AppContext` dataclass and `get_app_context()`, which
+  returns it from a FastMCP `Context`.
+- `session_branch.py`: the session-branch lifecycle. It keys each caller's
+  branch, creates it on the first write, checks it before reuse, recovers it
+  after a merge or deletion, resets or switches it, and caches the default
+  branch. The state lives in `SessionBranches`.
+- `connection.py`: the only module that reads `INFRAHUB_ADDRESS`,
+  `INFRAHUB_API_TOKEN`, `INFRAHUB_USERNAME` and `INFRAHUB_PASSWORD` from the
+  environment (`env_get()`, `infrahub_address()`). It also checks them at
+  startup and returns the Infrahub client for a request (`get_client()`).
+- `errors.py`: the error texts that clients receive. `raise_tool_error()`
+  builds tool errors with an optional remediation hint, `kind_not_found()` and
+  `resolve_kind_schema()` handle an unknown schema kind, and
+  `check_graphql_document()` applies the GraphQL document policy of
+  `query_graphql` and `mutate_graphql`.
+- `schema.py`: `build_filter_list()` and `get_filter_list()` compute the filter
+  names that `get_nodes` accepts for a kind, in one place.
+
+`utils.py` holds only `get_node_label()` and `convert_node_to_dict()`.
 
 ## Middleware Stack
 
