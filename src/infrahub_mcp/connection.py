@@ -75,6 +75,14 @@ def env_get(name: str, environ: Mapping[str, str] | None = None) -> str | None:
     return next((item for key, item in env.items() if key.lower() == lowered), None)
 
 
+def _expand_home(raw: str, env: Mapping[str, str]) -> Path:
+    """Expand a leading ``~`` with ``HOME`` from ``env``, else as ``Path.expanduser`` does."""
+    home = env.get("HOME")
+    if home and (raw == "~" or raw.startswith(("~/", "~\\"))):
+        return Path(home) / raw[2:]
+    return Path(raw).expanduser()
+
+
 def prime_env_from_dotenv(environ: MutableMapping[str, str] | None = None) -> None:
     """Copy the four ``_DOTENV_ALLOWED_KEYS`` connection variables from a ``.env`` file.
 
@@ -97,7 +105,7 @@ def prime_env_from_dotenv(environ: MutableMapping[str, str] | None = None) -> No
     configured = env.get("INFRAHUB_MCP_ENV_FILE")
     if configured is not None and not configured:
         return  # explicitly disabled via an empty value
-    path = Path(configured or ".env").expanduser()
+    path = _expand_home(configured or ".env", env)
     if configured is not None and not path.is_file():
         logger.warning("INFRAHUB_MCP_ENV_FILE=%r is not a readable file; no .env values loaded.", str(path))
         return

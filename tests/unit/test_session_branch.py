@@ -517,6 +517,17 @@ class TestGetDefaultBranch:
 
         assert await get_default_branch(_make_ctx(_app_ctx(client))) == "main"
 
+    async def test_fallback_is_not_cached(self) -> None:
+        client = FakeClient()
+        client.branch.all = AsyncMock(return_value={"dev": SimpleNamespace(name="dev", is_default=False)})
+        app_ctx = _app_ctx(client)
+
+        assert await get_default_branch(_make_ctx(app_ctx)) == "main"
+        client.branch.all = AsyncMock(return_value={"release": SimpleNamespace(name="release", is_default=True)})
+        assert await get_default_branch(_make_ctx(app_ctx)) == "release"
+        assert await get_default_branch(_make_ctx(app_ctx)) == "release"
+        client.branch.all.assert_awaited_once()
+
 
 class TestResetSessionBranch:
     async def test_reset_no_arg_clears_entry(self) -> None:

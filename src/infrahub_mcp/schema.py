@@ -54,7 +54,7 @@ def _build_peer_schema(peer: Any) -> dict[str, Any]:
 
 async def fetch_peer_schemas(
     client: "InfrahubClient", schema: "MainSchemaTypesAPI", branch: str | None
-) -> dict[str, Any]:
+) -> dict[str, "MainSchemaTypesAPI"]:
     """Fetch the schema of each unique peer kind of ``schema``, concurrently.
 
     Each peer kind is fetched once, even when several relationships point to it.
@@ -80,7 +80,9 @@ async def fetch_peer_schemas(
     return {pk: s for pk, s in peer_results if s is not None}
 
 
-def build_filter_list(schema: "MainSchemaTypesAPI", peer_schemas: Mapping[str, Any]) -> list[dict[str, str]]:
+def build_filter_list(
+    schema: "MainSchemaTypesAPI", peer_schemas: Mapping[str, "MainSchemaTypesAPI"]
+) -> list[dict[str, str]]:
     """Build the ``get_nodes`` filter list for ``schema``.
 
     This is the single place that computes filter names. It lists one

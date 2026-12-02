@@ -438,6 +438,17 @@ class TestPrimeEnvFromDotenv:
         prime_env_from_dotenv(env)
         assert env["INFRAHUB_PASSWORD"] == "pa${s}word"  # noqa: S105
 
+    def test_tilde_expanded_from_given_environ(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The HOME in the mapping passed to prime_env_from_dotenv is used, not the process HOME.
+        home = tmp_path / "home"
+        home.mkdir()
+        (home / "secrets.env").write_text("INFRAHUB_API_TOKEN=from-home\n")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))
+        env = {"INFRAHUB_MCP_ENV_FILE": "~/secrets.env", "HOME": str(home)}
+        prime_env_from_dotenv(env)
+        assert env["INFRAHUB_API_TOKEN"] == "from-home"  # noqa: S105
+
     def test_tilde_in_custom_path_expanded(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         # A .mcp.json "env" block performs no shell expansion, so "~" arrives literally.
         # expanduser() reads HOME from the process environment, so this test patches it.

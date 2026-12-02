@@ -105,7 +105,7 @@ async def _validate_filters(  # noqa: PLR0913, PLR0917
         filters: Filter dict provided by the caller.
 
     Raises:
-        RuntimeError: Via ``raise_tool_error`` when unknown filter keys are found.
+        ToolError: Via ``raise_tool_error`` when unknown filter keys are found.
     """
     reserved = set(filters) & _RESERVED_FILTER_KEYS
     if reserved:
@@ -219,7 +219,7 @@ async def get_nodes(  # pylint: disable=too-many-arguments,too-many-positional-a
         ``offset`` / ``limit`` for context.
 
     Raises:
-        RuntimeError: Via ``raise_tool_error`` when the schema is not found or the query fails.
+        ToolError: Via ``raise_tool_error`` when the schema is not found or the query fails.
     """
     client = get_client(ctx)
     req_id = ctx.request_id
@@ -334,7 +334,7 @@ async def search_nodes(
         A list of matching node labels (``display_label`` / HFID / UUID).
 
     Raises:
-        RuntimeError: Via ``raise_tool_error`` when the schema is not found or the query fails.
+        ToolError: Via ``raise_tool_error`` when the schema is not found or the query fails.
     """
     client = get_client(ctx)
     req_id = ctx.request_id

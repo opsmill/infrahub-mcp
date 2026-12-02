@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from fastmcp import Context
     from infrahub_sdk.client import InfrahubClient
 
+_FALLBACK_DEFAULT_BRANCH = "main"
 _UNWRITABLE_STATUSES = frozenset({BranchStatus.MERGED, BranchStatus.DELETING})
 _MAX_SESSION_ENTRIES = 1024
 _PROCESS_SESSION_KEY = "process"
@@ -125,12 +126,17 @@ class SessionBranches:
             else:
                 del users[key]
 
-    async def default_branch(self, lookup: Callable[[], Awaitable[str]]) -> str:
-        """Return the cached default branch, calling ``lookup`` once on first use."""
+    async def default_branch(self, lookup: Callable[[], Awaitable[str | None]]) -> str:
+        """Return the cached default branch, calling ``lookup`` until it reports one.
+
+        ``lookup`` returns ``None`` when Infrahub reports no default branch. The
+        ``main`` fallback is then returned but not cached, so the next call looks
+        the default branch up again.
+        """
         async with self._default_branch_lock:
             if self._default_branch is None:
                 self._default_branch = await lookup()
-        return self._default_branch
+            return self._default_branch or _FALLBACK_DEFAULT_BRANCH
 
 
 def _state(ctx: Context) -> tuple[AppContext, SessionBranches]:
@@ -334,16 +340,16 @@ async def get_default_branch(ctx: Context) -> str:
     """Return the Infrahub default branch name, lazily resolved via the SDK and cached.
 
     Queries ``client.branch.all()`` and picks the branch with ``is_default=True``.
-    Cached on ``SessionBranches`` for the lifetime of the server process so we only
-    pay the round-trip once. Falls back to ``main`` if the server does not
-    advertise a default branch.
+    The name is cached on ``SessionBranches`` for the lifetime of the server process,
+    so the round-trip happens once. When Infrahub reports no default branch, ``main``
+    is returned and nothing is cached.
     """
     _, state = _state(ctx)
 
-    async def lookup() -> str:
+    async def lookup() -> str | None:
         client = get_client(ctx)
         branches = await client.branch.all()
-        return next((b.name for b in branches.values() if b.is_default), "main")
+        return next((b.name for b in branches.values() if b.is_default), None)
 
     return await state.default_branch(lookup)
 
