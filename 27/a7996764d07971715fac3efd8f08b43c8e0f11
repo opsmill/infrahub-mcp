@@ -1,0 +1,21 @@
+specs/001-infrahub-testcontainers/spec.md
+  s_497cabdc2608ae::t_9b07b29faf33e8 5
+specs/001-infrahub-testcontainers/tasks.md
+  s_497cabdc2608ae::t_09194524bce20d 79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "27a7996764d07971715fac3efd8f08b43c8e0f11",
+  "prompts": {},
+  "sessions": {
+    "s_497cabdc2608ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9fc45039-120f-41d6-82b9-bab741359650",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
