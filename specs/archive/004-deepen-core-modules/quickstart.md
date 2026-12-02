@@ -49,6 +49,7 @@ Expected: the test passes. On `stable` at 986867a the same assertion reports `"u
 
 ```bash
 uv run pre-commit run --all-files
-uv run pytest            # includes integration tests when Docker is available
-uv run towncrier build --draft --version 0.0.0 | head -20
+uv run pytest
+uv run pytest -m integration  # requires Docker
+uv run towncrier build --draft --version 0.0.0
 ```

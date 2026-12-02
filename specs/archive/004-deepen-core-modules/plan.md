@@ -28,7 +28,7 @@ Decisions and evidence are in [research.md](research.md). The module interfaces 
 - **Project type**: a Python library and a server in one package.
 - **Performance goals**: no regression. `get_nodes` filter validation fetches peer schemas concurrently, so its latency goes down.
 - **Constraints**:
-  - Behaviour stays the same, with two intended changes: FR-007 (the bug fix), and the cached default branch in `propose_changes` (research R4).
+  - Behaviour stays the same, with three intended changes: FR-007 (the bug fix), FR-012 (the schema resource's unknown-kind guidance), and the cached default branch in `propose_changes` (research R4).
   - The middleware order stays the same (ADR 0002).
 - **Scale/scope**:
   - About 1,000 lines of source move between modules.

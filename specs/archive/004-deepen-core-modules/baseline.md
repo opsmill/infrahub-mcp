@@ -81,7 +81,7 @@ Compared with T001 (`484 passed, 19 skipped`), the unit and transport run has 56
 
 ### Lint result
 
-`uv run pre-commit run --all-files` exited with code 1. The hooks `ruff format` and `mypy` passed. The hooks `ruff check` and `rumdl` failed, but only on files that this feature does not change:
+`uv run pre-commit run --all-files` exited with code 1. The hooks `ruff format` and `mypy` passed. The hooks `ruff check` and `rumdl` failed on the files listed below:
 
 - `ruff check`: 2 errors in `.specify/extensions/opsmill/scripts/python/route_codex.py`.
 - `rumdl`: findings in `.agents/`, `.specify/` and in spec files under `specs/`, including spec files of this feature that earlier phases wrote. There are no findings in `dev/` or `changelog/`.

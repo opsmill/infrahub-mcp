@@ -52,7 +52,7 @@ from fastmcp.exceptions import ToolError
 from infrahub_sdk.exceptions import AuthenticationError, BranchNotFoundError, SchemaNotFoundError
 
 from infrahub_mcp.connection import resolve_client
-from infrahub_mcp.constants import AUTH_MODE_BASIC_PASSTHROUGH, AUTH_MODE_TOKEN_PASSTHROUGH
+from infrahub_mcp.constants import PASSTHROUGH_AUTH_MODES
 from infrahub_mcp.context import AppContext, get_app_context
 
 if TYPE_CHECKING:
@@ -681,10 +681,6 @@ def _install_into_client(client: InfrahubClient, entry: CachedSchemaEntry) -> No
     client.schema.set_cache(schema=entry.schema, branch=entry.branch)
 
 
-_PASSTHROUGH_AUTH_MODES = frozenset({AUTH_MODE_TOKEN_PASSTHROUGH, AUTH_MODE_BASIC_PASSTHROUGH})
-"""Auth modes in which the credential behind a client is the caller's, not the server's."""
-
-
 def _caller_is_validated(app_ctx: AppContext, client: InfrahubClient, branch: str) -> bool:
     """Return True when *client* may be served a cached entry for *branch* without an upstream call.
 
@@ -694,7 +690,7 @@ def _caller_is_validated(app_ctx: AppContext, client: InfrahubClient, branch: st
     call with its credential succeeded. Passthrough clients are built for each
     call, so nothing carries over from an earlier request.
     """
-    if app_ctx.config.auth_mode not in _PASSTHROUGH_AUTH_MODES:
+    if app_ctx.config.auth_mode not in PASSTHROUGH_AUTH_MODES:
         return True
     return branch in client.schema.cache
 
