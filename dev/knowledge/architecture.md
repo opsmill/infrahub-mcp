@@ -79,8 +79,9 @@ conditional are recorded in
 
 **Custom middleware:**
 
-- `RequestIdMiddleware` — sets the request ID used for log and audit
-  correlation (outermost layer)
+- `RequestIdMiddleware` — generates a request ID and logs it in the
+  `request_start` and `request_end` records of each request (outermost
+  layer)
 - `OTelTracingMiddleware` — OpenTelemetry spans, when
   `INFRAHUB_MCP_OTEL_ENABLED` is on
 - `TokenPassthroughMiddleware` — rejects requests without forwarded
@@ -100,7 +101,8 @@ conditional are recorded in
   the error says the change was applied and the tool must not be called
   again
 - `ReadOnlyMiddleware` — blocks tools tagged `"write"` in read-only mode
-- `AuditMiddleware` — structured log of every tool call and resource read, with request IDs
+- `AuditMiddleware` — logs every tool call (tool name and user) and
+  resource read (URI and user); its records do not carry the request ID
 - `InfrahubConnectionMiddleware` — translates Infrahub SDK connection and
   authentication exceptions, including ones wrapped in a `ToolError`, to
   messages with a remediation hint: an `isError` result on `tools/call`,
@@ -108,8 +110,10 @@ conditional are recorded in
 - `MetricsMiddleware` — request, error and latency counters for the
   `/metrics` endpoint
 
-Request correlation uses a `ContextVar` (`current_request_id`) to
-propagate request IDs through the middleware stack.
+`RequestIdMiddleware` stores the request ID in a `ContextVar`
+(`current_request_id`). No other middleware, tool or log filter reads it
+yet, so the request ID appears only in the `request_start` and
+`request_end` records.
 
 ## Tool Organization
 
