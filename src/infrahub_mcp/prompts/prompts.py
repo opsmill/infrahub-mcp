@@ -111,10 +111,19 @@ def make_infra_change(
     branch_step = (
         f"""### Step 0 — Select the branch
 Call `reset_session_branch(branch="{branch}")` so that every write in this change targets `{branch}`.
+The call fails when `{branch}` is the default branch, is read-only or merged, or does not exist and \
+does not match the server's branch pattern. If the call fails, stop and report the error to the user \
+instead of writing to another branch.
 
 """
         if branch
         else ""
+    )
+    branch_reminder = (
+        f"- All writes target `{branch}`, the branch selected in Step 0."
+        if branch
+        else "- All writes target a **session branch**, auto-created on the first write and named after the "
+        "server's configured branch pattern."
     )
 
     body = f"""Make the following infrastructure change{kind_note}{branch_note}:
@@ -146,8 +155,7 @@ Without `branch`, `get_nodes` reads the default branch, which does not contain t
 Call `propose_changes(title=..., description=...)` to open a proposed change for human review.
 
 ### Safety reminders
-- All writes target a **session branch**, auto-created on the first write and named after the \
-server's configured branch pattern.
+{branch_reminder}
 - The default branch is **never modified directly**.
 - You can continue making changes after calling `propose_changes`.
 - Only scalar attributes are supported in `node_upsert` data — \
