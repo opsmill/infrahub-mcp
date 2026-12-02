@@ -6,21 +6,25 @@ Connects AI assistants to Infrahub over the open MCP standard, so agents can rea
 
 - **Runtime:** Python 3.13, FastMCP, Infrahub SDK, Pydantic 2, Starlette
 - **Testing:** pytest, pytest-asyncio
-- **Linting:** ruff, mypy, pylint, yamllint
-- **Docs:** Docusaurus (`.mdx` in `docs/docs/`), rumdl for markdown linting
+- **Linting:** ruff, ty (CI type checker), mypy (local and pre-commit, `src/` only), pylint, yamllint, Vale (docs prose)
+- **Docs:** Docusaurus (`.mdx` in `docs/docs/`, built with pnpm), rumdl for markdown linting
 - **Package Manager:** uv
 
 ## File Structure
 
 - `src/infrahub_mcp/` — Library source code
-  - `tools/` — MCP tool implementations (gql, nodes, schema, session, write)
+  - `tools/` — MCP tool implementations (gql, nodes, schema, session, traversal, write)
   - `resources/` — MCP resources (branches, schema)
-  - `prompts/` — MCP prompt templates
+  - `prompts/` — MCP prompt templates (the `infrahub_agent` system prompt is in `server.py`)
   - `middleware.py` — Full middleware stack (logging, caching, auth, rate limiting, audit)
   - `server.py` — FastMCP server construction and ASGI app
   - `config.py` — `ServerConfig` via pydantic-settings
   - `auth.py` — OIDC provider factory and identity helpers
-- `tests/` — Test suite
+  - `schema.py`, `traversal.py` — shared schema-fetching and graph-traversal logic used by the tools and resources
+  - `utils.py`, `constants.py` — client and session-branch helpers, shared constants
+  - `_cli.py` — `infrahub-mcp` command-line entry point (`--transport`, `--host`, `--port`)
+- `tests/` — Test suite: `unit/`, `integration/` (opt-in, uses infrahub-testcontainers), `transport/`
+- `development/` — Dockerfile, development docker-compose and Keycloak setup for local OIDC testing
 - `docs/` — User-facing documentation (Docusaurus)
 - `dev/` — Internal developer documentation — see [dev/README.md](dev/README.md)
 - `.agents/` — AI agent commands and skills
@@ -62,7 +66,7 @@ The `invoke ci` task mirrors every gate a pull request runs: the lint jobs (ruff
 
 ## Changelog
 
-Every pull request that changes behaviour carries a news fragment in `changelog/`; CI fails the PR without one. `CHANGELOG.md` is assembled from those fragments by towncrier at release time, so entries never collide on a shared file.
+Every pull request that changes behaviour carries a news fragment in `changelog/`. The pull-request check in `.github/workflows/changelog-check.yml` is disabled (its `pull_request` trigger is commented out since 2026-09-16), so no check enforces a fragment per pull request. The **Auto bump version** workflow (`.github/workflows/auto-bump.yml`) refuses to prepare a release when it runs from a branch other than `stable`, when the version is not a three-part PEP 440 version (such as `1.4.0`) newer than the current one, when a tag for that version already exists, or when `changelog/` holds no fragments or an empty one. `CHANGELOG.md` is assembled from those fragments by towncrier at release time, so entries never collide on a shared file.
 
 - `uv run towncrier create -c "Fixed the thing" 42.fixed.md` — one fragment per change, named `<issue>.<type>.md`. With no issue or PR number, use a descriptive slug prefixed with `+`, e.g. `+schema-cache-ttl.added.md`.
 - Types: `security`, `removed`, `deprecated`, `added`, `changed`, `fixed`, `housekeeping`. Internal and tooling work is `housekeeping`.

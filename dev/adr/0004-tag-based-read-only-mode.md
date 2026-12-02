@@ -12,11 +12,11 @@ The server has a growing set of write tools (node_upsert, node_delete, propose_c
 
 ## Decision
 
-Write tools are tagged with the `"write"` string. `ReadOnlyMiddleware` uses FastMCP's `restrict_tag()` to filter by tag. Three-layer defense-in-depth:
+Write tools are tagged with the `"write"` string. `ReadOnlyMiddleware` checks each tool's tags itself and filters or blocks the tools tagged `"write"`. (FastMCP's `restrict_tag()` is used only by `AuthMiddleware`, for OIDC write scopes.) Three-layer defense-in-depth:
 
 1. **Tool hiding** (`on_list_tools()`): Filters tools tagged `"write"` from tool listings — agents cannot discover them
 2. **Call rejection** (`on_call_tool()`): Blocks execution of tagged write tools — catches direct invocation bypasses
-3. **Fail-closed allowlist**: If tag resolution fails (for example, FastMCP context unavailable), only known-safe tools (`get_schema`, `query_graphql`, `get_nodes`, `search_nodes`) are permitted
+3. **Fail-closed allowlist**: If tag resolution fails (for example, FastMCP context unavailable), only known-safe tools (`get_schema`, `query_graphql`, `get_nodes`, `search_nodes`, `get_session_info`, `find_paths`, `find_reachable`; `_KNOWN_READ_ONLY_TOOLS` in `middleware.py`) are permitted
 
 Additionally, when `read_only=true`, write sub-applications are not mounted at startup — reducing the attack surface further.
 
