@@ -1,6 +1,25 @@
 <!--
 Sync Impact Report
 ===================
+Version change: 1.0.0 → 1.0.1 (PATCH: accuracy corrections; no principle added,
+removed or redefined)
+Modified principles:
+  - II. Infrahub SDK Integration — tool name `graphql_query` corrected
+    to `query_graphql`
+Modified sections:
+  - Development Workflow & Quality Gates — Formatting & Linting lists
+    the checks CI runs over the whole repository (ruff check, ruff
+    format --check, ty check, yamllint); Documentation adds Vale over
+    `docs/`
+Added sections: None
+Removed sections: None
+Templates requiring updates: None
+Follow-up TODOs: None
+-->
+
+<!--
+Sync Impact Report
+===================
 Version change: 0.0.0 (unfilled template) → 1.0.0
 Modified principles: N/A (initial constitution)
 Added sections:
@@ -261,4 +280,4 @@ practices and ad-hoc decisions.
   architecture knowledge in `dev/knowledge/` provide detailed
   implementation guidance aligned with these principles.
 
-**Version**: 1.0.0 | **Ratified**: 2026-04-21 | **Last Amended**: 2026-04-21
+**Version**: 1.0.1 | **Ratified**: 2026-04-21 | **Last Amended**: 2026-12-02

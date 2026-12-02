@@ -172,9 +172,14 @@ HTTP-level middleware in `server.py` (wraps the FastMCP ASGI app):
   Bearer/Basic credentials from the configured HTTP header and sets them
   in `ContextVar` for downstream use.
 - **`_OAuthDiscoveryInterceptASGI`** (every mode except `oidc`) —
-  answers OAuth/OIDC discovery probes (`/.well-known/...` paths and
-  `/register`) with a JSON 404 "OAuth is not enabled on this server", so
-  MCP clients get parseable JSON instead of a plain-text 404.
+  answers OAuth/OIDC discovery probes with a JSON 404. The intercepted
+  paths are `/.well-known/oauth-authorization-server`,
+  `/.well-known/oauth-protected-resource` and
+  `/.well-known/openid-configuration`, including path-suffixed variants
+  such as `/.well-known/oauth-protected-resource/mcp`, and `/register`
+  (`_OAUTH_DISCOVERY_SEGMENTS` in `server.py`). The 404 body says "OAuth
+  is not enabled on this server", so MCP clients get parseable JSON
+  instead of a plain-text 404.
 
 ## Configuration
 
