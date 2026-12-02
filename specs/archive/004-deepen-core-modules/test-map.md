@@ -3,7 +3,7 @@
 This table lists every test collected from `tests/unit/test_session_branch_validation.py` and `tests/unit/test_reset_session_branch.py` at commit `1a7f7d9`, before any session-branch test was rewritten.
 Each parametrized case has its own row.
 T009 filled the replacement column with the new test that covers each old test, and then deleted both old files.
-The privileged-mutation guard tests check `tools/write.py`, so they moved to `tests/unit/test_write_graphql.py`.
+The privileged-mutation guard moved from `tools/write.py` to `errors.py`, so its replacement tests live in `tests/unit/test_errors.py`.
 
 Total: 57 collected tests.
 
