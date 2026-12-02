@@ -1,0 +1,19 @@
+specs/004-deepen-core-modules/tasks.md
+  s_77b2f87ca9d097::t_0b379a7df35f17 1-234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9babefaf5bdb26cd1ac7cafab60b839805834615",
+  "prompts": {},
+  "sessions": {
+    "s_77b2f87ca9d097": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9cf09e97-585f-4dc3-985b-7f1d8524d1e6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
