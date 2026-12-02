@@ -1,0 +1,29 @@
+CAPABILITIES.md
+  s_dbb8b6639ede7b::t_046289cf361749 186
+src/infrahub_mcp/errors.py
+  s_dbb8b6639ede7b::t_5096626a47b698 51-53
+  s_dbb8b6639ede7b::t_4828d6055b4047 50,135-137
+  s_dbb8b6639ede7b::t_0dcae8bd35e962 113
+tests/unit/test_read_only.py
+  s_dbb8b6639ede7b::t_db9390f008fcd8 33-50
+src/infrahub_mcp/tools/gql.py
+  s_dbb8b6639ede7b::t_0dcae8bd35e962 32,42
+changelog/+query-graphql-subscription.fixed.md
+  s_dbb8b6639ede7b::t_0dcae8bd35e962 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "054d4cd8f7fb0388cca1a2f21ab5f989166c732a",
+  "prompts": {},
+  "sessions": {
+    "s_dbb8b6639ede7b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23666-d38e-7781-9d4c-81fa6f40000f",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
