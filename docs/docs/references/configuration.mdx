@@ -14,7 +14,7 @@ The Infrahub MCP server is configured entirely through environment variables. Al
 | `INFRAHUB_PASSWORD` | Password for `INFRAHUB_USERNAME` | — |
 | `INFRAHUB_MCP_ENV_FILE` | Path to a `.env` file (`~` is expanded) whose Infrahub connection keys are loaded at startup: `INFRAHUB_ADDRESS`, `INFRAHUB_API_TOKEN`, `INFRAHUB_USERNAME`, `INFRAHUB_PASSWORD`, and nothing else (real env vars win). A missing default file is ignored; set to empty to disable loading | `./.env` |
 
-Set either `INFRAHUB_API_TOKEN` or both `INFRAHUB_USERNAME` and `INFRAHUB_PASSWORD`. The server refuses to start when you set a token and a password together. All of these credentials are shared by every MCP client; when each user needs their own identity, use [OIDC](../getting-started/authentication.mdx#oidc) or one of the passthrough modes described in [Authentication and authorization](#authentication-and-authorization).
+Set either `INFRAHUB_API_TOKEN` or both `INFRAHUB_USERNAME` and `INFRAHUB_PASSWORD`. The server refuses to start when you set a token and a password together. In `none` and `oidc` modes, every MCP client shares these credentials. The `token-passthrough` and `basic-passthrough` modes do not use them: each request calls Infrahub with the credential that the client sent. When each user needs their own identity, use [OIDC](../getting-started/authentication.mdx#oidc) or one of the passthrough modes described in [Authentication and authorization](#authentication-and-authorization).
 
 ## HTTP listener
 
