@@ -55,3 +55,4 @@ Mark deprecated docs clearly. Don't delete — update with pointers to replaceme
 - [0008](adr/0008-graph-traversal-over-schema-depth.md) - Graph Traversal Tools over Recursive Schema-Depth Expansion
 - [0009](adr/0009-session-branch-key-without-mcp-sessions.md) - Session-Branch Key Without MCP Sessions
 - [0010](adr/0010-hash-validated-schema-cache.md) - Hash-Validated Schema Cache for Passthrough Auth Modes
+- [0011](adr/0011-core-module-ownership.md) - One Owner for Each Core MCP Concern

@@ -30,9 +30,10 @@ from fastmcp.server.middleware.caching import (
 from fastmcp.tools.base import ToolResult
 from infrahub_sdk.exceptions import AuthenticationError, BranchNotFoundError, SchemaNotFoundError
 
+from infrahub_mcp import connection as mcp_connection
 from infrahub_mcp import schema_cache
-from infrahub_mcp import utils as mcp_utils
 from infrahub_mcp.config import ServerConfig
+from infrahub_mcp.context import AppContext
 from infrahub_mcp.middleware import (
     MetricsMiddleware,
     _build_response_caching_middleware,
@@ -46,7 +47,7 @@ from infrahub_mcp.schema_cache import (
     get_cached_graphql_sdl,
     get_cached_kind,
 )
-from infrahub_mcp.utils import AppContext
+from infrahub_mcp.session_branch import SessionBranches
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -185,7 +186,7 @@ def mock_client() -> MagicMock:
 
 @pytest.fixture
 def app_ctx() -> AppContext:
-    return AppContext(client=None, config=_make_config(), default_branch="main")
+    return AppContext(client=None, config=_make_config(), session_branches=SessionBranches())
 
 
 @pytest.fixture
@@ -198,8 +199,8 @@ def mock_ctx(app_ctx: AppContext) -> MagicMock:
 
 @pytest.fixture(autouse=True)
 def _patch_dependencies(mock_client: MagicMock, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    """Patch ``utils.get_client`` (the seam ``resolve_client`` uses) and get_default_branch for the module."""
-    monkeypatch.setattr(mcp_utils, "get_client", lambda _ctx: mock_client)
+    """Patch ``connection.get_client`` (the seam ``resolve_client`` uses) and the default branch."""
+    monkeypatch.setattr(mcp_connection, "get_client", lambda _ctx: mock_client)
 
     async def fake_default_branch(_ctx: Any) -> str:  # noqa: RUF029  # async signature required by production contract
         return "main"
@@ -418,7 +419,7 @@ class TestDisabledFlagUsesSdkCache:
         for client in clients:
             client.schema._fetch.return_value = schema
         remaining = iter(clients)
-        monkeypatch.setattr(mcp_utils, "get_client", lambda _ctx: next(remaining))
+        monkeypatch.setattr(mcp_connection, "get_client", lambda _ctx: next(remaining))
 
         first = await get_cached_branch_schema(mock_ctx)
         second = await get_cached_branch_schema(mock_ctx)
@@ -470,7 +471,7 @@ def _patch_fresh_client_per_call(
         built.append(client)
         return client
 
-    monkeypatch.setattr(mcp_utils, "get_client", build)
+    monkeypatch.setattr(mcp_connection, "get_client", build)
     return built
 
 
@@ -1100,7 +1101,7 @@ def _ctx_with_cap(max_branches: int) -> tuple[MagicMock, AppContext]:
     app_ctx = AppContext(
         client=None,
         config=_make_config(schema_cache_max_branches=max_branches),
-        default_branch="main",
+        session_branches=SessionBranches(),
     )
     ctx = MagicMock()
     ctx.request_context = MagicMock()
@@ -2337,7 +2338,7 @@ _PASSTHROUGH_AUTH_MODES = [
 
 def _ctx_for_auth_mode(auth_mode: str) -> tuple[MagicMock, AppContext]:
     """A request context whose ``AppContext`` runs in *auth_mode*."""
-    app_ctx = AppContext(client=None, config=_make_config(auth_mode=auth_mode), default_branch="main")
+    app_ctx = AppContext(client=None, config=_make_config(auth_mode=auth_mode), session_branches=SessionBranches())
     ctx = MagicMock()
     ctx.request_context = MagicMock()
     ctx.request_context.lifespan_context = app_ctx
@@ -4257,11 +4258,15 @@ class TestEntryRemoval:
         """``schema_cache_max_branches`` bounds memory only if the shared client lets go too."""
         lifespan = _make_client()
         lifespan.schema._fetch.side_effect = lambda branch: _make_branch_schema(schema_hash=f"H-{branch}")
-        app_ctx = AppContext(client=lifespan, config=_make_config(schema_cache_max_branches=1), default_branch="main")
+        app_ctx = AppContext(
+            client=lifespan,
+            config=_make_config(schema_cache_max_branches=1),
+            session_branches=SessionBranches(),
+        )
         ctx = MagicMock()
         ctx.request_context = MagicMock()
         ctx.request_context.lifespan_context = app_ctx
-        monkeypatch.setattr(mcp_utils, "get_client", lambda _ctx: lifespan)
+        monkeypatch.setattr(mcp_connection, "get_client", lambda _ctx: lifespan)
 
         await get_cached_branch_schema(ctx, branch="session-1")
         await get_cached_branch_schema(ctx, branch="session-2")

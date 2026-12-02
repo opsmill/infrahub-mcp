@@ -9,6 +9,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+    from infrahub_mcp.context import AppContext
+
 import pytest
 from fastmcp.exceptions import ToolError
 from starlette.middleware import Middleware as StarletteMiddleware
@@ -22,13 +24,14 @@ from infrahub_mcp.auth import (
     set_passthrough_token,
 )
 from infrahub_mcp.config import AuthMode, ServerConfig
+from infrahub_mcp.connection import get_client
 from infrahub_mcp.server import (
     _CredentialsPassthroughASGI,
     _decode_basic,
     _OAuthDiscoveryInterceptASGI,
     get_asgi_middleware,
 )
-from infrahub_mcp.utils import AppContext, get_client
+from tests.unit.conftest import make_app_context
 
 
 @pytest.fixture(autouse=True)
@@ -431,14 +434,14 @@ def infrahub_env() -> Generator[None]:
 def token_passthrough_ctx() -> MagicMock:
     """Mock Context wired for token-passthrough mode."""
     config = ServerConfig(auth_mode="token-passthrough")
-    return _make_ctx(AppContext(client=None, config=config))
+    return _make_ctx(make_app_context(client=None, config=config))
 
 
 @pytest.fixture
 def basic_passthrough_ctx() -> MagicMock:
     """Mock Context wired for basic-passthrough mode."""
     config = ServerConfig(auth_mode="basic-passthrough")
-    return _make_ctx(AppContext(client=None, config=config))
+    return _make_ctx(make_app_context(client=None, config=config))
 
 
 class TestGetClientPassthrough:
@@ -448,7 +451,7 @@ class TestGetClientPassthrough:
 
     def test_creates_client_with_token(self, infrahub_env: None, token_passthrough_ctx: MagicMock) -> None:
         set_passthrough_token("test-api-token")
-        with patch("infrahub_mcp.utils.InfrahubClient") as mock_cls:
+        with patch("infrahub_mcp.connection.InfrahubClient") as mock_cls:
             mock_client = MagicMock()
             mock_cls.return_value = mock_client
             result = get_client(token_passthrough_ctx)
@@ -463,7 +466,7 @@ class TestGetClientPassthrough:
         """Each get_client() call creates a new InfrahubClient so different
         tokens are never mixed across requests."""
         set_passthrough_token("token-a")
-        with patch("infrahub_mcp.utils.InfrahubClient") as mock_cls:
+        with patch("infrahub_mcp.connection.InfrahubClient") as mock_cls:
             client_a = MagicMock()
             client_b = MagicMock()
             mock_cls.side_effect = [client_a, client_b]
@@ -476,7 +479,7 @@ class TestGetClientPassthrough:
     def test_shared_client_in_non_passthrough_mode(self) -> None:
         config = ServerConfig(auth_mode="none")
         shared_client = MagicMock()
-        ctx = _make_ctx(AppContext(client=shared_client, config=config))
+        ctx = _make_ctx(make_app_context(client=shared_client, config=config))
 
         result = get_client(ctx)
         assert result is shared_client
@@ -487,7 +490,7 @@ class TestGetClientPassthrough:
 
     def test_creates_client_with_basic_credentials(self, infrahub_env: None, basic_passthrough_ctx: MagicMock) -> None:
         set_passthrough_basic(("alice", "s3cret"))
-        with patch("infrahub_mcp.utils.InfrahubClient") as mock_cls:
+        with patch("infrahub_mcp.connection.InfrahubClient") as mock_cls:
             mock_client = MagicMock()
             mock_cls.return_value = mock_client
             result = get_client(basic_passthrough_ctx)
@@ -508,7 +511,7 @@ class TestGetClientPassthrough:
         client reused across requests would let a later caller skip that check.
         """
         set_passthrough_basic(("alice", "s3cret"))
-        with patch("infrahub_mcp.utils.InfrahubClient") as mock_cls:
+        with patch("infrahub_mcp.connection.InfrahubClient") as mock_cls:
             mock_cls.side_effect = [MagicMock(), MagicMock()]
             first = get_client(basic_passthrough_ctx)
             second = get_client(basic_passthrough_ctx)
@@ -519,7 +522,7 @@ class TestGetClientPassthrough:
     @pytest.mark.parametrize("mode", ["token-passthrough", "basic-passthrough"])
     def test_raises_without_infrahub_address(self, mode: str) -> None:
         config = ServerConfig(auth_mode=cast("AuthMode", mode))
-        ctx = _make_ctx(AppContext(client=None, config=config))
+        ctx = _make_ctx(make_app_context(client=None, config=config))
 
         if mode == "token-passthrough":
             set_passthrough_token("some-token")
@@ -535,7 +538,7 @@ class TestGetClientPassthrough:
         """A lowercase ``infrahub_address`` is what the SDK itself reads, and it is
         what /health validates, so get_client() must resolve it the same way."""
         config = ServerConfig(auth_mode=cast("AuthMode", mode))
-        ctx = _make_ctx(AppContext(client=None, config=config))
+        ctx = _make_ctx(make_app_context(client=None, config=config))
 
         if mode == "token-passthrough":
             set_passthrough_token("some-token")
@@ -544,7 +547,7 @@ class TestGetClientPassthrough:
 
         with (
             patch.dict(os.environ, {"infrahub_address": "http://lower:8000"}, clear=True),
-            patch("infrahub_mcp.utils.InfrahubClient") as mock_cls,
+            patch("infrahub_mcp.connection.InfrahubClient") as mock_cls,
         ):
             get_client(ctx)
 
@@ -552,7 +555,7 @@ class TestGetClientPassthrough:
 
     def test_raises_when_shared_client_is_none(self) -> None:
         config = ServerConfig(auth_mode="none")
-        ctx = _make_ctx(AppContext(client=None, config=config))
+        ctx = _make_ctx(make_app_context(client=None, config=config))
 
         with pytest.raises(ToolError, match="No Infrahub client available"):
             get_client(ctx)

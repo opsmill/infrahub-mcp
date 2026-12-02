@@ -51,8 +51,9 @@ import httpx
 from fastmcp.exceptions import ToolError
 from infrahub_sdk.exceptions import AuthenticationError, BranchNotFoundError, SchemaNotFoundError
 
-from infrahub_mcp.constants import AUTH_MODE_BASIC_PASSTHROUGH, AUTH_MODE_TOKEN_PASSTHROUGH
-from infrahub_mcp.utils import AppContext, get_app_ctx, get_default_branch, resolve_client
+from infrahub_mcp.connection import resolve_client
+from infrahub_mcp.constants import PASSTHROUGH_AUTH_MODES
+from infrahub_mcp.context import AppContext, get_app_context
 
 if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
@@ -65,6 +66,13 @@ if TYPE_CHECKING:
     from infrahub_mcp.config import ServerConfig
 
 logger = logging.getLogger("infrahub_mcp.schema_cache")
+
+
+async def get_default_branch(ctx: Context) -> str:
+    """Resolve the default branch without a module import cycle through error mapping."""
+    from infrahub_mcp.session_branch import get_default_branch as resolve_default_branch  # noqa: PLC0415
+
+    return await resolve_default_branch(ctx)
 
 
 @dataclass(frozen=True, slots=True)
@@ -673,10 +681,6 @@ def _install_into_client(client: InfrahubClient, entry: CachedSchemaEntry) -> No
     client.schema.set_cache(schema=entry.schema, branch=entry.branch)
 
 
-_PASSTHROUGH_AUTH_MODES = frozenset({AUTH_MODE_TOKEN_PASSTHROUGH, AUTH_MODE_BASIC_PASSTHROUGH})
-"""Auth modes in which the credential behind a client is the caller's, not the server's."""
-
-
 def _caller_is_validated(app_ctx: AppContext, client: InfrahubClient, branch: str) -> bool:
     """Return True when *client* may be served a cached entry for *branch* without an upstream call.
 
@@ -686,7 +690,7 @@ def _caller_is_validated(app_ctx: AppContext, client: InfrahubClient, branch: st
     call with its credential succeeded. Passthrough clients are built for each
     call, so nothing carries over from an earlier request.
     """
-    if app_ctx.config.auth_mode not in _PASSTHROUGH_AUTH_MODES:
+    if app_ctx.config.auth_mode not in PASSTHROUGH_AUTH_MODES:
         return True
     return branch in client.schema.cache
 
@@ -1000,7 +1004,7 @@ async def _ensure_entry(
     being served stale, and one that waited for the lock while another caller's
     attempt failed fails fast (:func:`_raise_if_failed_while_queued`).
     """
-    app_ctx = get_app_ctx(ctx)
+    app_ctx = get_app_context(ctx)
     resolved_branch = await _resolve_branch(ctx, branch)
     config = app_ctx.config
     metrics = _get_metrics()
@@ -1127,7 +1131,7 @@ async def get_cached_branch_schema(
 
     With ``schema_cache_enabled=False`` only the SDK's per-client cache is used.
     """
-    app_ctx = get_app_ctx(ctx)
+    app_ctx = get_app_context(ctx)
     client = resolve_client(ctx, client)
     if not app_ctx.config.schema_cache_enabled:
         return await _sdk_cached_branch_schema(client, _sdk_branch(client, branch))
@@ -1212,7 +1216,7 @@ async def get_cached_graphql_sdl(
     :func:`get_cached_branch_schema`). With ``schema_cache_enabled=False`` the
     SDL is fetched on every call.
     """
-    app_ctx = get_app_ctx(ctx)
+    app_ctx = get_app_context(ctx)
     client = resolve_client(ctx, client)
     if not app_ctx.config.schema_cache_enabled:
         sdk_branch = _sdk_branch(client, branch)
@@ -1264,7 +1268,7 @@ async def get_cached_kind(
 
     # Lazy revalidation: kind absent, the cache may be stale. Debounced per
     # branch — see _FORCED_REVALIDATE_DEBOUNCE_SECONDS.
-    app_ctx = get_app_ctx(ctx)
+    app_ctx = get_app_context(ctx)
     if not app_ctx.config.schema_cache_enabled:
         # Caching off — defer to the SDK, which resolves the branch itself.
         return await client.schema.get(kind=kind, branch=branch or None)

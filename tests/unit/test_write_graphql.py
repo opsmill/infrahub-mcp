@@ -37,7 +37,7 @@ from infrahub_mcp.tools.write import mutate_graphql
 async def test_invalid_mutation_has_no_sdk_or_session_side_effects(query: str, error: str) -> None:
     with (
         patch("infrahub_mcp.tools.write.get_client") as get_client,
-        patch("infrahub_mcp.tools.write.get_or_create_session_branch", new_callable=AsyncMock) as session_branch,
+        patch("infrahub_mcp.tools.write.resolve_session_branch", new_callable=AsyncMock) as session_branch,
     ):
         with pytest.raises(ToolError, match=error):
             await mutate_graphql(ctx=MagicMock(), query=query)
@@ -63,7 +63,7 @@ async def test_valid_mutation_uses_session_branch_and_preserves_document(query: 
 
     with (
         patch("infrahub_mcp.tools.write.get_client", return_value=client),
-        patch("infrahub_mcp.tools.write.get_or_create_session_branch", new_callable=AsyncMock) as session_branch,
+        patch("infrahub_mcp.tools.write.resolve_session_branch", new_callable=AsyncMock) as session_branch,
     ):
         session_branch.return_value = "mcp/session-test"
         result = await mutate_graphql(ctx=ctx, query=query)

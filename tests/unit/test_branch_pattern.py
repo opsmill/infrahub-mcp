@@ -5,30 +5,30 @@ from __future__ import annotations
 import re
 from unittest.mock import patch
 
-from infrahub_mcp.utils import _has_placeholders, expand_branch_pattern
+from infrahub_mcp.session_branch import expand_branch_pattern, has_placeholders
 
 
 class TestHasPlaceholders:
     def test_with_date(self) -> None:
-        assert _has_placeholders("mcp/session-{date}") is True
+        assert has_placeholders("mcp/session-{date}") is True
 
     def test_with_hex(self) -> None:
-        assert _has_placeholders("mcp/{hex}") is True
+        assert has_placeholders("mcp/{hex}") is True
 
     def test_with_user(self) -> None:
-        assert _has_placeholders("mcp/{user}-branch") is True
+        assert has_placeholders("mcp/{user}-branch") is True
 
     def test_with_multiple(self) -> None:
-        assert _has_placeholders("mcp/{user}-{date}-{hex}") is True
+        assert has_placeholders("mcp/{user}-{date}-{hex}") is True
 
     def test_fixed_name(self) -> None:
-        assert _has_placeholders("staging") is False
+        assert has_placeholders("staging") is False
 
     def test_fixed_with_braces_but_not_placeholder(self) -> None:
-        assert _has_placeholders("mcp/{other}") is False
+        assert has_placeholders("mcp/{other}") is False
 
     def test_empty(self) -> None:
-        assert _has_placeholders("") is False
+        assert has_placeholders("") is False
 
 
 class TestExpandBranchPattern:
@@ -62,12 +62,12 @@ class TestExpandBranchPattern:
 
 class TestExpandBranchPatternUser:
     def test_user_placeholder_with_oidc_identity(self) -> None:
-        with patch("infrahub_mcp.utils.get_user_from_token", return_value="alice-example.com"):
+        with patch("infrahub_mcp.session_branch.get_user_from_token", return_value="alice-example.com"):
             result = expand_branch_pattern("mcp/{user}-{date}", user_claim="email")
         assert "alice-example.com" in result
 
     def test_user_placeholder_anonymous_when_no_token(self) -> None:
-        with patch("infrahub_mcp.utils.get_user_from_token", return_value="anonymous"):
+        with patch("infrahub_mcp.session_branch.get_user_from_token", return_value="anonymous"):
             result = expand_branch_pattern("mcp/{user}-{date}", user_claim="email")
         assert "anonymous" in result
 

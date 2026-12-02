@@ -1,27 +1,21 @@
 """Write tools for the Infrahub MCP server."""
 
 import logging
-from collections.abc import Iterator
 from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
-from fastmcp.exceptions import ToolError
-from graphql import OperationType
-from graphql import parse as gql_parse
-from graphql.error import GraphQLSyntaxError
-from infrahub_sdk.exceptions import GraphQLError, NodeNotFoundError, SchemaNotFoundError
+from infrahub_sdk.exceptions import GraphQLError, NodeNotFoundError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from infrahub_mcp.schema import get_valid_kinds_summary
-from infrahub_mcp.schema_cache import get_cached_kind
-from infrahub_mcp.utils import (
-    _log_and_raise_error,
-    get_client,
-    get_or_create_session_branch,
+from infrahub_mcp.connection import get_client
+from infrahub_mcp.errors import check_graphql_document, raise_tool_error, resolve_kind_schema
+from infrahub_mcp.session_branch import (
+    get_default_branch,
     get_session_branch,
-    recover_if_session_branch_stale,
+    recover_after_write_error,
     reset_or_switch_session_branch,
+    resolve_session_branch,
 )
 
 # pylint: disable=duplicate-code
@@ -30,102 +24,6 @@ logger = logging.getLogger(__name__)
 
 _NO_IDENTIFIER_MSG = "Provide either 'id' (UUID) or 'hfid' (human-friendly ID list) to identify the node."
 _BRANCH_NOTE = "All writes target the active session branch, auto-created on the first write of a session."
-
-_READ_ONLY_MARKERS = ("read-only", "read only", "has been merged")
-
-
-def _is_read_only_error(exc: GraphQLError) -> bool:
-    """Return True if a GraphQL error indicates the target branch is merged/read-only."""
-    text = str(exc).lower()
-    return any(marker in text for marker in _READ_ONLY_MARKERS)
-
-
-async def _maybe_recover_read_only(ctx: Context, exc: GraphQLError) -> None:
-    """Recover from a session branch merged/deleted mid-write (FR-011).
-
-    Only acts when the error *looks* branch-related (cheap pre-filter) **and**
-    Infrahub confirms the session branch is no longer writable: it then clears the
-    cached branch and raises a retryable error so the next write provisions a fresh
-    one. The failed mutation is deliberately not replayed (an arbitrary mutation
-    could partially apply). For any other error — including an unrelated read-only
-    *attribute* error on a perfectly writable branch — it returns so the caller's
-    normal error handling proceeds and the valid session branch is preserved.
-    """
-    if not _is_read_only_error(exc):
-        return
-    detail = await recover_if_session_branch_stale(ctx)
-    if detail is None:
-        return
-    await _log_and_raise_error(
-        ctx=ctx,
-        error=f"Session branch {detail}; it was cleared during the write.",
-        remediation="Retry the operation — a fresh session branch will be created automatically.",
-    )
-
-
-# Infrahub built-in mutations that operate independently of the target branch and
-# would escape session-branch isolation: branch management can merge into / delete the
-# default branch outside the propose_changes review gate; schema mutations alter the
-# instance globally. Names confirmed against infrahub-sdk; update if the SDK adds more.
-_BLOCKED_MUTATIONS = frozenset(
-    {
-        "BranchCreate",
-        "BranchDelete",
-        "BranchMerge",
-        "BranchRebase",
-        "BranchUpdate",
-        "BranchValidate",
-        "SchemaDropdownAdd",
-        "SchemaDropdownRemove",
-        "SchemaEnumAdd",
-        "SchemaEnumRemove",
-    }
-)
-
-
-def _collect_field_names(node: Any) -> Iterator[str]:
-    """Yield every field name reachable from a node's selection set.
-
-    Recurses through inline fragments and nested selections so a privileged field
-    cannot hide inside ``... on Mutation { ... }``. Named fragment definitions are
-    scanned separately as top-level document definitions.
-    """
-    selection_set = getattr(node, "selection_set", None)
-    if selection_set is None:
-        return
-    for selection in selection_set.selections:
-        if getattr(selection, "kind", "") == "field":
-            yield selection.name.value
-        yield from _collect_field_names(selection)
-
-
-def _assert_no_privileged_mutations(query: str) -> None:
-    """Reject non-mutation operations and branch-/schema-management mutations in ``mutate_graphql``.
-
-    Branch/schema mutations bypass session-branch isolation and the human-review
-    gate, so they are not valid session-scoped writes — branch changes go through
-    ``reset_session_branch`` and merges through ``propose_changes``. Field names are
-    inspected recursively (inline fragments, fragment definitions) so a blocked
-    mutation cannot be smuggled in via ``... on Mutation { ... }``.
-    """
-    try:
-        document = gql_parse(query)
-    except GraphQLSyntaxError as exc:
-        msg = f"Invalid GraphQL syntax: {exc}. Fix the mutation and retry; read infrahub://graphql-schema for the SDL."
-        raise ToolError(msg) from exc
-    for definition in document.definitions:
-        operation = getattr(definition, "operation", None)
-        if operation is not None and operation != OperationType.MUTATION:
-            msg = "mutate_graphql only accepts GraphQL mutations; use query_graphql for reads."
-            raise ToolError(msg)
-        for name in _collect_field_names(definition):
-            if name in _BLOCKED_MUTATIONS:
-                msg = (
-                    f"Mutation '{name}' is not allowed via mutate_graphql. Branch and schema "
-                    "management bypass session-branch isolation and the review gate. Use "
-                    "reset_session_branch for branch changes and propose_changes to merge."
-                )
-                raise ToolError(msg)
 
 
 @mcp.tool(
@@ -187,18 +85,10 @@ async def node_upsert(  # pylint: disable=too-many-locals
         Dict with node id, display_label, and branch on success.
     """
     client = get_client(ctx)
-    session_branch = await get_or_create_session_branch(ctx)
+    session_branch = await resolve_session_branch(ctx)
 
     # Validate kind exists
-    try:
-        schema = await get_cached_kind(ctx, kind=kind, branch=session_branch, client=client)
-    except SchemaNotFoundError:
-        valid = await get_valid_kinds_summary(ctx, branch=session_branch, client=client)
-        await _log_and_raise_error(
-            ctx=ctx,
-            error=f"Schema not found for kind: {kind}.",
-            remediation=f"{valid}\nCall get_schema() for details on any kind.",
-        )
+    schema = await resolve_kind_schema(ctx, client, kind, session_branch)
 
     sdk_data = {key: {"value": value} for key, value in data.items()}
     unknown_attrs: list[str] = []
@@ -236,10 +126,10 @@ async def node_upsert(  # pylint: disable=too-many-locals
             await node.save()
 
     except NodeNotFoundError as exc:
-        await _log_and_raise_error(ctx=ctx, error=exc, remediation=_NO_IDENTIFIER_MSG)
+        await raise_tool_error(ctx=ctx, error=exc, remediation=_NO_IDENTIFIER_MSG)
     except GraphQLError as exc:
-        await _maybe_recover_read_only(ctx, exc)
-        await _log_and_raise_error(
+        await recover_after_write_error(ctx, exc)
+        await raise_tool_error(
             ctx=ctx,
             error=exc,
             remediation=f"Check attribute names against infrahub://schema/{kind}.",
@@ -292,24 +182,16 @@ async def node_delete(
         Dict confirming deletion on success.
     """
     if id is None and hfid is None:
-        await _log_and_raise_error(
+        await raise_tool_error(
             ctx=ctx,
             error="No node identifier provided.",
             remediation=_NO_IDENTIFIER_MSG,
         )
 
     client = get_client(ctx)
-    session_branch = await get_or_create_session_branch(ctx)
+    session_branch = await resolve_session_branch(ctx)
 
-    try:
-        schema = await get_cached_kind(ctx, kind=kind, branch=session_branch, client=client)
-    except SchemaNotFoundError:
-        valid = await get_valid_kinds_summary(ctx, branch=session_branch, client=client)
-        await _log_and_raise_error(
-            ctx=ctx,
-            error=f"Schema not found for kind: {kind}.",
-            remediation=f"{valid}\nCall get_schema() for details on any kind.",
-        )
+    schema = await resolve_kind_schema(ctx, client, kind, session_branch)
 
     try:
         get_kwargs: dict[str, Any] = {"kind": schema.kind, "branch": session_branch}
@@ -323,10 +205,10 @@ async def node_delete(
         await node.delete()
 
     except NodeNotFoundError as exc:
-        await _log_and_raise_error(ctx=ctx, error=exc, remediation="Verify the id/hfid is correct.")
+        await raise_tool_error(ctx=ctx, error=exc, remediation="Verify the id/hfid is correct.")
     except GraphQLError as exc:
-        await _maybe_recover_read_only(ctx, exc)
-        await _log_and_raise_error(
+        await recover_after_write_error(ctx, exc)
+        await raise_tool_error(
             ctx=ctx,
             error=exc,
             remediation=(
@@ -380,16 +262,14 @@ async def propose_changes(
     client = get_client(ctx)
     session_branch = get_session_branch(ctx)
     if session_branch is None:
-        await _log_and_raise_error(
+        await raise_tool_error(
             ctx=ctx,
             error="No session branch exists yet.",
             remediation="Make at least one write (node_upsert / node_delete) before proposing changes.",
         )
 
     if destination_branch is None:
-        branches = await client.branch.all()
-        resolved = next((name for name, b in branches.items() if b.is_default), "main")
-        destination_branch = resolved
+        destination_branch = await get_default_branch(ctx)
 
     await ctx.info(f"Creating proposed change from branch {session_branch} to {destination_branch}")
 
@@ -403,7 +283,7 @@ async def propose_changes(
         )
         await node.save()
     except GraphQLError as exc:
-        await _log_and_raise_error(
+        await raise_tool_error(
             ctx=ctx,
             error=exc,
             remediation="Verify the destination branch exists and your session branch has changes to propose.",
@@ -450,15 +330,15 @@ async def mutate_graphql(
     Returns:
         The result of the mutation.
     """
-    _assert_no_privileged_mutations(query)
+    check_graphql_document(query, allow="mutation")
     client = get_client(ctx)
-    branch = await get_or_create_session_branch(ctx)
+    branch = await resolve_session_branch(ctx)
 
     try:
         data = await client.execute_graphql(query=query, branch_name=branch)
     except GraphQLError as exc:
-        await _maybe_recover_read_only(ctx, exc)
-        await _log_and_raise_error(
+        await recover_after_write_error(ctx, exc)
+        await raise_tool_error(
             ctx,
             exc,
             remediation=(
