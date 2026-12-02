@@ -2,7 +2,7 @@
 
 **Feature Branch**: `001-infrahub-testcontainers`
 **Created**: 2026-05-22
-**Status**: In progress — integration tests and the `pytest -m integration` flow exist; the CI job (T019–T021) and the follow-up tasks below are open
+**Status**: In progress — integration tests run locally (`pytest -m integration`) and in CI (`python-integration-tests`, #245); the remaining open tasks are listed in tasks.md.
 **Input**: User description: "I want to use infrahub testcontainers to run integration tests"
 
 ## Clarifications

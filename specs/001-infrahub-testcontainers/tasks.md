@@ -76,7 +76,7 @@ Single project. Source under `src/infrahub_mcp/`, tests under `tests/` at repo r
 
 **Independent Test**: Open a PR that breaks the MCP↔Infrahub interaction → the CI `integration-tests` job fails and blocks merge.
 
-- [ ] T019 [US2] Add an `integration-tests` job to `.github/workflows/ci.yml`: `ubuntu-latest`, setup uv + Python 3.13, `uv sync --all-groups`, `uv run pytest -m integration --tb=short`, pin `INFRAHUB_TESTING_IMAGE_VER`, reuse the existing `files-changed` path filter (research D4; FR-006, FR-008)
+- [X] T019 [US2] Add an `integration-tests` job to `.github/workflows/ci.yml`: `ubuntu-latest`, setup uv + Python 3.13, `uv sync --all-groups`, `uv run pytest -m integration --tb=short`, pin `INFRAHUB_TESTING_IMAGE_VER`, reuse the existing `files-changed` path filter (research D4; FR-006, FR-008) — done in #245 as the `python-integration-tests` job; the image version defaults to the locked `infrahub-testcontainers` version and the job prints it, and the job runs on a new `integration_tests_all` path filter
 - [ ] T020 [US2] Ensure the CI job surfaces diagnostic context on failure (failing test name, per-test branch, last ~200 lines of `infrahub-server`/`task-worker` logs) in `.github/workflows/ci.yml` (research D7; FR-012)
 - [ ] T021 [P] [US2] Document the required-check / branch-protection setup that gates merges to `stable` on the `integration-tests` job (research D4; SC-003)
 
