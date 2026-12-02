@@ -1,0 +1,36 @@
+dev/adr/0010-hash-validated-schema-cache.md
+  s_497cabdc2608ae::t_870f3813d660c0 25
+  s_497cabdc2608ae::t_15e25ceea87d4c 28
+  s_497cabdc2608ae::t_0a9f4f34dc42fe 51
+src/infrahub_mcp/schema_cache.py
+  s_497cabdc2608ae::t_6dbaed7d19226a 1353-1358
+  s_497cabdc2608ae::t_c3bdcd58db393f 80-86
+  s_497cabdc2608ae::t_c8864e5c99469a 909-913
+  s_497cabdc2608ae::t_6d89ae07743340 936-940,949-979,995-997,1002
+  s_497cabdc2608ae::t_f57789d92d1736 1372-1375
+  s_497cabdc2608ae::t_c424dea8345e6d 244-247,250-257,263-264
+  s_497cabdc2608ae::t_f7480017df50aa 598-600
+  s_497cabdc2608ae::t_736de3601dc8f0 611-612
+  s_497cabdc2608ae::t_bc2682650d842d 265-266
+tests/unit/test_schema_cache.py
+  s_497cabdc2608ae::t_298d544f2b7b88 1008,1013,1015,1019,1021-1095
+  s_497cabdc2608ae::t_cb3a916a11a676 2926-2985
+changelog/84.added.md
+  s_497cabdc2608ae::t_94c6f406b8beda 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "466625afcb8432f9c81255bdfc4c83b39a74e507",
+  "prompts": {},
+  "sessions": {
+    "s_497cabdc2608ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9fc45039-120f-41d6-82b9-bab741359650",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
