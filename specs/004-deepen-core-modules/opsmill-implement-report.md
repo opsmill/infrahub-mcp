@@ -37,9 +37,13 @@ All tests ran on macOS with Python 3.13.5 in the uv virtual environment. The uni
 | `tests/unit/test_schema_expand.py::test_build_filter_list_without_peers`, `::test_build_filter_list_skips_missing_peer`, `::test_fetch_peer_schemas_fetches_each_unique_peer_once`, `::test_schema_detail_filters_match_validate_filters` | unit | `uv run pytest tests/unit tests/transport -q` | 2026-12-02T09:59:11Z | n/a | `522 passed, 19 skipped in 32.07s` |
 | `tests/unit/test_errors.py::*` (29 tests, including the 11 moved `TestPrivilegedMutationGuard` tests and `test_schema_resource_unknown_kind_lists_valid_kinds`) | unit | `uv run pytest tests/unit/test_errors.py -q` | 2026-12-02T10:25:35Z | n/a | `29 passed in 0.03s` |
 | `tests/transport/test_server.py::test_resource_error_preserves_session` (modified) | transport | `uv run pytest tests/unit tests/transport -q` | 2026-12-02T10:25:27Z | n/a | `540 passed, 19 skipped in 34.27s` |
-| Integration tests (unchanged; regression check) | integration | `uv run pytest -m integration -q` | 2026-12-02T10:07:13Z | Docker, infrahub-testcontainers | `12 passed, 568 deselected, 5 warnings in 103.52s (0:01:43)` |
+| Integration tests (unchanged; regression check, re-run on code head `8bcbb31`) | integration | `uv run pytest -m integration -q -p no:pytest-infrahub-performance-test` | 2026-12-02T10:30:10Z | Docker, infrahub-testcontainers | `12 passed, 568 deselected, 5 warnings in 129.33s (0:02:09)` |
 
 **Final gate** (after the fixes from the review): `uv run pytest tests/unit tests/transport -q` → `540 passed, 19 skipped in 34.27s`. The baseline was 484 passed and 19 skipped. `invoke format lint`, `ruff check .`, `ty check .` and `pre-commit run --from-ref 986867a --to-ref HEAD` all pass.
+
+**Mutation check for the dropped T009 assertion** (2026-12-02T10:29Z): with the lock-user decrement removed from `SessionBranches.lock`, `uv run pytest tests/unit/test_session_branch.py -q` gives `2 failed, 49 passed`. The failing tests are `TestSessionStateLifecycle::test_lock_trim_skips_locks_in_use` and `::test_lock_with_waiters_is_not_dropped_after_release`. So the remaining tests still detect a broken lock-user count, and the code was restored after the check.
+
+**SC-001 and SC-007**: SC-001 holds. Every existing test passes, and the only test changes move tests onto the new interfaces, except the one dropped assertion described in §5 and the transport test that expects the FR-012 text. SC-007 holds with one note: the new test files patch only `fastmcp.server.dependencies.get_access_token` and `infrahub_mcp.connection.InfrahubClient`. These are the FastMCP and SDK adapters at the seam. No test patches a function inside the new modules.
 
 **Checks of the success criteria** (T034): SC-002, SC-003 and SC-004 have no matches. For SC-005, "Schema not found for kind" and `gql_parse(` each appear once, both in `errors.py`. For SC-006, the filter names are built only in `schema.build_filter_list`.
 
@@ -73,6 +77,8 @@ The orchestrator also fixed one finding that `ty check .` reported in CI: in `te
 - **One session-branch assertion was dropped**: the check that the lock-user count returns to empty. It has no equivalent through the new interface, which is recorded in `test-map.md`. The lock-trim tests still fail when the lock-trim logic is broken on purpose.
 - **`SessionBranches` interface**: it has public methods `get`, `set`, `discard`, `lock` and `default_branch`, which the contract does not list. Without them, the module functions would need `noqa: SLF001`. Its private attributes are still not accessed outside the class.
 - **Review triage**: the five nits introduced by this branch were small and in one place each, so they were fixed. The pre-existing findings were left for separate work.
+- **Hivemind**: the subagents did not read Hivemind. The orchestrator read it at the end. No recorded decision conflicts with the new layout. One note says the planned telemetry work (INFP-782) uses `utils._validated_session_id`, which now lives in `session_branch.py`. Two notes were added: the module layout and decisions, and the pre-existing bugs.
+- **Plan text**: the plan says "FastMCP 3.x", but the repository pins FastMCP 4.1.3. That does not affect the code.
 - **`ruff format` and the contract file**: `ruff format` rewrites the Python blocks in `contracts/module-interfaces.md`. Each chunk reverted that file.
 
 ## 6. Suggested next steps
