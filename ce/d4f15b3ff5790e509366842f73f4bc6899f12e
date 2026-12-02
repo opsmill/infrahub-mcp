@@ -1,0 +1,21 @@
+docs/docs/references/configuration.mdx
+  s_497cabdc2608ae::t_61e74bf8194b50 17
+docs/docs/getting-started/authentication.mdx
+  s_497cabdc2608ae::t_abf2eb6afc1db5 13,104,139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ced4f15b3ff5790e509366842f73f4bc6899f12e",
+  "prompts": {},
+  "sessions": {
+    "s_497cabdc2608ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9fc45039-120f-41d6-82b9-bab741359650",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
