@@ -60,20 +60,23 @@ async def get_schema(
     Returns:
         JSON catalog (no kind) or TOON-encoded schema detail (with kind).
     """
+    # One client for the whole call: in the passthrough modes each unprimed
+    # client probes Infrahub with the caller's credential, so the detail read
+    # and the valid-kinds summary on its error path must share one.
     client = get_client(ctx)
-
     if kind is None:
-        catalog = await get_schema_catalog(client, branch=branch)
+        catalog = await get_schema_catalog(ctx, branch=branch, client=client)
         return json.dumps(catalog, separators=(",", ":"))
 
     expand_peers = get_config(ctx).schema_expand_peers if expand is None else expand
 
     try:
-        detail = await get_schema_detail(client, kind=kind, branch=branch, expand_peers=expand_peers)
+        detail = await get_schema_detail(ctx, kind=kind, branch=branch, expand_peers=expand_peers, client=client)
     except SchemaNotFoundError:
         await raise_tool_error(
             ctx,
             *await kind_not_found(
+                ctx,
                 client,
                 kind,
                 branch,

@@ -249,6 +249,15 @@ def get_client(ctx: Context) -> InfrahubClient:
     return app_ctx.client
 
 
+def resolve_client(ctx: Context, client: InfrahubClient | None) -> InfrahubClient:
+    """Reuse a caller's client or resolve one for this request.
+
+    Passthrough modes create a fresh client on each ``get_client`` call, so
+    schema reads must pass the same client through their cache and SDK calls.
+    """
+    return client if client is not None else get_client(ctx)
+
+
 def get_config(ctx: Context) -> ServerConfig:
     """Return the server configuration for the current request."""
     return get_app_context(ctx).config

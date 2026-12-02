@@ -18,6 +18,7 @@ from graphql.error import GraphQLSyntaxError
 from infrahub_sdk.exceptions import SchemaNotFoundError
 
 from infrahub_mcp.schema import get_valid_kinds_summary
+from infrahub_mcp.schema_cache import get_cached_kind
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -64,6 +65,7 @@ async def raise_tool_error(ctx: Context, error: str | Exception, remediation: st
 
 
 async def kind_not_found(
+    ctx: Context,
     client: InfrahubClient,
     kind: str,
     branch: str | None,
@@ -71,7 +73,7 @@ async def kind_not_found(
     next_step: str = DEFAULT_KIND_NEXT_STEP,
 ) -> tuple[str, str]:
     """Return the ``(error, remediation)`` pair for an unknown kind, listing the valid kinds."""
-    valid = await get_valid_kinds_summary(client, branch=branch)
+    valid = await get_valid_kinds_summary(ctx, branch=branch, client=client)
     return f"Schema not found for kind: {kind}.", f"{valid}\n{next_step}"
 
 
@@ -80,9 +82,9 @@ async def resolve_kind_schema(
 ) -> MainSchemaTypesAPI:
     """Return the schema of ``kind``, or raise the kind-not-found tool error."""
     try:
-        return await client.schema.get(kind=kind, branch=branch)
+        return await get_cached_kind(ctx, kind=kind, branch=branch, client=client)
     except SchemaNotFoundError:
-        await raise_tool_error(ctx, *await kind_not_found(client, kind, branch))
+        await raise_tool_error(ctx, *await kind_not_found(ctx, client, kind, branch))
 
 
 def _collect_field_names(node: Any) -> Iterator[str]:

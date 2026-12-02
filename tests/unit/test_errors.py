@@ -1,7 +1,7 @@
 """Tests for the error mapping module: tool errors, kind resolution and the GraphQL document policy."""
 
 from typing import Any, Literal
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastmcp.exceptions import ResourceError, ToolError
@@ -72,29 +72,44 @@ async def test_raise_tool_error_logs_error_text_only() -> None:
 
 async def test_kind_not_found_lists_sorted_valid_kinds() -> None:
     client = _fake_client()
-    error, remediation = await kind_not_found(client, "Unknown", "main")
+    ctx = _fake_ctx(client)
+    with patch("infrahub_mcp.schema.get_cached_branch_schema", new_callable=AsyncMock) as branch_read:
+        branch_read.return_value.nodes = client.schema.all.return_value
+        error, remediation = await kind_not_found(ctx, client, "Unknown", "main")
     assert error == "Schema not found for kind: Unknown."
     assert remediation == f"Valid kinds: InfraDevice, InfraSite\n{DEFAULT_KIND_NEXT_STEP}"
-    client.schema.all.assert_awaited_once_with(branch="main")
+    branch_read.assert_awaited_once_with(ctx, branch="main", client=client)
 
 
 async def test_kind_not_found_custom_next_step() -> None:
-    _, remediation = await kind_not_found(_fake_client(), "Unknown", None, next_step="Do this.")
+    client = _fake_client()
+    ctx = _fake_ctx(client)
+    with patch("infrahub_mcp.schema.get_cached_branch_schema", new_callable=AsyncMock) as branch_read:
+        branch_read.return_value.nodes = client.schema.all.return_value
+        _, remediation = await kind_not_found(ctx, client, "Unknown", None, next_step="Do this.")
     assert remediation == "Valid kinds: InfraDevice, InfraSite\nDo this."
 
 
 async def test_resolve_kind_schema_returns_schema() -> None:
     client = _fake_client()
     schema = MagicMock()
-    client.schema.get = AsyncMock(return_value=schema)
-    assert await resolve_kind_schema(_fake_ctx(), client, "InfraSite", "main") is schema
-    client.schema.get.assert_awaited_once_with(kind="InfraSite", branch="main")
+    ctx = _fake_ctx(client)
+    with patch("infrahub_mcp.errors.get_cached_kind", new_callable=AsyncMock, return_value=schema) as cached_kind:
+        assert await resolve_kind_schema(ctx, client, "InfraSite", "main") is schema
+    cached_kind.assert_awaited_once_with(ctx, kind="InfraSite", branch="main", client=client)
 
 
 async def test_resolve_kind_schema_unknown_kind_raises_tool_error() -> None:
-    ctx = _fake_ctx()
-    with pytest.raises(ToolError) as exc_info:
-        await resolve_kind_schema(ctx, _fake_client(), "Unknown", "main")
+    client = _fake_client()
+    ctx = _fake_ctx(client)
+    with (
+        patch("infrahub_mcp.errors.get_cached_kind", new_callable=AsyncMock) as cached_kind,
+        patch("infrahub_mcp.schema.get_cached_branch_schema", new_callable=AsyncMock) as branch_read,
+    ):
+        cached_kind.side_effect = SchemaNotFoundError(identifier="Unknown")
+        branch_read.return_value.nodes = client.schema.all.return_value
+        with pytest.raises(ToolError) as exc_info:
+            await resolve_kind_schema(ctx, client, "Unknown", "main")
     assert str(exc_info.value) == (
         "Schema not found for kind: Unknown.\n\nRemediation: Valid kinds: InfraDevice, InfraSite\n"
         "Call get_schema() for details on any kind."
@@ -203,8 +218,14 @@ async def test_schema_resource_unknown_kind_lists_valid_kinds() -> None:
     """Reading infrahub://schema/Unknown gives the shared kind-not-found text (FR-012)."""
     client = _fake_client()
     ctx = _fake_ctx(client)
-    with pytest.raises(ResourceError) as exc_info:
-        await schema_kind_detail("Unknown", ctx)
+    with (
+        patch("infrahub_mcp.resources.schema.get_schema_detail", new_callable=AsyncMock) as detail,
+        patch("infrahub_mcp.schema.get_cached_branch_schema", new_callable=AsyncMock) as branch_read,
+    ):
+        detail.side_effect = SchemaNotFoundError(identifier="Unknown")
+        branch_read.return_value.nodes = client.schema.all.return_value
+        with pytest.raises(ResourceError) as exc_info:
+            await schema_kind_detail("Unknown", ctx)
     message = str(exc_info.value)
     assert "Valid kinds:" in message
     assert message == (

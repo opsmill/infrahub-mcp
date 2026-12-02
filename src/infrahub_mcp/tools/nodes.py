@@ -86,7 +86,7 @@ async def _get_total_count(
         return -1
 
 
-async def _validate_filters(  # noqa: PLR0913, PLR0917
+async def _validate_filters(  # pylint: disable=too-many-arguments,too-many-positional-arguments  # noqa: PLR0913, PLR0917
     ctx: Context,
     client: "InfrahubClient",
     schema: MainSchemaTypesAPI,
@@ -98,7 +98,9 @@ async def _validate_filters(  # noqa: PLR0913, PLR0917
 
     Args:
         ctx: MCP context for logging and error reporting.
-        client: Infrahub SDK client.
+        client: The request's SDK client, handed to the schema-cache reads so
+            the peer-kind lookups go through — and prime — the same client
+            that runs the query afterwards.
         schema: Schema for the kind being queried.
         kind: Kind name (used in error messages).
         branch: Branch name.
@@ -116,7 +118,7 @@ async def _validate_filters(  # noqa: PLR0913, PLR0917
         )
 
     # Same filter set as the one get_schema_detail returns
-    valid_filters: set[str] = {f["filter"] for f in await get_filter_list(client, schema, branch)}
+    valid_filters: set[str] = {f["filter"] for f in await get_filter_list(ctx, client, schema, branch)}
     invalid_keys = set(filters.keys()) - valid_filters - _RESERVED_FILTER_KEYS
     if invalid_keys:
         sorted_valid = ", ".join(sorted(valid_filters))

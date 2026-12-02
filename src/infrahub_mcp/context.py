@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import OrderedDict
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -10,22 +11,30 @@ if TYPE_CHECKING:
     from infrahub_sdk.client import InfrahubClient
 
     from infrahub_mcp.config import ServerConfig
+    from infrahub_mcp.schema_cache import CachedSchemaEntry
     from infrahub_mcp.session_branch import SessionBranches
+
+from infrahub_mcp.keyed_locks import KeyedLocks
 
 
 @dataclass
-class AppContext:
+class AppContext:  # pylint: disable=too-many-instance-attributes  # context aggregate, not behaviour
     """Application context shared for the lifetime of the MCP server process.
 
     ``client`` is the shared Infrahub client (``None`` in the passthrough modes),
     ``config`` the validated server configuration, and ``session_branches`` the
     state of each caller's session branch, owned by ``infrahub_mcp.session_branch``.
-    Other modules never read the attributes of ``session_branches``.
+    Other modules never read the attributes of ``session_branches``. The schema
+    cache fields hold process-wide branch snapshots and their per-branch locks.
     """
 
     client: InfrahubClient | None
     config: ServerConfig
     session_branches: SessionBranches
+    schema_cache: OrderedDict[str, CachedSchemaEntry] = field(default_factory=OrderedDict)
+    schema_cache_cold_failures: dict[str, float] = field(default_factory=dict)
+    _schema_cache_locks: KeyedLocks = field(default_factory=KeyedLocks)
+    _schema_sdl_locks: KeyedLocks = field(default_factory=KeyedLocks)
 
 
 def get_app_context(ctx: Context) -> AppContext:
