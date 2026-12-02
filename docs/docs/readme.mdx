@@ -29,7 +29,7 @@ All writes are branch-isolated and require human approval before merging — age
   - `query_graphql` runs a read-only GraphQL query.
   - `find_paths` returns the relationship paths between two nodes, and `find_reachable` returns the nodes of given kinds that a node reaches through its relationships.
   - `get_session_info` returns the current session branch.
-- **Tools (write)**: `node_upsert` creates or updates nodes, `node_delete` deletes nodes, `mutate_graphql` runs GraphQL mutations, `propose_changes` opens a Proposed Change for human review, and `reset_session_branch` starts a new session branch or switches to another one. Every write targets the session branch, which the server creates on the first write.
+- **Tools (write)**: `node_upsert` creates or updates nodes, `node_delete` deletes nodes, `mutate_graphql` runs GraphQL mutations, `propose_changes` opens a Proposed Change for human review, and `reset_session_branch` starts a new session branch or switches to another one. `node_upsert`, `node_delete` and `mutate_graphql` write to the session branch, which the server creates on the first such write unless one was selected with `reset_session_branch`. `propose_changes` opens a proposed change from that branch.
 - **Resources** — `infrahub://schema` lists all available kinds, `infrahub://schema/{kind}` returns full attribute/filter details, `infrahub://graphql-schema` exposes the GraphQL SDL, `infrahub://branches` lists all branches.
 - **Prompts**:
   - `infrahub_agent` is a system prompt that describes the branch-per-session workflow and the available tools.
