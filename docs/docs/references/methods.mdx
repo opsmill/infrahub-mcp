@@ -78,12 +78,12 @@ The response dict contains `nodes`, `count`, `total_count`, `has_more`, `offset`
 - idempotent
 - no destroy
 
-Find nodes by partial name. Performs substring matching against the `name` attribute only (via `name__value` with `partial_match=true`). For other attributes, or combining filters, use `get_nodes` instead.
+Find nodes by part of a value. The query is matched as a substring against every attribute of the kind, through Infrahub's `any__value` filter with `partial_match=true`. It works on generic kinds such as `CoreNode` as well as on concrete kinds. To filter on one attribute, or to combine filters, use `get_nodes` instead.
 
 #### Parameters
 
 <!-- vale off -->
-- **query** (string, required): partial name to search for (minimum 1 character)
+- **query** (string, required): text matched as a substring against every attribute of the kind (minimum 1 character)
 - **kind** (string, required): kind to search within
 - **branch** (string): branch name
 - **limit** (integer, default: 10, range: 1–100): maximum results to return

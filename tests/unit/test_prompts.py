@@ -105,6 +105,18 @@ async def test_make_infra_change_with_branch() -> None:
         )
         text = result.messages[0].content.text  # type: ignore[attr-defined]
         assert "cleanup-branch" in text
+        assert 'reset_session_branch(branch="cleanup-branch")' in text
+        assert "stop and report the error to the user" in text
+        assert "All writes target `cleanup-branch`, the branch selected in Step 0." in text
+        assert "auto-created on the first write" not in text
+
+
+async def test_make_infra_change_without_branch_targets_session_branch() -> None:
+    async with Client(mcp) as client:
+        result = await client.get_prompt("make_infra_change", arguments={"description": "Add a VLAN"})
+        text = result.messages[0].content.text  # type: ignore[attr-defined]
+        assert "Step 0" not in text
+        assert "auto-created on the first write" in text
 
 
 async def test_make_infra_change_safety_reminders() -> None:

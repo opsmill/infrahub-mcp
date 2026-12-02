@@ -6,6 +6,7 @@ from collections import OrderedDict
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -31,9 +32,6 @@ from infrahub_mcp.keyed_locks import KeyedLocks
 
 if TYPE_CHECKING:
     from infrahub_mcp.schema_cache import CachedSchemaEntry
-
-CURRENT_DIRECTORY = Path(__file__).parent.resolve()
-
 
 _UNWRITABLE_STATUSES = frozenset({BranchStatus.MERGED, BranchStatus.DELETING})
 
