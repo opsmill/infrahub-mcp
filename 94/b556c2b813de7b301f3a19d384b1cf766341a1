@@ -1,0 +1,25 @@
+specs/004-deepen-core-modules/alignment-check.md
+  s_77b2f87ca9d097::t_6323a78c257d12 14
+specs/004-deepen-core-modules/critiques/critique-20261202-1100.md
+  s_77b2f87ca9d097::t_fe7a2e657ecb76 23,29,35,41,47,55,63,69,75,81,87,93,99,105
+specs/004-deepen-core-modules/data-model.md
+  s_77b2f87ca9d097::t_8c5f5a9ecfee64 10,22,48
+specs/004-deepen-core-modules/plan.md
+  s_77b2f87ca9d097::t_c93364370baf4d 41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "94b556c2b813de7b301f3a19d384b1cf766341a1",
+  "prompts": {},
+  "sessions": {
+    "s_77b2f87ca9d097": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9cf09e97-585f-4dc3-985b-7f1d8524d1e6",
+        "model": "unknown"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
