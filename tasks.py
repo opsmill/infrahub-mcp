@@ -40,7 +40,13 @@ def lint_mypy(context: Context) -> None:
 
 @task
 def lint_pylint(context: Context) -> None:
-    """Run pylint on src/infrahub_mcp."""
+    """Run pylint on the subpackages of src/infrahub_mcp.
+
+    invoke runs the command in a shell without globstar, so `**` matches like
+    `*` and the glob only reaches files one directory below src/infrahub_mcp.
+    Top-level modules such as server.py, config.py and middleware.py are not
+    linted.
+    """
     print(" - Check code with pylint")
     exec_cmd = "uv run pylint src/infrahub_mcp/**/*.py"
     with context.cd(MAIN_DIRECTORY_PATH):
