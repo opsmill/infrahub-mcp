@@ -1,0 +1,23 @@
+src/infrahub_mcp/prompts/prompts.py
+  s_497cabdc2608ae::t_ec70defe8710ad 114-116,122-126
+  s_497cabdc2608ae::t_100a0bde304089 158
+  s_497cabdc2608ae::t_fb0545ff32bec2 127
+tests/unit/test_prompts.py
+  s_497cabdc2608ae::t_efedb319d80641 108-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0b5096c4833e64911cec680b8e8486a41b8f0ea5",
+  "prompts": {},
+  "sessions": {
+    "s_497cabdc2608ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9fc45039-120f-41d6-82b9-bab741359650",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
