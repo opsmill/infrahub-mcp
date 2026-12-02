@@ -94,6 +94,13 @@ class SessionBranches:
             for unused_key in list(islice((k for k in self._branches if k not in self._lock_users), excess)):
                 del self._branches[unused_key]
 
+    def _trim_locks(self) -> None:
+        """Drop the oldest idle locks when the cache exceeds its limit."""
+        excess = len(self._locks) - self._max_entries
+        if excess > 0:
+            for unused_key in list(islice((k for k in self._locks if k not in self._lock_users), excess)):
+                del self._locks[unused_key]
+
     def discard(self, key: str) -> None:
         """Forget the branch stored for ``key``, if any."""
         self._branches.pop(key, None)
@@ -118,10 +125,7 @@ class SessionBranches:
             locks[key] = lock
         locks.move_to_end(key)
         users[key] = users.get(key, 0) + 1
-        excess = len(locks) - self._max_entries
-        if excess > 0:
-            for unused_key in list(islice((k for k in locks if k not in users), excess)):
-                del locks[unused_key]
+        self._trim_locks()
         try:
             async with lock:
                 yield
@@ -132,6 +136,7 @@ class SessionBranches:
             else:
                 del users[key]
                 self._trim_branches()
+                self._trim_locks()
 
     async def default_branch(self, lookup: Callable[[], Awaitable[str | None]]) -> str:
         """Return the cached default branch, calling ``lookup`` until it reports one.

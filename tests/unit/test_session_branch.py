@@ -442,6 +442,18 @@ class TestSessionStateLifecycle:
         await contender
         assert state.lock_count == _MAX_ENTRIES
 
+    async def test_lock_trim_runs_after_active_keys_are_released(self) -> None:
+        """A burst of active keys returns to the lock limit as they become idle."""
+        state = SessionBranches(max_entries=2)
+
+        async with state.lock("first"):
+            async with state.lock("second"):
+                async with state.lock("third"):
+                    assert state.lock_count == 3
+                assert state.lock_count == 2
+            assert state.lock_count == 2
+        assert state.lock_count == 2
+
     async def test_lock_with_waiters_is_not_dropped_after_release(self) -> None:
         """A lock whose waiter has not resumed yet stays in the map.
 
