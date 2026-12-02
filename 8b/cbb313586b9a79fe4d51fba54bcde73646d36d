@@ -1,0 +1,31 @@
+changelog/+deepen-core-modules.housekeeping.md
+  s_77b2f87ca9d097::t_d6d94ef08825ec 1
+changelog/+schema-resource-and-default-branch.changed.md
+  s_77b2f87ca9d097::t_30e17b94e3982d 1
+src/infrahub_mcp/connection.py
+  s_77b2f87ca9d097::t_448b103cb75920 14,151,153
+src/infrahub_mcp/constants.py
+  s_77b2f87ca9d097::t_166404116885b6 17
+src/infrahub_mcp/errors.py
+  s_77b2f87ca9d097::t_f2b7e2a894bd22 10-11,23-25,67,79-80
+src/infrahub_mcp/schema.py
+  s_77b2f87ca9d097::t_acb1e26ff34e40 17,55-57,83,118-120
+tests/unit/test_errors.py
+  s_77b2f87ca9d097::t_541951153af441 39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8bcbb313586b9a79fe4d51fba54bcde73646d36d",
+  "prompts": {},
+  "sessions": {
+    "s_77b2f87ca9d097": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9cf09e97-585f-4dc3-985b-7f1d8524d1e6",
+        "model": "unknown"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
