@@ -47,7 +47,7 @@ A common mistake: filtering on `name` instead of `name__value`. The latter is co
 search_nodes(query="leaf-01", kind="DcimDevice", limit=10)
 ```
 
-This returns up to 10 display labels containing the substring. If it returns one match, you have your canonical name.
+This returns up to 10 matching nodes, each shown by its display label, or by its HFID or ID when it has no display label. The text can match any attribute, so a returned label does not always contain it. If it returns one match, you have your canonical name.
 
 ### 4. Traverse relationships
 
