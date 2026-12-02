@@ -1,0 +1,21 @@
+src/infrahub_mcp/tools/session.py
+  s_497cabdc2608ae::t_419a164984625b 21-25
+CAPABILITIES.md
+  s_497cabdc2608ae::t_8790749fc63360 105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a9e872370cb02bcb051579034294593a8d814715",
+  "prompts": {},
+  "sessions": {
+    "s_497cabdc2608ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9fc45039-120f-41d6-82b9-bab741359650",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
