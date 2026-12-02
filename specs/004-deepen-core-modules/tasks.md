@@ -9,11 +9,11 @@
 
 ## Phase 1: Setup
 
-- [ ] T001 Record a baseline:
+- [X] T001 Record a baseline:
   - Run `uv sync`, `uv run invoke lint` and `uv run pytest tests/unit tests/transport -q`.
   - Write the pass and fail counts into `specs/004-deepen-core-modules/baseline.md`.
   - Later phases are compared against this run.
-- [ ] T002 Before any session-branch test is rewritten, list every test name in `tests/unit/test_session_branch_validation.py` and `tests/unit/test_reset_session_branch.py`, and save the list to `specs/004-deepen-core-modules/test-map.md`. This list is the starting point for the mapping in T009 (critique E7).
+- [X] T002 Before any session-branch test is rewritten, list every test name in `tests/unit/test_session_branch_validation.py` and `tests/unit/test_reset_session_branch.py`, and save the list to `specs/004-deepen-core-modules/test-map.md`. This list is the starting point for the mapping in T009 (critique E7).
 
 ## Phase 2: Foundational
 
