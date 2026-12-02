@@ -1,0 +1,21 @@
+docs/docs/references/methods.mdx
+  s_497cabdc2608ae::t_d85874e1a9e5f7 86
+docs/docs/readme.mdx
+  s_497cabdc2608ae::t_6960a5a70c8210 32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "648c715a340c8459191e2d602d1af422331ff448",
+  "prompts": {},
+  "sessions": {
+    "s_497cabdc2608ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9fc45039-120f-41d6-82b9-bab741359650",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
