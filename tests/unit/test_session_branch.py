@@ -27,6 +27,7 @@ from mcp.server.session import ServerSession
 from infrahub_mcp.auth import get_caller_identity, reset_passthrough_token, set_passthrough_token
 from infrahub_mcp.config import ServerConfig
 from infrahub_mcp.session_branch import (
+    SessionBranches,
     assert_writable_branch,
     branch_name_conforms,
     get_default_branch,
@@ -367,6 +368,31 @@ class TestCallerIdentity:
 
 
 class TestSessionStateLifecycle:
+    async def test_active_branch_survives_eviction_until_waiter_reuses_it(self) -> None:
+        """An active key remains cached while another task waits for its lock."""
+        state = SessionBranches(max_entries=1)
+
+        async def waiting_reader() -> str | None:
+            async with state.lock("key"):
+                return state.get("key")
+
+        async with AsyncExitStack() as holder:
+            await holder.enter_async_context(state.lock("key"))
+            state.set("key", "mcp/first")
+            waiter = asyncio.create_task(waiting_reader())
+            await asyncio.sleep(0)
+            assert not waiter.done()
+
+            async with state.lock("other"):
+                state.set("other", "mcp/other")
+                assert state.cached_count == 2
+                assert state.get("key") == "mcp/first"
+
+            assert state.cached_count == 1
+            assert state.get("key") == "mcp/first"
+
+        assert await waiter == "mcp/first"
+
     async def test_least_recently_used_entry_dropped_past_limit(self) -> None:
         """The branch map keeps at most 1024 keys (no unbounded growth)."""
         app_ctx = _app_ctx()

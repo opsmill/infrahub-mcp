@@ -45,10 +45,10 @@ class SessionBranches:
 
     The branch name and its lock are keyed by the string from ``_session_key``
     (authenticated caller and MCP session id, else the server process). The maps
-    keep at most ``max_entries`` keys and drop the least recently used key first,
-    so memory stays bounded. A lock that a task holds or waits for is never
-    dropped. A reset or recovery for one key never disturbs another. The default
-    branch is instance-wide.
+    keep at most ``max_entries`` idle keys and drop the least recently used idle
+    key first. Active keys may temporarily exceed the limit; their branches and
+    locks stay until all holders and waiters finish. A reset or recovery for one
+    key never disturbs another. The default branch is instance-wide.
 
     The methods are for this module's functions; other modules use the
     module-level functions. ``cached_count`` and ``lock_count`` are read-only
@@ -82,11 +82,17 @@ class SessionBranches:
         return branch
 
     def set(self, key: str, branch: str) -> None:
-        """Store ``branch`` for ``key``, dropping the least recently used key past the limit."""
+        """Store ``branch`` for ``key``, evicting only idle keys past the limit."""
         self._branches[key] = branch
         self._branches.move_to_end(key)
-        while len(self._branches) > self._max_entries:
-            self._branches.popitem(last=False)
+        self._trim_branches()
+
+    def _trim_branches(self) -> None:
+        """Drop the oldest idle branches when the cache exceeds its limit."""
+        excess = len(self._branches) - self._max_entries
+        if excess > 0:
+            for unused_key in list(islice((k for k in self._branches if k not in self._lock_users), excess)):
+                del self._branches[unused_key]
 
     def discard(self, key: str) -> None:
         """Forget the branch stored for ``key``, if any."""
@@ -125,6 +131,7 @@ class SessionBranches:
                 users[key] = remaining
             else:
                 del users[key]
+                self._trim_branches()
 
     async def default_branch(self, lookup: Callable[[], Awaitable[str | None]]) -> str:
         """Return the cached default branch, calling ``lookup`` until it reports one.
