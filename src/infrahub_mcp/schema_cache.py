@@ -10,17 +10,25 @@ and checks it against the schema hash from ``GET /api/schema/summary``:
   triggers a full refetch.
 - A transient failure serves the stale entry until a circuit-break threshold
   is reached. After a failure, upstream attempts are throttled per branch.
+  A 404 from ``/api/schema/summary`` (endpoint not available) is not a
+  failure: one ``/api/schema`` fetch under the branch lock replaces the probe.
 - In the passthrough modes a caller is served only after Infrahub accepted
   its own credential during the same request. A rejected credential fails
   that caller alone and leaves the cache untouched.
-- The cache holds at most ``schema_cache_max_branches`` branches and evicts
-  the least recently used one.
-- A 404 from ``/api/schema/summary`` (endpoint not available) counts no
-  failure: one ``/api/schema`` fetch under the branch lock replaces the probe.
+- A passthrough caller without a validated client is the exception to the
+  throttle and to stale serving. Against a warm entry that is not
+  circuit-broken it probes outside the branch lock with its own credential,
+  even right after a failure. A transient failure fails it closed, and it is
+  never served the stale entry. It fails fast without a probe only when a
+  cold fetch failed or the breaker tripped inside the throttle window, or
+  when a failure was recorded while it waited for the branch lock.
+- The cache holds at most ``schema_cache_max_branches`` branches (``0``
+  disables the bound) and evicts the least recently used one.
 - The GraphQL SDL is fetched only when ``infrahub://graphql-schema`` is read.
 
-Every read primes the SDK cache of the client it was given, so that client's
-later ``client.schema`` calls in the request need no fetch.
+Every structured-schema read, and SDL reads while the cache is enabled, prime
+the SDK cache of the client they were given, so that client's later
+``client.schema`` calls in the request need no fetch.
 
 The design and the reason for each rule are in
 ``dev/adr/0010-hash-validated-schema-cache.md``.
@@ -71,7 +79,8 @@ class CachedSchemaEntry:
     """The ``main`` hash that ``/summary`` probes are compared against.
 
     ``""`` when ``/api/schema`` returned no hash: the first probe then mismatches
-    and the refetch stores the probe's hash (see :func:`_cold_fetch_under_lock`).
+    and the refetch stores the refetched schema's hash, or the probe's hash when
+    that one is empty too (see :func:`_refetch_under_lock`).
     """
     graphql_sdl: str | None
     """GraphQL SDL of the branch, or ``None`` until :func:`_fill_graphql_sdl` fetches it."""
@@ -81,7 +90,9 @@ class CachedSchemaEntry:
     last_attempt_monotonic: float = 0.0
     """Monotonic time of the last upstream attempt, successful or not.
 
-    With ``consecutive_failures`` it throttles probes after a failure. On its own
+    With ``consecutive_failures`` it throttles probes after a failure for callers
+    whose credential Infrahub already accepted; a passthrough caller without a
+    validated client still probes with its own credential. On its own
     it debounces forced revalidations (:data:`_FORCED_REVALIDATE_DEBOUNCE_SECONDS`).
     """
     failing_since_monotonic: float | None = None
@@ -506,7 +517,8 @@ async def _cold_fetch_under_lock(
     When ``/api/schema`` returns no hash, the entry stores ``""``. A hash fetched
     from ``/summary`` after the content could be newer than the content and hide
     a change. Instead, the first probe mismatches ``""`` and the refetch stores
-    the probe's hash.
+    the refetched schema's hash (``branch_schema.hash``), or the probe's hash,
+    taken before that refetch, when the refetched hash is empty too.
     """
     try:
         branch_schema = await _full_fetch(client, branch)
@@ -531,8 +543,9 @@ async def _cold_fetch_under_lock(
         # "" on purpose when the payload carried no hash. Probing /summary here
         # would run *after* the fetch and could pair a newer hash with older
         # content, hiding that change from every later probe. The first
-        # past-window probe mismatches "" and the refetch stores its own
-        # pre-fetch hash instead (see _revalidate_under_lock).
+        # past-window probe mismatches "" and the refetch stores the refetched
+        # hash, or the pre-refetch probe hash when that is empty too (see
+        # _refetch_under_lock).
         schema_hash=branch_schema.hash or "",
         graphql_sdl=None,
         fetched_at_monotonic=now,
@@ -1186,9 +1199,11 @@ async def get_cached_graphql_sdl(
 ) -> str:
     """Return the GraphQL SDL of *branch* (the default branch when ``None``).
 
-    When the entry has no SDL yet, a forced ``/summary`` probe first confirms the
-    cached schema, then :func:`_fill_graphql_sdl` fetches the SDL, so both
-    describe the same schema version. *client* makes every upstream call (see
+    When the entry has no SDL yet, a forced ``/summary`` revalidation is
+    attempted first, then :func:`_fill_graphql_sdl` fetches the SDL. The forced
+    revalidation can be skipped by its debounce, or fail (a validated caller is
+    then served stale), so the SDL can be newer than the cached schema until the
+    next successful probe. *client* makes every upstream call (see
     :func:`get_cached_branch_schema`). With ``schema_cache_enabled=False`` the
     SDL is fetched on every call.
     """
