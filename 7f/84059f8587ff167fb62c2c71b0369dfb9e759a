@@ -1,0 +1,54 @@
+tests/unit/test_errors.py
+  s_77b2f87ca9d097::t_6a2ccc5756a6d5 1-35,37-107,109-111,113-213
+  s_77b2f87ca9d097::t_0be49a08a544c3 36
+  s_77b2f87ca9d097::t_82920169b0cca7 108
+  s_77b2f87ca9d097::t_6cdd225cdf265e 112
+src/infrahub_mcp/errors.py
+  s_77b2f87ca9d097::t_5751abb48dba8d 1-143
+src/infrahub_mcp/resources/schema.py
+  s_bf3f860d9b4321::t_da65c485669400 11,62-65
+src/infrahub_mcp/session_branch.py
+  s_bf3f860d9b4321::t_6e0d87a64a883c 29,457,490,498,509,519,525
+src/infrahub_mcp/tools/gql.py
+  s_bf3f860d9b4321::t_1f02f8d35c7d12 11,48,54
+src/infrahub_mcp/tools/nodes.py
+  s_bf3f860d9b4321::t_1a1d2020e30465 7,14-16,108,112,123,222,231,248,337,343,349,362
+src/infrahub_mcp/tools/schema.py
+  s_bf3f860d9b4321::t_591abef20e932f 13-14,74-81
+src/infrahub_mcp/tools/traversal.py
+  s_bf3f860d9b4321::t_d72e0af23ae28f 13,34,36,38
+src/infrahub_mcp/tools/write.py
+  s_bf3f860d9b4321::t_5b3bbce0c116bf 7,12,91,129,132,185,194,208,211,265,286,333,341
+src/infrahub_mcp/utils.py
+  s_bf3f860d9b4321::t_54c91de45d627a 2
+tests/transport/test_server.py
+  s_bf3f860d9b4321::t_a9d6f490eb6075 201
+tests/unit/test_write_graphql.py
+  s_bf3f860d9b4321::t_ed92752c5f0c1e 8
+specs/004-deepen-core-modules/tasks.md
+  s_77b2f87ca9d097::t_7eb3364278367c 159,169,172,177,181-182,189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7f84059f8587ff167fb62c2c71b0369dfb9e759a",
+  "prompts": {},
+  "sessions": {
+    "s_77b2f87ca9d097": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9cf09e97-585f-4dc3-985b-7f1d8524d1e6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    },
+    "s_bf3f860d9b4321": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a938619732281932e",
+        "model": "unknown"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
