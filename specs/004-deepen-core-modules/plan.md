@@ -104,6 +104,9 @@ tests/unit/
      - `node_upsert`, `node_delete` and `mutate_graphql` call `resolve_session_branch` and `recover_after_write_error`.
      - `propose_changes` calls `get_default_branch`.
    - Rewrite the session-branch tests to go through the interface, with a fake client in `AppContext`.
+   - Add `make_app_context(client=None, config=None)` to `tests/unit/conftest.py`, and use it for all 26 direct `AppContext(...)` constructions (critique E1). `session_branches` stays a required field, because a default would make `context.py` and `session_branch.py` import each other (research R1).
+   - Before deleting `test_session_branch_validation.py` and `test_reset_session_branch.py`, list their test names and map each test to its replacement (critique E7).
+   - Copy the `_session_lock` code unchanged. It relies on having no `await` before `async with lock` (critique E4).
 2. **Connection module**:
    - Create `connection.py`.
    - Move `config.env_get`, `config._prime_env_from_dotenv` and the dotenv constants, `server._validate_env`, `utils.get_client` and `utils.get_config`.
@@ -111,6 +114,8 @@ tests/unit/
    - `middleware.py` uses the message constants.
    - `tools/session.py` uses `infrahub_address()`.
    - Add the FR-007 test, written first so it fails before the fix.
+   - Add a test that checks that `get_client` never returns the shared client in a passthrough mode (critique E5).
+   - Test patches such as `infrahub_mcp.tools.<tool>.get_client` keep working after the move, because each tool module binds the name itself. Do not rewrite them (critique E3).
 3. **Filters**: add the three functions to `schema.py`. `get_schema_detail` and `nodes._validate_filters` use them.
 4. **Errors**:
    - Create `errors.py`.
@@ -120,8 +125,11 @@ tests/unit/
    - `resources/schema.py` uses `kind_not_found` and `format_error`.
 5. **Close-out**:
    - Update `dev/knowledge/architecture.md`.
-   - Add the two changelog fragments.
+   - Add the two changelog fragments. The `housekeeping` fragment also names the FR-012 change: the schema resource now lists the valid kinds (critique P2).
+   - Leave ADRs 0005 and 0007 unchanged, even though they name old functions (critique E8).
    - Run the full lint and test suites.
+
+Each step is one commit, and `uv run invoke format lint` and `uv run pytest tests/unit tests/transport` must pass before it (critique X1). Each commit can then be reverted on its own, or split into stacked PRs.
 
 ## Complexity Tracking
 

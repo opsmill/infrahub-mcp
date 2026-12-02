@@ -18,8 +18,9 @@ Expected: both commands exit with code 0.
 
 ```bash
 # SC-002: no module or test outside session_branch.py reads the private session state
-grep -rnE "_session_branches|_session_locks|_session_lock_users|_default_branch_lock|_branches\b" src tests \
+grep -rnE "\._(session_branches|session_locks|session_lock_users|default_branch_lock|branches|locks|lock_users)\b" src tests \
   | grep -v "src/infrahub_mcp/session_branch.py"          # expect no output
+grep -rn "noqa: SLF001" src/infrahub_mcp/session_branch.py   # expect no output
 
 # SC-003: no direct reads of the Infrahub connection variables from the environment outside connection.py
 grep -rnE "os\.environ(\.get)?\(?.*INFRAHUB_(ADDRESS|API_TOKEN|USERNAME|PASSWORD)" src \
@@ -33,7 +34,7 @@ grep -rn "Schema not found for kind" src                   # expect 1 hit, in er
 grep -rn "gql_parse(" src                                  # expect 1 hit, in errors.py
 
 # SC-006: the filter names are built in one place
-grep -rn '__value"' src                                     # expect hits only in schema.build_filter_list
+grep -rn 'f".*__value"' src                                 # expect hits only in schema.build_filter_list
 ```
 
 ## Scenario for the bug fix (FR-007 / SC-008)
