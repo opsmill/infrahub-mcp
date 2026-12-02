@@ -1,0 +1,23 @@
+docs/docs/use-cases/troubleshooting-queries.mdx
+  s_497cabdc2608ae::t_4a91edb33dccf1 50
+changelog/+prompt-accuracy.fixed.md
+  s_497cabdc2608ae::t_4ca20130cd2f71 1
+docs/docs/guides/docker-compose.mdx
+  s_497cabdc2608ae::t_a9b01857f17d9b 72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6d5c37f6edfac599b56242c5f63eaf28d0e51dcc",
+  "prompts": {},
+  "sessions": {
+    "s_497cabdc2608ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9fc45039-120f-41d6-82b9-bab741359650",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
