@@ -29,7 +29,7 @@ async def query_graphql(
 ) -> dict[str, Any]:
     """Execute a read-only GraphQL query against Infrahub — use for reads only, never mutations.
 
-    Mutations are rejected at the AST level: use ``mutate_graphql`` instead
+    Mutations and subscriptions are rejected at the AST level: use ``mutate_graphql`` for mutations
     (available when write mode is enabled). For simple attribute reads, prefer
     ``get_nodes`` / ``search_nodes`` — use GraphQL only when you need relationship
     traversal, aggregation, or fields not exposed by the typed tools.
@@ -39,7 +39,7 @@ async def query_graphql(
     tool instead. For the full GraphQL SDL, read ``infrahub://graphql-schema``.
 
     Parameters:
-        query: GraphQL query to execute (mutations are rejected).
+        query: GraphQL query to execute (mutations and subscriptions are rejected).
         branch: Branch to execute the query against. Defaults to None (uses default branch).
 
     Returns:

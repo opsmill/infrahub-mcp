@@ -47,6 +47,10 @@ _BLOCKED_MUTATIONS = frozenset(
         "SchemaEnumRemove",
     }
 )
+_QUERY_OPERATION_ERRORS: dict[OperationType | None, str] = {
+    OperationType.MUTATION: "Mutations are not allowed in query_graphql. Use mutate_graphql instead.",
+    OperationType.SUBSCRIPTION: "Subscriptions are not allowed in query_graphql. Only queries are supported.",
+}
 
 
 def format_error(error: str | Exception, remediation: str | None = None) -> str:
@@ -106,7 +110,7 @@ def _collect_field_names(node: Any) -> Iterator[str]:
 def check_graphql_document(query: str, *, allow: Literal["query", "mutation"]) -> None:
     """Reject a GraphQL document that the calling tool does not accept.
 
-    - ``allow="query"`` (``query_graphql``): rejects invalid syntax and any mutation operation.
+    - ``allow="query"`` (``query_graphql``): rejects invalid syntax and any non-query operation.
     - ``allow="mutation"`` (``mutate_graphql``): rejects invalid syntax, any non-mutation
       operation, and branch- and schema-management mutations. Those bypass session-branch
       isolation and the human-review gate: branch changes go through ``reset_session_branch``
@@ -128,9 +132,9 @@ def check_graphql_document(query: str, *, allow: Literal["query", "mutation"]) -
 
     if allow == "query":
         for definition in document.definitions:
-            if getattr(definition, "operation", None) == OperationType.MUTATION:
-                msg = "Mutations are not allowed in query_graphql. Use mutate_graphql instead."
-                raise ToolError(msg)
+            query_error = _QUERY_OPERATION_ERRORS.get(getattr(definition, "operation", None))
+            if query_error is not None:
+                raise ToolError(query_error)
         return
 
     for definition in document.definitions:
