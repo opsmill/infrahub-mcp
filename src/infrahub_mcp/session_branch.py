@@ -24,8 +24,9 @@ from infrahub_sdk.branch import BranchStatus
 from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError
 
 from infrahub_mcp.auth import get_caller_identity, get_user_from_token
+from infrahub_mcp.connection import get_client
 from infrahub_mcp.context import AppContext, get_app_context
-from infrahub_mcp.utils import _log_and_raise_error, get_client
+from infrahub_mcp.utils import _log_and_raise_error
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable

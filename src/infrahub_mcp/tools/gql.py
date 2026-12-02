@@ -11,7 +11,8 @@ from infrahub_sdk.exceptions import GraphQLError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from infrahub_mcp.utils import _log_and_raise_error, get_client
+from infrahub_mcp.connection import get_client
+from infrahub_mcp.utils import _log_and_raise_error
 
 mcp: FastMCP = FastMCP(name="Infrahub GraphQL")
 

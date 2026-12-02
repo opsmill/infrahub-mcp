@@ -5,7 +5,7 @@ from typing import Any
 
 from fastmcp import Context, FastMCP
 
-from infrahub_mcp.utils import get_client
+from infrahub_mcp.connection import get_client
 
 mcp: FastMCP = FastMCP(name="Infrahub Branch Resources")
 

@@ -1,11 +1,11 @@
 """Session introspection tools for the Infrahub MCP server."""
 
-import os
 from typing import Any
 
 from fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
 
+from infrahub_mcp.connection import infrahub_address
 from infrahub_mcp.session_branch import get_session_branch
 
 mcp: FastMCP = FastMCP(name="Infrahub Session")
@@ -35,5 +35,5 @@ async def get_session_info(ctx: Context) -> dict[str, Any]:
     return {
         "session_branch": session_branch,
         "has_session_branch": session_branch is not None,
-        "infrahub_address": os.environ.get("INFRAHUB_ADDRESS", "unknown"),
+        "infrahub_address": infrahub_address() or "unknown",
     }

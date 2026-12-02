@@ -72,7 +72,7 @@ def main() -> None:
     """Keep CLI, lifespan, middleware and transport real; replace only the SDK."""
     _record(f"pid:{os.getpid()}")
     try:
-        with patch("infrahub_mcp.server.InfrahubClient", return_value=_SDK()):
+        with patch("infrahub_mcp.connection.InfrahubClient", return_value=_SDK()):
             _cli.main()
     except KeyboardInterrupt:
         # Uvicorn re-raises SIGINT after completing its graceful shutdown.

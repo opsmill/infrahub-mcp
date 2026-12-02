@@ -9,8 +9,9 @@ from infrahub_sdk.exceptions import SchemaNotFoundError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from infrahub_mcp.connection import get_client, get_config
 from infrahub_mcp.schema import get_schema_catalog, get_schema_detail, get_valid_kinds_summary
-from infrahub_mcp.utils import _log_and_raise_error, get_client, get_config
+from infrahub_mcp.utils import _log_and_raise_error
 
 mcp: FastMCP = FastMCP(name="Infrahub Schema")
 

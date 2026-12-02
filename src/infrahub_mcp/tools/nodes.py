@@ -10,8 +10,9 @@ from infrahub_sdk.types import Order
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from infrahub_mcp.connection import get_client
 from infrahub_mcp.schema import get_valid_kinds_summary
-from infrahub_mcp.utils import _log_and_raise_error, convert_node_to_dict, get_client, get_node_label
+from infrahub_mcp.utils import _log_and_raise_error, convert_node_to_dict, get_node_label
 
 if TYPE_CHECKING:
     from infrahub_sdk.client import InfrahubClient

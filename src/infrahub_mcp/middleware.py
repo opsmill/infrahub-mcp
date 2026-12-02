@@ -54,11 +54,12 @@ from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError
 from mcp import MCPError
 
 from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token, get_user_from_token
+from infrahub_mcp.connection import MISSING_BASIC_MSG, MISSING_TOKEN_MSG
 from infrahub_mcp.constants import (
-    _PASSTHROUGH_AUTH_MODES,
     AUTH_MODE_BASIC_PASSTHROUGH,
     AUTH_MODE_OIDC,
     AUTH_MODE_TOKEN_PASSTHROUGH,
+    PASSTHROUGH_AUTH_MODES,
 )
 
 if TYPE_CHECKING:
@@ -244,11 +245,8 @@ class TokenPassthroughMiddleware(Middleware):
 
     def _error_message(self) -> str:
         if self._mode == AUTH_MODE_BASIC_PASSTHROUGH:
-            return (
-                "Authentication required: no Basic credentials in request header. "
-                "Send Authorization: Basic <base64(user:pass)>."
-            )
-        return "Authentication required: no Infrahub API token in request header."
+            return MISSING_BASIC_MSG
+        return MISSING_TOKEN_MSG
 
     @override
     async def on_call_tool(
@@ -858,7 +856,7 @@ def configure_middleware(mcp: Any, config: ServerConfig) -> None:
         )
 
     # Passthrough — fail-closed gate (conditional)
-    if config.auth_mode in _PASSTHROUGH_AUTH_MODES:
+    if config.auth_mode in PASSTHROUGH_AUTH_MODES:
         mcp.add_middleware(TokenPassthroughMiddleware(mode=config.auth_mode))
         logger.info("passthrough_middleware enabled=true mode=%s", config.auth_mode)
 

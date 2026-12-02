@@ -5,7 +5,6 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING, Any
 
 from fastmcp import FastMCP
-from infrahub_sdk.client import InfrahubClient
 from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError, ServerNotResponsiveError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -17,12 +16,15 @@ from infrahub_mcp.auth import (
     set_passthrough_basic,
     set_passthrough_token,
 )
-from infrahub_mcp.config import ServerConfig, _prime_env_from_dotenv, env_get, load_config
-from infrahub_mcp.constants import (
-    AUTH_MODE_BASIC_PASSTHROUGH,
-    AUTH_MODE_OIDC,
-    AUTH_MODE_TOKEN_PASSTHROUGH,
+from infrahub_mcp.config import ServerConfig, load_config
+from infrahub_mcp.connection import (
+    create_shared_client,
+    infrahub_address,
+    is_passthrough,
+    prime_env_from_dotenv,
+    validate_startup,
 )
+from infrahub_mcp.constants import AUTH_MODE_OIDC
 from infrahub_mcp.context import AppContext
 from infrahub_mcp.middleware import (
     configure_middleware,
@@ -50,49 +52,12 @@ if TYPE_CHECKING:
 _config: ServerConfig = load_config()
 
 
-def _validate_env() -> None:
-    """Validate required environment variables at startup and raise with clear guidance."""
-    # Passthrough modes: credentials come from the client, not env vars.
-    if _config.auth_mode in {AUTH_MODE_TOKEN_PASSTHROUGH, AUTH_MODE_BASIC_PASSTHROUGH}:
-        return
-
-    address = env_get("INFRAHUB_ADDRESS")
-    if not address:
-        msg = "INFRAHUB_ADDRESS is required. Set it to the URL of your Infrahub instance (e.g. http://localhost:8000)."
-        raise RuntimeError(msg)
-
-    api_token = env_get("INFRAHUB_API_TOKEN")
-    username = env_get("INFRAHUB_USERNAME")
-    password = env_get("INFRAHUB_PASSWORD")
-
-    if not api_token and not (username and password):
-        msg = "Authentication required. Set INFRAHUB_API_TOKEN  —or—  both INFRAHUB_USERNAME and INFRAHUB_PASSWORD."
-        raise RuntimeError(msg)
-
-    # Below: mirror the SDK Config validators so a credential mix collected from
-    # several sources (.mcp.json "env" block, .env file, real environment) fails
-    # with actionable guidance instead of a raw pydantic ValidationError.
-    if api_token and password:
-        msg = (
-            "Conflicting credentials: INFRAHUB_API_TOKEN cannot be combined with "
-            "INFRAHUB_USERNAME/INFRAHUB_PASSWORD. Keep exactly one of the two, and check every "
-            "source in use (the .mcp.json 'env' block, the .env file, and the real environment)."
-        )
-        raise RuntimeError(msg)
-
-    if (username is None) != (password is None):
-        msg = "INFRAHUB_USERNAME and INFRAHUB_PASSWORD must be set together."
-        raise RuntimeError(msg)
-
-
 @asynccontextmanager
 async def app_lifespan(server: FastMCP) -> AsyncGenerator[AppContext]:  # noqa: ARG001
     """Manage the application lifecycle: load .env, validate config, create client, yield context."""
-    _prime_env_from_dotenv()
-    _validate_env()
-    client = (
-        None if _config.auth_mode in {AUTH_MODE_TOKEN_PASSTHROUGH, AUTH_MODE_BASIC_PASSTHROUGH} else InfrahubClient()
-    )
+    prime_env_from_dotenv()
+    validate_startup(_config.auth_mode)
+    client = create_shared_client(_config.auth_mode)
     yield AppContext(client=client, config=_config, session_branches=SessionBranches())
 
 
@@ -120,9 +85,9 @@ async def health_check(request: Request) -> JSONResponse:  # noqa: ARG001
     credentials exist so we only verify the Infrahub address is configured.
     Returns 200 when healthy, 503 when unhealthy.
     """
-    address = env_get("INFRAHUB_ADDRESS") or ""
+    address = infrahub_address() or ""
 
-    if _config.auth_mode in {AUTH_MODE_TOKEN_PASSTHROUGH, AUTH_MODE_BASIC_PASSTHROUGH}:
+    if is_passthrough(_config.auth_mode):
         if not address:
             return JSONResponse(
                 {"status": "unhealthy", "reason": "INFRAHUB_ADDRESS is not configured"},
@@ -131,7 +96,9 @@ async def health_check(request: Request) -> JSONResponse:  # noqa: ARG001
         return JSONResponse({"status": "healthy", "auth_mode": _config.auth_mode})
 
     try:
-        client = InfrahubClient()
+        # A new client for each probe; never None here, since the passthrough modes returned above.
+        client = create_shared_client(_config.auth_mode)
+        assert client is not None  # noqa: S101
         await client.get_version()
     except ServerNotReachableError:
         logger.warning("Health check failed: Infrahub unreachable at %s", address)
@@ -409,7 +376,7 @@ def get_asgi_middleware() -> list[object]:
     from starlette.middleware import Middleware as StarletteMiddleware  # noqa: PLC0415
 
     middlewares: list[object] = []
-    if _config.auth_mode in {AUTH_MODE_TOKEN_PASSTHROUGH, AUTH_MODE_BASIC_PASSTHROUGH}:
+    if is_passthrough(_config.auth_mode):
         middlewares.append(StarletteMiddleware(_CredentialsPassthroughASGI, header=_config.token_passthrough_header))
     if _config.auth_mode != AUTH_MODE_OIDC:
         middlewares.append(StarletteMiddleware(_OAuthDiscoveryInterceptASGI))

@@ -3,68 +3,11 @@ from typing import Any, NoReturn
 
 from fastmcp import Context
 from fastmcp.exceptions import ToolError
-from infrahub_sdk import Config
-from infrahub_sdk.client import InfrahubClient
 from infrahub_sdk.exceptions import Error as SdkError
 from infrahub_sdk.exceptions import NodeNotFoundError
 from infrahub_sdk.node import Attribute, InfrahubNode, RelatedNode, RelationshipManager
 
-from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token
-from infrahub_mcp.config import ServerConfig, env_get
-from infrahub_mcp.constants import AUTH_MODE_BASIC_PASSTHROUGH, AUTH_MODE_TOKEN_PASSTHROUGH
-from infrahub_mcp.context import get_app_context
-
 CURRENT_DIRECTORY = Path(__file__).parent.resolve()
-
-
-def get_client(ctx: Context) -> InfrahubClient:
-    """Get the Infrahub client for the current request.
-
-    In token-passthrough mode, creates a **fresh** ``InfrahubClient``
-    for every call using the token from the current request's ContextVar
-    (fail-closed — raises ``ToolError`` when no token is present).
-    No caching: each request's token is used exactly once so that
-    different callers never share credentials.
-
-    In other modes, returns the shared lifespan client.
-    """
-    app_ctx = get_app_context(ctx)
-
-    if app_ctx.config.auth_mode in {AUTH_MODE_TOKEN_PASSTHROUGH, AUTH_MODE_BASIC_PASSTHROUGH}:
-        address = env_get("INFRAHUB_ADDRESS")
-        if not address:
-            msg = (
-                "INFRAHUB_ADDRESS is required. "
-                "Set it to the URL of your Infrahub instance (e.g. http://localhost:8000)."
-            )
-            raise ToolError(msg)
-
-        if app_ctx.config.auth_mode == AUTH_MODE_TOKEN_PASSTHROUGH:
-            token = get_passthrough_token()
-            if token is None:
-                msg = "Authentication required: no Infrahub API token in request header."
-                raise ToolError(msg)
-            return InfrahubClient(config=Config(address=address, api_token=token))
-
-        credentials = get_passthrough_basic()
-        if credentials is None:
-            msg = (
-                "Authentication required: no Basic credentials in request header. "
-                "Send Authorization: Basic <base64(user:pass)>."
-            )
-            raise ToolError(msg)
-        username, password = credentials
-        return InfrahubClient(config=Config(address=address, username=username, password=password))
-
-    if app_ctx.client is None:
-        msg = "No Infrahub client available."
-        raise ToolError(msg)
-    return app_ctx.client
-
-
-def get_config(ctx: Context) -> ServerConfig:
-    """Return the server configuration for the current request."""
-    return get_app_context(ctx).config
 
 
 async def _log_and_raise_error(ctx: Context, error: str | Exception, remediation: str | None = None) -> NoReturn:

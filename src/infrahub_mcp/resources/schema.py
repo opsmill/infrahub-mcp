@@ -7,8 +7,8 @@ from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ResourceError
 from infrahub_sdk.exceptions import BranchNotFoundError, SchemaNotFoundError
 
+from infrahub_mcp.connection import get_client, get_config
 from infrahub_mcp.schema import get_schema_catalog, get_schema_detail
-from infrahub_mcp.utils import get_client, get_config
 
 mcp: FastMCP = FastMCP(name="Infrahub Schema Resources")
 

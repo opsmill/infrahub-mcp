@@ -13,6 +13,7 @@ from infrahub_sdk.exceptions import GraphQLError, NodeNotFoundError, SchemaNotFo
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from infrahub_mcp.connection import get_client
 from infrahub_mcp.schema import get_valid_kinds_summary
 from infrahub_mcp.session_branch import (
     get_default_branch,
@@ -21,7 +22,7 @@ from infrahub_mcp.session_branch import (
     reset_or_switch_session_branch,
     resolve_session_branch,
 )
-from infrahub_mcp.utils import _log_and_raise_error, get_client
+from infrahub_mcp.utils import _log_and_raise_error
 
 # pylint: disable=duplicate-code
 mcp: FastMCP = FastMCP(name="Infrahub Write")

@@ -83,14 +83,14 @@
 
 ### Tests for User Story 2 (write first)
 
-- [ ] T012 [US2] Add `test_get_session_info_lowercase_address` to `tests/unit/test_tools.py`:
+- [X] T012 [US2] Add `test_get_session_info_lowercase_address` to `tests/unit/test_connection.py`. It calls the `get_session_info` tool function with a fake Context built from `make_app_context`. It does not go in `tests/unit/test_tools.py`, because that file is skipped when no Infrahub instance is running:
   - With `monkeypatch.delenv("INFRAHUB_ADDRESS", raising=False)` and `monkeypatch.setenv("infrahub_address", "http://x:8000")`, `get_session_info` returns `infrahub_address == "http://x:8000"`.
   - Run it now and confirm that it fails on the current code (SC-008).
 
 ### Implementation for User Story 2
 
-- [ ] T013 [US2] Rename `_PASSTHROUGH_AUTH_MODES` to `PASSTHROUGH_AUTH_MODES` in `src/infrahub_mcp/constants.py`, and update its import in `src/infrahub_mcp/middleware.py`.
-- [ ] T014 [US2] Create `src/infrahub_mcp/connection.py` with the interface in `contracts/module-interfaces.md`:
+- [X] T013 [US2] Rename `_PASSTHROUGH_AUTH_MODES` to `PASSTHROUGH_AUTH_MODES` in `src/infrahub_mcp/constants.py`, and update its import in `src/infrahub_mcp/middleware.py`.
+- [X] T014 [US2] Create `src/infrahub_mcp/connection.py` with the interface in `contracts/module-interfaces.md`:
   - **`env_get(name, environ=None)`**: moved from `config.py`. When `environ` is `None`, it reads `os.environ` at call time.
   - **`prime_env_from_dotenv(environ=None)`**: moved from `config._prime_env_from_dotenv`, together with `_DOTENV_ALLOWED_KEYS` and `_DOTENV_IGNORED_PREFIX`. The log messages stay the same. `python-dotenv` is still imported lazily.
   - **`ConnectionSettings.from_env`**.
@@ -100,24 +100,24 @@
   - **`infrahub_address(environ=None)`**.
   - **Message constants**: `MISSING_ADDRESS_MSG`, `MISSING_TOKEN_MSG` and `MISSING_BASIC_MSG`. The texts are exactly the current texts in `utils.get_client`, lines 82–98.
   - **`get_client(ctx)` and `get_config(ctx)`**: moved from `src/infrahub_mcp/utils.py`.
-- [ ] T015 [US2] Update `src/infrahub_mcp/server.py`:
+- [X] T015 [US2] Update `src/infrahub_mcp/server.py`:
   - `app_lifespan` calls `prime_env_from_dotenv()`, `validate_startup(_config.auth_mode)` and `create_shared_client(_config.auth_mode)`.
   - `health_check` uses `infrahub_address()`, `is_passthrough()` and `create_shared_client()`. It still creates a new client for each probe.
   - `get_asgi_middleware` uses `is_passthrough()`.
   - Delete `_validate_env` and the inline sets of passthrough modes.
-- [ ] T016 [US2] Update `src/infrahub_mcp/middleware.py`: `TokenPassthroughMiddleware._error_message` returns `MISSING_BASIC_MSG` or `MISSING_TOKEN_MSG` from `connection`.
-- [ ] T017 [US2] Update `src/infrahub_mcp/tools/session.py` to report `infrahub_address() or "unknown"`, and remove `import os` (FR-007).
-- [ ] T018 [US2] Change every source import of `get_client` and `get_config` from `infrahub_mcp.utils` to `infrahub_mcp.connection`:
+- [X] T016 [US2] Update `src/infrahub_mcp/middleware.py`: `TokenPassthroughMiddleware._error_message` returns `MISSING_BASIC_MSG` or `MISSING_TOKEN_MSG` from `connection`.
+- [X] T017 [US2] Update `src/infrahub_mcp/tools/session.py` to report `infrahub_address() or "unknown"`, and remove `import os` (FR-007).
+- [X] T018 [US2] Change every source import of `get_client` and `get_config` from `infrahub_mcp.utils` to `infrahub_mcp.connection`:
   - The tools: `write`, `nodes`, `gql`, `schema`, `traversal`.
   - The resources: `schema`, `branches`.
   - `session_branch.py`.
   - Remove `env_get` and `_prime_env_from_dotenv` from `src/infrahub_mcp/config.py`, and drop `logger` and the `os` and `Path` imports if they are no longer used (critique E2).
   - Leave test patch targets such as `infrahub_mcp.tools.nodes.get_client` as they are (critique E3).
-- [ ] T019 [US2] Write `tests/unit/test_connection.py`:
+- [X] T019 [US2] Write `tests/unit/test_connection.py`:
   - Move the `env_get` and dotenv tests from `tests/unit/test_config.py`, and the `_validate_env` tests from `tests/unit/test_server_env.py`, and pass `environ` as a dict where possible.
   - Add a test that checks `get_client` never returns `app_ctx.client` in a passthrough mode, and raises `ToolError(MISSING_TOKEN_MSG)` when no token is present (critique E5).
   - Add a test that the middleware and `get_client` produce the same missing-credential text.
-- [ ] T020 [US2] Check SC-003 and SC-004:
+- [X] T020 [US2] Check SC-003 and SC-004:
   - Run the greps from `quickstart.md`. Expect no output.
   - Confirm that T012 now passes.
   - Run the phase gate, then commit with the message "refactor: connection module owns Infrahub address and credential resolution; fix get_session_info lowercase address".

@@ -24,13 +24,13 @@ from infrahub_mcp.auth import (
     set_passthrough_token,
 )
 from infrahub_mcp.config import AuthMode, ServerConfig
+from infrahub_mcp.connection import get_client
 from infrahub_mcp.server import (
     _CredentialsPassthroughASGI,
     _decode_basic,
     _OAuthDiscoveryInterceptASGI,
     get_asgi_middleware,
 )
-from infrahub_mcp.utils import get_client
 from tests.unit.conftest import make_app_context
 
 
@@ -451,7 +451,7 @@ class TestGetClientPassthrough:
 
     def test_creates_client_with_token(self, infrahub_env: None, token_passthrough_ctx: MagicMock) -> None:
         set_passthrough_token("test-api-token")
-        with patch("infrahub_mcp.utils.InfrahubClient") as mock_cls:
+        with patch("infrahub_mcp.connection.InfrahubClient") as mock_cls:
             mock_client = MagicMock()
             mock_cls.return_value = mock_client
             result = get_client(token_passthrough_ctx)
@@ -466,7 +466,7 @@ class TestGetClientPassthrough:
         """Each get_client() call creates a new InfrahubClient so different
         tokens are never mixed across requests."""
         set_passthrough_token("token-a")
-        with patch("infrahub_mcp.utils.InfrahubClient") as mock_cls:
+        with patch("infrahub_mcp.connection.InfrahubClient") as mock_cls:
             client_a = MagicMock()
             client_b = MagicMock()
             mock_cls.side_effect = [client_a, client_b]
@@ -490,7 +490,7 @@ class TestGetClientPassthrough:
 
     def test_creates_client_with_basic_credentials(self, infrahub_env: None, basic_passthrough_ctx: MagicMock) -> None:
         set_passthrough_basic(("alice", "s3cret"))
-        with patch("infrahub_mcp.utils.InfrahubClient") as mock_cls:
+        with patch("infrahub_mcp.connection.InfrahubClient") as mock_cls:
             mock_client = MagicMock()
             mock_cls.return_value = mock_client
             result = get_client(basic_passthrough_ctx)
@@ -530,7 +530,7 @@ class TestGetClientPassthrough:
 
         with (
             patch.dict(os.environ, {"infrahub_address": "http://lower:8000"}, clear=True),
-            patch("infrahub_mcp.utils.InfrahubClient") as mock_cls,
+            patch("infrahub_mcp.connection.InfrahubClient") as mock_cls,
         ):
             get_client(ctx)
 
