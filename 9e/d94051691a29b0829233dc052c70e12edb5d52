@@ -1,0 +1,31 @@
+specs/archive/004-deepen-core-modules/critiques/critique-20261202-1100.md
+  s_dbb8b6639ede7b::t_55983361a5fdb3 10,48
+specs/archive/004-deepen-core-modules/quickstart.md
+  s_dbb8b6639ede7b::t_55983361a5fdb3 52-54
+specs/archive/004-deepen-core-modules/baseline.md
+  s_dbb8b6639ede7b::t_55983361a5fdb3 84
+specs/archive/004-deepen-core-modules/plan.md
+  s_dbb8b6639ede7b::t_55983361a5fdb3 31
+specs/archive/004-deepen-core-modules/test-map.md
+  s_dbb8b6639ede7b::t_655cdb7102c3ac 58-68
+specs/archive/004-deepen-core-modules/alignment-check.md
+  s_dbb8b6639ede7b::t_55983361a5fdb3 17
+src/infrahub_mcp/schema_cache.py
+  s_dbb8b6639ede7b::t_55983361a5fdb3 55,693
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9ed94051691a29b0829233dc052c70e12edb5d52",
+  "prompts": {},
+  "sessions": {
+    "s_dbb8b6639ede7b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23666-d38e-7781-9d4c-81fa6f40000f",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
