@@ -1,0 +1,31 @@
+specs/004-deepen-core-modules/baseline.md
+  s_77b2f87ca9d097::t_6f43b72f9cfaa6 1-54
+specs/004-deepen-core-modules/tasks.md
+  s_77b2f87ca9d097::t_1696c0843d144b 12,16
+specs/004-deepen-core-modules/test-map.md
+  s_1ae03ab1d65a6a::t_5c375c4199fafd 1-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "737b093994061123805d6b0a3a89de426e5b1a8e",
+  "prompts": {},
+  "sessions": {
+    "s_1ae03ab1d65a6a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-aa075a652e04b8e29",
+        "model": "unknown"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    },
+    "s_77b2f87ca9d097": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9cf09e97-585f-4dc3-985b-7f1d8524d1e6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
