@@ -1,0 +1,21 @@
+src/infrahub_mcp/session_branch.py
+  s_dbb8b6639ede7b::t_d9f856b98669a9 48-51,85,88-95,134
+tests/unit/test_session_branch.py
+  s_dbb8b6639ede7b::t_aa33c6f23a882b 30,371-395
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "19ce1a0f2e882ee719ffc60374c078791a6cd7b7",
+  "prompts": {},
+  "sessions": {
+    "s_dbb8b6639ede7b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23666-d38e-7781-9d4c-81fa6f40000f",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
