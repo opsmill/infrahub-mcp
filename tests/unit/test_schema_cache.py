@@ -1005,23 +1005,94 @@ class TestPerBranchLock:
         assert len(app_ctx._schema_cache_locks) == 0
 
     @pytest.mark.anyio
-    async def test_a_404_from_summary_is_a_transient_failure_not_a_deleted_branch(
+    async def test_a_404_from_summary_refetches_the_schema_instead_of_counting_a_failure(
+        self,
+        mock_ctx: MagicMock,
+        app_ctx: AppContext,
+        mock_client: MagicMock,
+        mock_metrics: MagicMock,
+    ) -> None:
+        """A 404 means ``/summary`` is not available (a proxy, an older server): compare via ``/api/schema``."""
+        schema = _make_branch_schema(schema_hash="H1")
+        app_ctx.schema_cache["main"] = _past_window_entry(schema, now=schema_cache._now(), branch="main")
+        mock_client._get.return_value = _make_response(status_code=httpx.codes.NOT_FOUND)
+        mock_client.schema._fetch.return_value = _make_branch_schema(schema_hash="H1")
+
+        assert await get_cached_branch_schema(mock_ctx, "main") is schema  # same hash: the cached snapshot is kept
+
+        mock_client.schema._fetch.assert_awaited_once_with(branch="main")
+        entry = app_ctx.schema_cache["main"]
+        assert "main" in app_ctx.schema_cache  # not treated as a deleted branch
+        assert entry.consecutive_failures == 0
+        assert entry.graphql_sdl == "sdl"  # a hash match keeps the SDL
+        events = [c.args[0] for c in mock_metrics.record_schema_cache_event.call_args_list]
+        assert events == ["hash_match"]
+
+    @pytest.mark.anyio
+    async def test_a_404_from_summary_stores_a_changed_schema_from_the_refetch(
         self,
         mock_ctx: MagicMock,
         app_ctx: AppContext,
         mock_client: MagicMock,
     ) -> None:
-        """A 404 means the endpoint is unreachable (a proxy, an older server): keep the entry, count a failure."""
+        old = _make_branch_schema(schema_hash="H1")
+        app_ctx.schema_cache["main"] = _past_window_entry(old, now=schema_cache._now(), branch="main")
+        new = _make_branch_schema(schema_hash="H2")
+        mock_client._get.return_value = _make_response(status_code=httpx.codes.NOT_FOUND)
+        mock_client.schema._fetch.return_value = new
+
+        assert await get_cached_branch_schema(mock_ctx, "main") is new
+
+        entry = app_ctx.schema_cache["main"]
+        assert entry.schema_hash == "H2"
+        assert entry.graphql_sdl is None  # filled again on the next SDL read
+
+    @pytest.mark.anyio
+    async def test_reads_keep_working_when_summary_always_answers_404(
+        self,
+        mock_ctx: MagicMock,
+        app_ctx: AppContext,
+        mock_client: MagicMock,
+        clock: _FakeClock,
+    ) -> None:
+        """The reported failure: one read every 31 s with ``/summary`` at 404 tripped the breaker for good."""
         schema = _make_branch_schema(schema_hash="H1")
-        mock_client.schema._fetch.return_value = schema
-        mock_client._get.return_value = _make_response(json_body={"main": "H1"})
+        app_ctx.schema_cache["main"] = _past_window_entry(schema, now=clock.now, branch="main")
+        mock_client._get.return_value = _make_response(status_code=httpx.codes.NOT_FOUND)
+        mock_client.schema._fetch.return_value = _make_branch_schema(schema_hash="H1")
+        reads = app_ctx.config.schema_cache_max_consecutive_failures + 2
+
+        for _ in range(reads):
+            assert await get_cached_branch_schema(mock_ctx, "main") is schema
+            assert app_ctx.schema_cache["main"].consecutive_failures == 0
+            clock.advance(31)  # past the 30 s skip-window
+
+        assert mock_client.schema._fetch.await_count == reads
+
+    @pytest.mark.anyio
+    async def test_a_tripped_breaker_heals_through_the_404_fallback(
+        self,
+        mock_ctx: MagicMock,
+        app_ctx: AppContext,
+        mock_client: MagicMock,
+        clock: _FakeClock,
+    ) -> None:
+        """Only a successful ``/summary`` probe used to reset the breaker; the fallback fetch resets it too."""
+        schema = _make_branch_schema(schema_hash="H1")
+        app_ctx.schema_cache["main"] = _entry(
+            schema,
+            fetched_at_monotonic=clock.now - 100,
+            consecutive_failures=app_ctx.config.schema_cache_max_consecutive_failures,  # tripped
+            last_attempt_monotonic=clock.now - 100,  # past the throttle: a recovery attempt is due
+        )
+        mock_client._get.return_value = _make_response(status_code=httpx.codes.NOT_FOUND)
+        mock_client.schema._fetch.return_value = _make_branch_schema(schema_hash="H1")
+
         assert await get_cached_branch_schema(mock_ctx, "main") is schema
 
-        app_ctx.schema_cache["main"] = _past_window_entry(schema, now=schema_cache._now(), branch="main")
-        mock_client._get.return_value = _make_response(status_code=httpx.codes.NOT_FOUND)
-
-        assert await get_cached_branch_schema(mock_ctx, "main") is schema  # served stale
-        assert app_ctx.schema_cache["main"].consecutive_failures == 1
+        entry = app_ctx.schema_cache["main"]
+        assert entry.consecutive_failures == 0
+        assert entry.failing_since_monotonic is None
 
 
 def _ctx_with_cap(max_branches: int) -> tuple[MagicMock, AppContext]:
@@ -2851,6 +2922,66 @@ class TestPassthroughProbesRunOutsideTheBranchLock:
         caller.schema._fetch.assert_awaited_once_with(branch="main")
         assert app_ctx.schema_cache["main"].consecutive_failures == 0
         assert caller.schema.cache["main"] is new
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("auth_mode", _PASSTHROUGH_AUTH_MODES)
+    async def test_a_404_from_summary_validates_the_caller_with_its_own_schema_fetch(
+        self,
+        auth_mode: str,
+    ) -> None:
+        """``/summary`` unavailable: the caller is not failed closed; its ``/api/schema`` fetch validates it."""
+        ctx, app_ctx = _ctx_for_auth_mode(auth_mode)
+        schema = _make_branch_schema(schema_hash="H1")
+        app_ctx.schema_cache["main"] = _within_window_entry(schema, now=schema_cache._now())
+        caller = _make_client()
+        caller._get.return_value = _make_response(status_code=httpx.codes.NOT_FOUND)
+        caller.schema._fetch.return_value = _make_branch_schema(schema_hash="H1")
+
+        assert await get_cached_branch_schema(ctx, client=caller) is schema
+
+        assert _summary_probes(caller) == 2  # the lock-free probe, then the lock path's own
+        caller.schema._fetch.assert_awaited_once_with(branch="main")  # with this caller's credential
+        assert caller.schema.cache["main"] is schema  # primed: validated for the rest of the request
+        assert app_ctx.schema_cache["main"].consecutive_failures == 0
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("auth_mode", _PASSTHROUGH_AUTH_MODES)
+    async def test_a_404_from_summary_then_a_rejected_credential_raises_to_that_caller(
+        self,
+        auth_mode: str,
+    ) -> None:
+        ctx, app_ctx = _ctx_for_auth_mode(auth_mode)
+        schema = _make_branch_schema(schema_hash="H1")
+        entry = _within_window_entry(schema, now=schema_cache._now())
+        app_ctx.schema_cache["main"] = entry
+        bogus = _make_client()
+        bogus._get.return_value = _make_response(status_code=httpx.codes.NOT_FOUND)
+        bogus.schema._fetch.side_effect = _http_status_error(httpx.codes.UNAUTHORIZED)
+
+        with pytest.raises(AuthenticationError):
+            await get_cached_branch_schema(ctx, client=bogus)
+
+        bogus.schema.set_cache.assert_not_called()
+        assert app_ctx.schema_cache["main"] is entry  # counters and timestamps untouched
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("auth_mode", _PASSTHROUGH_AUTH_MODES)
+    async def test_a_404_from_summary_then_a_failed_fetch_fails_the_caller_closed(
+        self,
+        auth_mode: str,
+    ) -> None:
+        ctx, app_ctx = _ctx_for_auth_mode(auth_mode)
+        schema = _make_branch_schema(schema_hash="H1")
+        app_ctx.schema_cache["main"] = _within_window_entry(schema, now=schema_cache._now())
+        caller = _make_client()
+        caller._get.return_value = _make_response(status_code=httpx.codes.NOT_FOUND)
+        caller.schema._fetch.side_effect = httpx.NetworkError("down")
+
+        with pytest.raises(ToolError, match="credential could not be checked"):
+            await get_cached_branch_schema(ctx, client=caller)
+
+        caller.schema.set_cache.assert_not_called()  # never served stale
+        assert app_ctx.schema_cache["main"].consecutive_failures == 1  # the fetch failure, counted once
 
 
 # ---------------------------------------------------------------------------

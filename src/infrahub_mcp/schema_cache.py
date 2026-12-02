@@ -77,6 +77,13 @@ schema hash returned from ``GET /api/schema/summary``:
   entry — and leaves the entry, its failure counter, the breaker and the
   cold-failure marker untouched, so other callers keep being served and
   the next one probes with its own credential.
+- A 404 from ``/api/schema/summary`` means the endpoint is not available
+  (an older server, or a proxy that does not forward it), not that the
+  branch is gone and not that upstream is failing. It counts no failure:
+  under the branch lock the probe is replaced by a full ``/api/schema``
+  fetch, whose hash is compared with the cached one, so reads keep working
+  and the breaker heals even though ``/summary`` never answers. Each read
+  past the skip-window then costs one full fetch instead of one probe.
 - A kind absent from the cached ``BranchSchema`` forces one revalidation
   regardless of the skip-window, so a kind added upstream is found before
   the window elapses. Forced probes are debounced to one per
@@ -234,14 +241,27 @@ class CachedSchemaEntry:
 # exists. Infrahub raises ``BranchNotFoundError`` (``HTTP_CODE = 400``) from
 # the endpoint's branch dependency, and the SDK maps 400 from ``/api/schema``
 # to ``BranchNotFoundError`` too. 404 is not included: Infrahub uses it for a
-# missing resource, so a 404 here means the endpoint itself is unreachable
-# (a proxy that does not forward it, an older server). Treating that as
-# "branch gone" would drop every entry, ``main`` included, on each probe.
+# missing resource, so a 404 here means the endpoint itself is missing (a
+# proxy that does not forward it, an older server). Treating that as "branch
+# gone" would drop every entry, ``main`` included, on each probe; see
+# ``_PROBE_UNSUPPORTED_STATUS_CODES`` for what a 404 does instead.
 _BRANCH_GONE_STATUS_CODES: frozenset[int] = frozenset({httpx.codes.BAD_REQUEST})
+
+# Status codes that mean ``/api/schema/summary`` is not available at all, so
+# the hash probe cannot be made. Counting them as transient failures tripped
+# the breaker, and only a successful ``/summary`` probe resets it, so schema
+# reads failed until a restart while ``/api/schema`` was healthy. A probe that
+# answers one of these is replaced by a full ``/api/schema`` fetch instead
+# (:func:`_refetch_under_lock`), whose hash is compared with the cached one.
+_PROBE_UNSUPPORTED_STATUS_CODES: frozenset[int] = frozenset({httpx.codes.NOT_FOUND})
 
 
 class _BranchGoneError(Exception):
     """Raised by ``_fetch_summary_hash`` when ``/summary`` answers 400 for the branch."""
+
+
+class _ProbeUnsupportedError(Exception):
+    """Raised by ``_fetch_summary_hash`` when ``/summary`` answers 404: the endpoint is not available."""
 
 
 # Status codes that mean Infrahub rejected the *caller's* credential rather
@@ -575,7 +595,9 @@ async def _fetch_summary_hash(client: InfrahubClient, branch: str) -> str:
 
     Raises :class:`_BranchGoneError` on HTTP 400 (see
     :data:`_BRANCH_GONE_STATUS_CODES`) so the caller can evict the cache
-    entry. Other HTTP errors propagate.
+    entry, and :class:`_ProbeUnsupportedError` on HTTP 404 (see
+    :data:`_PROBE_UNSUPPORTED_STATUS_CODES`) so the caller can fall back to a
+    full fetch. Other HTTP errors propagate.
 
     The Infrahub SDK does not yet expose a public wrapper for this
     endpoint; the request goes through :func:`_branch_get`, the same shape as
@@ -586,6 +608,8 @@ async def _fetch_summary_hash(client: InfrahubClient, branch: str) -> str:
     response = await _branch_get(client, "/api/schema/summary", branch)
     if response.status_code in _BRANCH_GONE_STATUS_CODES:
         raise _BranchGoneError(branch)
+    if response.status_code in _PROBE_UNSUPPORTED_STATUS_CODES:
+        raise _ProbeUnsupportedError(branch)
     response.raise_for_status()
     payload: dict[str, Any] = response.json()
     main_hash = payload.get("main")
@@ -882,6 +906,11 @@ async def _revalidate_under_lock(
     ``BranchNotFoundError`` from the hash-diff refetch (the branch deleted
     between the probe and the refetch) is handled the same way.
 
+    On 404 from ``/summary`` (the endpoint is not available, see
+    :data:`_PROBE_UNSUPPORTED_STATUS_CODES`): no failure is counted; a full
+    ``/api/schema`` fetch replaces the probe and its hash is compared with
+    the cached one (:func:`_refetch_under_lock`).
+
     On a rejected credential (:func:`_is_auth_error`) from either call:
     raise ``AuthenticationError`` to this caller and leave the entry exactly
     as it was — no failure counted, no attempt stamped, breaker unchanged.
@@ -904,6 +933,11 @@ async def _revalidate_under_lock(
         _drop_entry(app_ctx, branch)
         logger.warning("schema_cache_branch_gone branch=%s", branch)
         raise BranchNotFoundError(identifier=branch) from exc
+    except _ProbeUnsupportedError:
+        # /summary is not available here: compare by fetching /api/schema
+        # instead. The 404 itself is not a failure and counts nothing.
+        logger.info("schema_cache_summary_unsupported branch=%s", branch)
+        return await _refetch_under_lock(app_ctx=app_ctx, client=client, entry=entry, metrics=metrics, probe_hash=None)
     except Exception as exc:  # noqa: BLE001
         return _note_transient_failure(
             exc, app_ctx=app_ctx, entry=entry, metrics=metrics, event="schema_cache_revalidate_failure"
@@ -912,7 +946,37 @@ async def _revalidate_under_lock(
     if upstream_hash == entry.schema_hash:
         return _store_hash_match(app_ctx, _entry_after_await(app_ctx, entry), metrics)
 
-    # Hash differs — full refetch.
+    return await _refetch_under_lock(
+        app_ctx=app_ctx, client=client, entry=entry, metrics=metrics, probe_hash=upstream_hash
+    )
+
+
+async def _refetch_under_lock(
+    *,
+    app_ctx: AppContext,
+    client: InfrahubClient,
+    entry: CachedSchemaEntry,
+    metrics: Any,
+    probe_hash: str | None,
+) -> CachedSchemaEntry:
+    """Fetch ``/api/schema`` for *entry*'s branch and store the result. Caller holds the branch lock.
+
+    *probe_hash* is the hash a ``/summary`` probe just reported as different
+    from the cached one, or ``None`` when ``/summary`` answered 404
+    (:data:`_PROBE_UNSUPPORTED_STATUS_CODES`) and this fetch replaces the
+    probe. In that case the fetched schema's own hash is compared with the
+    cached one: an equal, non-empty hash is a hash match — the cached
+    snapshot and its SDL are kept and any failure streak ends, exactly as
+    after a matching probe — and anything else stores the fetched schema.
+    Either way the read succeeded, so the breaker heals through this path
+    even though ``/summary`` never answers.
+
+    Failures are handled as on the hash-diff refetch: a gone branch evicts
+    and raises ``BranchNotFoundError``, a rejected credential raises to this
+    caller with the entry untouched, and any other failure is counted as
+    transient (:func:`_note_transient_failure`).
+    """
+    branch = entry.branch
     try:
         branch_schema = await _full_fetch(client, branch)
     except BranchNotFoundError:
@@ -928,12 +992,14 @@ async def _revalidate_under_lock(
         )
 
     # Not stored if a lock-free probe found the branch gone while this refetch ran.
-    _entry_after_await(app_ctx, entry)
+    current = _entry_after_await(app_ctx, entry)
+    if probe_hash is None and branch_schema.hash and branch_schema.hash == current.schema_hash:
+        return _store_hash_match(app_ctx, current, metrics)
     now = _now()
     refreshed = CachedSchemaEntry(
         branch=branch,
         schema=branch_schema,
-        schema_hash=branch_schema.hash or upstream_hash,
+        schema_hash=branch_schema.hash or probe_hash or "",
         graphql_sdl=None,
         fetched_at_monotonic=now,
         consecutive_failures=0,
@@ -1284,6 +1350,12 @@ async def _validate_caller_outside_lock(
     - Hash differ: fall through to the lock, since the refetch is shared
       work. That caller probes once more under the lock — bounded, and only
       right after a real schema change.
+    - ``/summary`` answers 404 (:data:`_PROBE_UNSUPPORTED_STATUS_CODES`):
+      fall through to the lock without counting a failure. There the probe
+      is replaced by an ``/api/schema`` fetch made with this caller's
+      credential (:func:`_refetch_under_lock`), which validates the caller
+      as any successful upstream call does, so it is still never served
+      stale.
     """
     entry = _fast_validation_candidate(app_ctx, client, resolved_branch)
     if entry is None:
@@ -1297,6 +1369,10 @@ async def _validate_caller_outside_lock(
         _drop_entry(app_ctx, resolved_branch)
         logger.warning("schema_cache_branch_gone branch=%s", resolved_branch)
         raise BranchNotFoundError(identifier=resolved_branch) from exc
+    except _ProbeUnsupportedError:
+        # /summary is not available: the lock path replaces the probe with a
+        # single-flight /api/schema fetch made with this caller's credential.
+        return None
     except Exception as exc:  # noqa: BLE001
         if _is_auth_error(exc):
             _raise_auth_error(exc, branch=resolved_branch)
