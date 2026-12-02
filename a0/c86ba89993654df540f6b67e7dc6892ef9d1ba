@@ -1,0 +1,29 @@
+specs/004-deepen-core-modules/critiques/critique-20261202-1100.md
+  s_77b2f87ca9d097::t_80fc0b4f649d3c 1-121
+specs/004-deepen-core-modules/quickstart.md
+  s_77b2f87ca9d097::t_8c621d45332faf 37
+  s_77b2f87ca9d097::t_f4411c68c277af 21,23
+specs/004-deepen-core-modules/plan.md
+  s_77b2f87ca9d097::t_76ed3c1234c261 128-129,132
+  s_77b2f87ca9d097::t_b72b5a96b0f131 107-109
+  s_77b2f87ca9d097::t_7cc92f8178a6ed 117-118
+  s_77b2f87ca9d097::t_ca4bd43844a60c 133
+specs/004-deepen-core-modules/spec.md
+  s_77b2f87ca9d097::t_2d3838743b6333 144
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a0c86ba89993654df540f6b67e7dc6892ef9d1ba",
+  "prompts": {},
+  "sessions": {
+    "s_77b2f87ca9d097": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9cf09e97-585f-4dc3-985b-7f1d8524d1e6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
