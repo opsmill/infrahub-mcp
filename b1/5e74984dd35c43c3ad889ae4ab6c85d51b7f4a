@@ -1,0 +1,79 @@
+tests/unit/test_config.py
+  s_77b2f87ca9d097::t_28e04c1c78f65b 12
+tests/unit/test_health.py
+  s_77b2f87ca9d097::t_d7db887aff76d7 33,47,63,82,95,108
+src/infrahub_mcp/tools/session.py
+  s_77b2f87ca9d097::t_7187649fe4c0d2 8
+  s_77b2f87ca9d097::t_1762b8bb02041d 38
+src/infrahub_mcp/constants.py
+  s_77b2f87ca9d097::t_aa7373dee53427 17
+src/infrahub_mcp/session_branch.py
+  s_77b2f87ca9d097::t_17206e3b09c162 27,29
+src/infrahub_mcp/tools/nodes.py
+  s_77b2f87ca9d097::t_17206e3b09c162 13,15
+tests/transport/_server.py
+  s_77b2f87ca9d097::t_d7db887aff76d7 75
+src/infrahub_mcp/tools/write.py
+  s_77b2f87ca9d097::t_17206e3b09c162 25
+  s_ec3e023d981c75::t_bdb14478fd97f9 16
+src/infrahub_mcp/connection.py
+  s_77b2f87ca9d097::t_b6b83bd5eff4e2 1-37,39,41-246
+  s_77b2f87ca9d097::t_137c4200e53e7b 38
+  s_77b2f87ca9d097::t_ae03750150f2ea 40
+src/infrahub_mcp/tools/schema.py
+  s_77b2f87ca9d097::t_17206e3b09c162 12,14
+tests/unit/test_server_env.py
+  s_77b2f87ca9d097::t_e4e5cece4e2e0d 1,18,23,33
+tests/unit/test_connection.py
+  s_77b2f87ca9d097::t_abd6b15e9cc980 5-7,10-11,13-29,33-35,37-51,60-69,79-126,131-133,135,138-509
+  s_77b2f87ca9d097::t_b49aafda562c68 1-4,8-9,12,30-32,36,52-59,70-78
+  s_77b2f87ca9d097::t_2160e101582bc8 127-130,134,136-137
+src/infrahub_mcp/middleware.py
+  s_77b2f87ca9d097::t_aa7373dee53427 859
+  s_77b2f87ca9d097::t_90ae3ccf0963c8 248-249
+  s_77b2f87ca9d097::t_fe688a1004fd08 57
+  s_ec3e023d981c75::t_44acac2bfa42e8 62
+src/infrahub_mcp/resources/schema.py
+  s_77b2f87ca9d097::t_17206e3b09c162 10
+src/infrahub_mcp/tools/traversal.py
+  s_77b2f87ca9d097::t_17206e3b09c162 12,14
+src/infrahub_mcp/tools/gql.py
+  s_77b2f87ca9d097::t_17206e3b09c162 14-15
+tests/unit/test_token_passthrough.py
+  s_77b2f87ca9d097::t_d7db887aff76d7 454,469,493,533
+  s_77b2f87ca9d097::t_2014f848e879c2 27
+src/infrahub_mcp/resources/branches.py
+  s_77b2f87ca9d097::t_17206e3b09c162 8
+specs/004-deepen-core-modules/tasks.md
+  s_77b2f87ca9d097::t_badc99ff8a80e5 86,92-93,103,108-110,116,120
+src/infrahub_mcp/server.py
+  s_77b2f87ca9d097::t_a77503ac6f756f 19-25,27
+  s_77b2f87ca9d097::t_d05878de0759e5 99-101
+  s_77b2f87ca9d097::t_76c2370966bd30 58-60
+  s_77b2f87ca9d097::t_6e03690ae5a8d4 379
+  s_77b2f87ca9d097::t_b39d3653c8f4ab 88,90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b15e74984dd35c43c3ad889ae4ab6c85d51b7f4a",
+  "prompts": {},
+  "sessions": {
+    "s_77b2f87ca9d097": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9cf09e97-585f-4dc3-985b-7f1d8524d1e6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    },
+    "s_ec3e023d981c75": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a56869012abc82771",
+        "model": "unknown"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
