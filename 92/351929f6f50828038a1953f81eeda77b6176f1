@@ -1,0 +1,35 @@
+dev/README.md
+  s_dbb8b6639ede7b::t_cb5534f36c5d27 58
+specs/archive/004-deepen-core-modules/spec.md
+  s_dbb8b6639ede7b::t_e9044d18cc8caf 1-147
+changelog/+schema-resource-and-default-branch.changed.md
+  s_dbb8b6639ede7b::t_e9044d18cc8caf 1
+dev/adr/0011-core-module-ownership.md
+  s_dbb8b6639ede7b::t_780d4ea95aab85 1-84
+specs/archive/004-deepen-core-modules/opsmill-implement-report.md
+  s_dbb8b6639ede7b::t_0066db57fe0c38 81,89-104
+  s_dbb8b6639ede7b::t_6b6dbbfa95d1bd 88
+  s_dbb8b6639ede7b::t_e9044d18cc8caf 1-80,82-87
+specs/archive/004-deepen-core-modules/tasks.md
+  s_dbb8b6639ede7b::t_e9044d18cc8caf 1-234
+specs/archive/004-deepen-core-modules/contracts/module-interfaces.md
+  s_dbb8b6639ede7b::t_9040ab399a2f14 1-128
+specs/archive/004-deepen-core-modules/plan.md
+  s_dbb8b6639ede7b::t_e9044d18cc8caf 1-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "92351929f6f50828038a1953f81eeda77b6176f1",
+  "prompts": {},
+  "sessions": {
+    "s_dbb8b6639ede7b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23666-d38e-7781-9d4c-81fa6f40000f",
+        "model": "gpt-6-sol"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
