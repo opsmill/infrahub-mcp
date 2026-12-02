@@ -12,6 +12,10 @@ and checks it against the schema hash from ``GET /api/schema/summary``:
   is reached. After a failure, upstream attempts are throttled per branch.
   A 404 from ``/api/schema/summary`` (endpoint not available) is not a
   failure: one ``/api/schema`` fetch under the branch lock replaces the probe.
+  A validated caller pays that fetch only past the skip-window. A passthrough
+  caller without a validated client pays it on every read, after two
+  ``/summary`` probes that answer 404, and these fetches run one at a time
+  under the branch lock.
 - In the passthrough modes a caller is served only after Infrahub accepted
   its own credential during the same request. A rejected credential fails
   that caller alone and leaves the cache untouched.
@@ -898,6 +902,7 @@ async def _validate_caller_outside_lock(
     - ``/summary`` not available (HTTP 404): return ``None`` without counting a
       failure. Under the lock an ``/api/schema`` fetch with this caller's
       credential replaces the probe, so the caller is still never served stale.
+      That fetch runs on every read of such a caller, one caller at a time.
     - Branch gone: drop the entry and raise ``BranchNotFoundError``.
     - Rejected credential: raise ``AuthenticationError`` and leave the cache unchanged.
     - Any other failure: :func:`_fail_unvalidated_probe`.
