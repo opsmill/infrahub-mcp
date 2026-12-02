@@ -5,6 +5,7 @@ duplicating schema-fetching logic.
 """
 
 import asyncio
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from infrahub_sdk.exceptions import SchemaNotFoundError
@@ -50,6 +51,82 @@ def _build_peer_schema(peer: Any) -> dict[str, Any]:
     }
 
 
+async def fetch_peer_schemas(client: "InfrahubClient", schema: Any, branch: str | None) -> dict[str, Any]:
+    """Fetch the schema of each unique peer kind of ``schema``, concurrently.
+
+    Each peer kind is fetched once, even when several relationships point to it.
+    Peer kinds that raise ``SchemaNotFoundError`` are left out of the result.
+
+    Args:
+        client: Infrahub SDK client.
+        schema: Schema whose relationship peers are fetched.
+        branch: Optional branch to query.
+
+    Returns:
+        Dict mapping each found peer kind to its schema.
+    """
+    unique_peer_kinds: list[str] = list(dict.fromkeys(rel.peer for rel in schema.relationships))
+
+    async def _fetch_peer(peer_kind: str) -> tuple[str, Any]:
+        try:
+            return peer_kind, await client.schema.get(kind=peer_kind, branch=branch)
+        except SchemaNotFoundError:
+            return peer_kind, None
+
+    peer_results = await asyncio.gather(*[_fetch_peer(pk) for pk in unique_peer_kinds])
+    return {pk: s for pk, s in peer_results if s is not None}
+
+
+def build_filter_list(schema: Any, peer_schemas: Mapping[str, Any]) -> list[dict[str, str]]:
+    """Build the ``get_nodes`` filter list for ``schema``.
+
+    This is the single place that computes filter names. It lists one
+    ``<attr>__value`` filter per attribute, then one ``<rel>__<peer_attr>__value``
+    filter per attribute of each relationship peer found in ``peer_schemas``.
+
+    Args:
+        schema: Schema of the kind being filtered.
+        peer_schemas: Peer kind to peer schema, as returned by ``fetch_peer_schemas``.
+
+    Returns:
+        List of ``{"filter": name, "type": GraphQL type}`` dicts, in schema order.
+    """
+    filter_list: list[dict[str, str]] = [
+        {
+            "filter": f"{attr.name}__value",
+            "type": schema_attribute_type_mapping.get(attr.kind, "String"),
+        }
+        for attr in schema.attributes
+    ]
+    for rel in schema.relationships:
+        rel_schema = peer_schemas.get(rel.peer)
+        if rel_schema is None:
+            continue
+        filter_list.extend(
+            {
+                "filter": f"{rel.name}__{attr.name}__value",
+                "type": schema_attribute_type_mapping.get(attr.kind, "String"),
+            }
+            for attr in rel_schema.attributes
+        )
+    return filter_list
+
+
+async def get_filter_list(client: "InfrahubClient", schema: Any, branch: str | None) -> list[dict[str, str]]:
+    """Fetch the peer schemas of ``schema`` and return its ``get_nodes`` filter list.
+
+    Args:
+        client: Infrahub SDK client.
+        schema: Schema of the kind being filtered.
+        branch: Optional branch to query.
+
+    Returns:
+        Same list as ``build_filter_list``.
+    """
+    peer_schemas = await fetch_peer_schemas(client, schema, branch)
+    return build_filter_list(schema, peer_schemas)
+
+
 async def get_schema_detail(
     client: "InfrahubClient", kind: str, branch: str | None = None, expand_peers: bool = True
 ) -> dict[str, Any]:
@@ -76,37 +153,8 @@ async def get_schema_detail(
         SchemaNotFoundError: If the kind does not exist.
     """
     schema = await client.schema.get(kind=kind, branch=branch)
-
-    filter_list: list[dict[str, str]] = [
-        {
-            "filter": f"{attr.name}__value",
-            "type": schema_attribute_type_mapping.get(attr.kind, "String"),
-        }
-        for attr in schema.attributes
-    ]
-
-    unique_peer_kinds: list[str] = list(dict.fromkeys(rel.peer for rel in schema.relationships))
-
-    async def _fetch_peer(peer_kind: str) -> tuple[str, Any]:
-        try:
-            return peer_kind, await client.schema.get(kind=peer_kind, branch=branch)
-        except SchemaNotFoundError:
-            return peer_kind, None
-
-    peer_results = await asyncio.gather(*[_fetch_peer(pk) for pk in unique_peer_kinds])
-    peer_schemas: dict[str, Any] = {pk: s for pk, s in peer_results if s is not None}
-
-    for rel in schema.relationships:
-        rel_schema = peer_schemas.get(rel.peer)
-        if rel_schema is None:
-            continue
-        filter_list.extend(
-            {
-                "filter": f"{rel.name}__{attr.name}__value",
-                "type": schema_attribute_type_mapping.get(attr.kind, "String"),
-            }
-            for attr in rel_schema.attributes
-        )
+    peer_schemas = await fetch_peer_schemas(client, schema, branch)
+    filter_list = build_filter_list(schema, peer_schemas)
 
     relationships: list[dict[str, Any]] = []
     for rel in schema.relationships:

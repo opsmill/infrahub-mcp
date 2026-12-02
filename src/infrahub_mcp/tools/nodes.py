@@ -11,7 +11,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.connection import get_client
-from infrahub_mcp.schema import get_valid_kinds_summary
+from infrahub_mcp.schema import get_filter_list, get_valid_kinds_summary
 from infrahub_mcp.utils import _log_and_raise_error, convert_node_to_dict, get_node_label
 
 if TYPE_CHECKING:
@@ -114,14 +114,8 @@ async def _validate_filters(  # noqa: PLR0913, PLR0917
             remediation=(f"Remove reserved key(s) and check infrahub://schema/{kind} for valid filter names."),
         )
 
-    # Build the valid filter set from the schema (same logic as schema detail)
-    valid_filters: set[str] = {f"{attr.name}__value" for attr in schema.attributes}
-    for rel in schema.relationships:
-        try:
-            rel_schema = await client.schema.get(kind=rel.peer, branch=branch)
-            valid_filters.update(f"{rel.name}__{attr.name}__value" for attr in rel_schema.attributes)
-        except SchemaNotFoundError:
-            continue
+    # Same filter set as the one get_schema_detail returns
+    valid_filters: set[str] = {f["filter"] for f in await get_filter_list(client, schema, branch)}
     invalid_keys = set(filters.keys()) - valid_filters - _RESERVED_FILTER_KEYS
     if invalid_keys:
         sorted_valid = ", ".join(sorted(valid_filters))

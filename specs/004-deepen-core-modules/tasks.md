@@ -132,17 +132,17 @@
 
 **Independent test**: the `build_filter_list` and `get_filter_list` tests pass, and `get_nodes` accepts exactly the filters that `get_schema_detail` lists.
 
-- [ ] T021 [US3] Add the filter functions to `src/infrahub_mcp/schema.py`:
+- [X] T021 [US3] Add the filter functions to `src/infrahub_mcp/schema.py`:
   - `fetch_peer_schemas(client, schema, branch)`: fetches each unique peer kind concurrently with `asyncio.gather`, and leaves out peers that raise `SchemaNotFoundError`.
   - `build_filter_list(schema, peer_schemas)`: a pure function. It returns `{"filter": "<attr>__value", "type": ...}` for each attribute, then `{"filter": "<rel>__<peer_attr>__value", ...}` for each relationship whose peer was found. The type comes from `schema_attribute_type_mapping`, with `"String"` as the default.
   - `get_filter_list(client, schema, branch)`: calls the two functions above.
   - Refactor `get_schema_detail` to call `fetch_peer_schemas` once and `build_filter_list`. Its output stays the same.
-- [ ] T022 [US3] Refactor `_validate_filters` in `src/infrahub_mcp/tools/nodes.py`: build `valid_filters = {f["filter"] for f in await get_filter_list(client, schema, branch)}`. The reserved-key check and the error texts stay the same.
-- [ ] T023 [P] [US3] Add tests to `tests/unit/test_schema_expand.py`:
+- [X] T022 [US3] Refactor `_validate_filters` in `src/infrahub_mcp/tools/nodes.py`: build `valid_filters = {f["filter"] for f in await get_filter_list(client, schema, branch)}`. The reserved-key check and the error texts stay the same.
+- [X] T023 [P] [US3] Add tests to `tests/unit/test_schema_expand.py`:
   - `build_filter_list` with no peers and with a missing peer.
   - `fetch_peer_schemas` fetches each unique peer once.
   - The keys from `get_schema_detail` match the filters that `_validate_filters` accepts, for the same fake schema.
-- [ ] T024 [US3] Check SC-006:
+- [X] T024 [US3] Check SC-006:
   - Run the grep from `quickstart.md`. Expect hits only in `build_filter_list`.
   - Run the phase gate, then commit with the message "refactor: one function computes the get_nodes filter set".
 
