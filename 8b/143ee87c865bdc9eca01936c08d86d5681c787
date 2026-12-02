@@ -1,0 +1,54 @@
+specs/001-infrahub-testcontainers/spec.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 5
+specs/001-infrahub-testcontainers/tasks.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 79
+.agents/commands/pr.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 24,28,31,35,38,42,44,56,60,63,67,70,82,86,88,92,94,98,118,130,159-168,175,179,189,194,198,202,204,209,218,223,229
+README.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 44,46,58
+specs/002-traversal-tools/spec.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 5
+dev/adr/0002-middleware-stack-ordering.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 6,21,23,27-34,36,49,54
+.github/instructions/tooling.instructions.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 8-9
+specs/002-traversal-tools/tasks.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 29,39-40,51,62,73,81
+.github/instructions/python.instructions.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 7,22,24-25
+dev/knowledge/architecture.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 17-19,76-79,82-88,104-105,113-116,124-129,149-151,171-182
+dev/adr/0004-tag-based-read-only-mode.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 15,19
+dev/guidelines/python.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 10,12,75-77
+specs/003-towncrier-release-process/spec.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 5
+tasks.py
+  s_497cabdc2608ae::t_2ff2a5af09f50f 66,75-81
+specs/003-towncrier-release-process/tasks.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 69
+.github/file-filters.yml
+  s_497cabdc2608ae::t_2ff2a5af09f50f 24-25
+AGENTS.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 9-10,16,18,23-27,69
+dev/constitution.md
+  s_497cabdc2608ae::t_2ff2a5af09f50f 4-19,82,230-234,236-237,283
+  s_497cabdc2608ae::t_84cfc409ce765e 1-3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8b143ee87c865bdc9eca01936c08d86d5681c787",
+  "prompts": {},
+  "sessions": {
+    "s_497cabdc2608ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9fc45039-120f-41d6-82b9-bab741359650",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
