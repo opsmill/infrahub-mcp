@@ -7,10 +7,10 @@ This module turns failures into the error texts clients receive:
 - ``check_graphql_document`` holds the GraphQL document policy of ``query_graphql`` and ``mutate_graphql``.
 """
 
-from collections.abc import Iterator
+from __future__ import annotations
+
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
-from fastmcp import Context
 from fastmcp.exceptions import ToolError
 from graphql import OperationType
 from graphql import parse as gql_parse
@@ -20,6 +20,9 @@ from infrahub_sdk.exceptions import SchemaNotFoundError
 from infrahub_mcp.schema import get_valid_kinds_summary
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from fastmcp import Context
     from infrahub_sdk.client import InfrahubClient
     from infrahub_sdk.schema import MainSchemaTypesAPI
 
@@ -61,7 +64,7 @@ async def raise_tool_error(ctx: Context, error: str | Exception, remediation: st
 
 
 async def kind_not_found(
-    client: "InfrahubClient",
+    client: InfrahubClient,
     kind: str,
     branch: str | None,
     *,
@@ -73,8 +76,8 @@ async def kind_not_found(
 
 
 async def resolve_kind_schema(
-    ctx: Context, client: "InfrahubClient", kind: str, branch: str | None
-) -> "MainSchemaTypesAPI":
+    ctx: Context, client: InfrahubClient, kind: str, branch: str | None
+) -> MainSchemaTypesAPI:
     """Return the schema of ``kind``, or raise the kind-not-found tool error."""
     try:
         return await client.schema.get(kind=kind, branch=branch)

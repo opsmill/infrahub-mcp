@@ -36,7 +36,7 @@ def _fake_client() -> MagicMock:
             "InternalAccount": _schema_node("Internal"),
         }
     )
-    client.schema.get = AsyncMock(side_effect=SchemaNotFoundError(identifier={"kind": "Unknown"}))
+    client.schema.get = AsyncMock(side_effect=SchemaNotFoundError(identifier="Unknown"))
     return client
 
 

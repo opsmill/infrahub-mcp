@@ -14,6 +14,7 @@ from infrahub_mcp.constants import NAMESPACES_INTERNAL, schema_attribute_type_ma
 
 if TYPE_CHECKING:
     from infrahub_sdk.client import InfrahubClient
+    from infrahub_sdk.schema import MainSchemaTypesAPI
 
 
 async def get_schema_catalog(client: "InfrahubClient", branch: str | None = None) -> dict[str, str]:
@@ -51,7 +52,9 @@ def _build_peer_schema(peer: Any) -> dict[str, Any]:
     }
 
 
-async def fetch_peer_schemas(client: "InfrahubClient", schema: Any, branch: str | None) -> dict[str, Any]:
+async def fetch_peer_schemas(
+    client: "InfrahubClient", schema: "MainSchemaTypesAPI", branch: str | None
+) -> dict[str, Any]:
     """Fetch the schema of each unique peer kind of ``schema``, concurrently.
 
     Each peer kind is fetched once, even when several relationships point to it.
@@ -77,7 +80,7 @@ async def fetch_peer_schemas(client: "InfrahubClient", schema: Any, branch: str 
     return {pk: s for pk, s in peer_results if s is not None}
 
 
-def build_filter_list(schema: Any, peer_schemas: Mapping[str, Any]) -> list[dict[str, str]]:
+def build_filter_list(schema: "MainSchemaTypesAPI", peer_schemas: Mapping[str, Any]) -> list[dict[str, str]]:
     """Build the ``get_nodes`` filter list for ``schema``.
 
     This is the single place that computes filter names. It lists one
@@ -112,7 +115,9 @@ def build_filter_list(schema: Any, peer_schemas: Mapping[str, Any]) -> list[dict
     return filter_list
 
 
-async def get_filter_list(client: "InfrahubClient", schema: Any, branch: str | None) -> list[dict[str, str]]:
+async def get_filter_list(
+    client: "InfrahubClient", schema: "MainSchemaTypesAPI", branch: str | None
+) -> list[dict[str, str]]:
     """Fetch the peer schemas of ``schema`` and return its ``get_nodes`` filter list.
 
     Args:
