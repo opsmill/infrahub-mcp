@@ -1,0 +1,21 @@
+specs/004-deepen-core-modules/opsmill-implement-report.md
+  s_77b2f87ca9d097::t_870b5998097072 40
+  s_77b2f87ca9d097::t_8ea449bb8f5c78 44-47
+  s_77b2f87ca9d097::t_ef40f46b2a65a7 80-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "98c6460de1b5ac8282775a23559a3a5cab846d71",
+  "prompts": {},
+  "sessions": {
+    "s_77b2f87ca9d097": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9cf09e97-585f-4dc3-985b-7f1d8524d1e6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
