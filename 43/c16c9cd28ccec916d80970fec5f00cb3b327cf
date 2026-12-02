@@ -1,0 +1,26 @@
+dev/knowledge/architecture.md
+  s_497cabdc2608ae::t_91e850d839112e 180-182
+  s_497cabdc2608ae::t_5fb81af8edce5e 175-179
+dev/adr/0004-tag-based-read-only-mode.md
+  s_497cabdc2608ae::t_7980d2618e53ab 19
+dev/constitution.md
+  s_497cabdc2608ae::t_18126dedd73f64 4-5
+  s_497cabdc2608ae::t_04f5b0e0b6cdea 6-19,283
+  s_497cabdc2608ae::t_256edc6631e7cc 1-3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "43c16c9cd28ccec916d80970fec5f00cb3b327cf",
+  "prompts": {},
+  "sessions": {
+    "s_497cabdc2608ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9fc45039-120f-41d6-82b9-bab741359650",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
