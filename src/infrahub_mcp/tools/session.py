@@ -6,7 +6,7 @@ from typing import Any
 from fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
 
-from infrahub_mcp.utils import get_session_branch
+from infrahub_mcp.session_branch import get_session_branch
 
 mcp: FastMCP = FastMCP(name="Infrahub Session")
 

@@ -23,6 +23,7 @@ from infrahub_mcp.constants import (
     AUTH_MODE_OIDC,
     AUTH_MODE_TOKEN_PASSTHROUGH,
 )
+from infrahub_mcp.context import AppContext
 from infrahub_mcp.middleware import (
     configure_middleware,
     get_caching_middleware,
@@ -32,13 +33,13 @@ from infrahub_mcp.middleware import (
 from infrahub_mcp.prompts.prompts import mcp as prompts_mcp
 from infrahub_mcp.resources.branches import mcp as branches_resources_mcp
 from infrahub_mcp.resources.schema import mcp as schema_resources_mcp
+from infrahub_mcp.session_branch import SessionBranches
 from infrahub_mcp.tools.gql import mcp as graphql_mcp
 from infrahub_mcp.tools.nodes import mcp as nodes_mcp
 from infrahub_mcp.tools.schema import mcp as schema_tools_mcp
 from infrahub_mcp.tools.session import mcp as session_mcp
 from infrahub_mcp.tools.traversal import mcp as traversal_mcp
 from infrahub_mcp.tools.write import mcp as write_mcp
-from infrahub_mcp.utils import AppContext
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -92,7 +93,7 @@ async def app_lifespan(server: FastMCP) -> AsyncGenerator[AppContext]:  # noqa: 
     client = (
         None if _config.auth_mode in {AUTH_MODE_TOKEN_PASSTHROUGH, AUTH_MODE_BASIC_PASSTHROUGH} else InfrahubClient()
     )
-    yield AppContext(client=client, config=_config)
+    yield AppContext(client=client, config=_config, session_branches=SessionBranches())
 
 
 logger = logging.getLogger(__name__)

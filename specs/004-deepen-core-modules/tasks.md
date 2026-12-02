@@ -17,10 +17,10 @@
 
 ## Phase 2: Foundational
 
-- [ ] T003 Create `src/infrahub_mcp/context.py`:
+- [X] T003 Create `src/infrahub_mcp/context.py`:
   - Move the `AppContext` dataclass out of `src/infrahub_mcp/utils.py`, with three fields: `client: InfrahubClient | None`, `config: ServerConfig` and `session_branches: SessionBranches`. The `SessionBranches` type is imported under `TYPE_CHECKING`. `session_branches` is a required field with no default (research R1).
   - Add `get_app_context(ctx: Context) -> AppContext`. It raises `RuntimeError("request_context must not be None")` when `ctx.request_context is None`.
-- [ ] T004 Add `make_app_context(client=None, config=None) -> AppContext` to `tests/unit/conftest.py`. It builds `AppContext(client=client, config=config or ServerConfig(), session_branches=SessionBranches())`.
+- [X] T004 Add `make_app_context(client=None, config=None) -> AppContext` to `tests/unit/conftest.py`. It builds `AppContext(client=client, config=config or ServerConfig(), session_branches=SessionBranches())`.
 
 ## Phase 3: User Story 1 - Change session branch behaviour in one place (Priority: P1) 🎯 MVP
 
@@ -30,7 +30,7 @@
 
 ### Implementation for User Story 1
 
-- [ ] T005 [US1] Create `src/infrahub_mcp/session_branch.py`:
+- [X] T005 [US1] Create `src/infrahub_mcp/session_branch.py`:
   - **What moves in**: from `src/infrahub_mcp/utils.py`, lines 36 and 119–540 (session key, LRU, lock, pattern helpers, stale check, provisioning, reset or switch, default branch).
   - **`SessionBranches` class**: `__init__(self, max_entries: int = 1024)`, private `_branches`, `_locks`, `_lock_users`, `_default_branch` and `_default_branch_lock`, and the read-only properties `cached_count` and `lock_count`. Every state access goes through `self`, so no `noqa: SLF001` remains.
   - **Lock code**: copy the `_session_lock` body unchanged, including its comment about having no `await` before `async with lock` (critique E4).
@@ -44,11 +44,11 @@
     - `has_placeholders`, which replaces `_has_placeholders`
   - **Context helper**: use `get_app_context` from `infrahub_mcp.context`.
   - **Client and errors**: `get_client` and `_log_and_raise_error` are still imported from `infrahub_mcp.utils` in this phase.
-- [ ] T006 [US1] Move `assert_writable_branch` from `src/infrahub_mcp/auth.py` to `src/infrahub_mcp/session_branch.py`, unchanged. Move its tests in `tests/unit/test_auth.py` to the new file. `sanitize_user_for_branch` stays in `auth.py`.
-- [ ] T007 [US1] Add `recover_after_write_error(ctx, exc: GraphQLError) -> None` to `src/infrahub_mcp/session_branch.py`:
+- [X] T006 [US1] Move `assert_writable_branch` from `src/infrahub_mcp/auth.py` to `src/infrahub_mcp/session_branch.py`, unchanged. Move its tests in `tests/unit/test_auth.py` to the new file. `sanitize_user_for_branch` stays in `auth.py`.
+- [X] T007 [US1] Add `recover_after_write_error(ctx, exc: GraphQLError) -> None` to `src/infrahub_mcp/session_branch.py`:
   - Move `_READ_ONLY_MARKERS`, `_is_read_only_error` and the body of `_maybe_recover_read_only` from `src/infrahub_mcp/tools/write.py`, lines 33–62.
   - Keep the error text and remediation text exactly as they are.
-- [ ] T008 [US1] Update the callers:
+- [X] T008 [US1] Update the callers:
   - **`src/infrahub_mcp/tools/write.py`**:
     - `node_upsert`, `node_delete` and `mutate_graphql` call `resolve_session_branch` and `recover_after_write_error`.
     - `propose_changes` calls `get_default_branch(ctx)` instead of `client.branch.all()` (FR-004).
@@ -56,18 +56,18 @@
   - **`src/infrahub_mcp/tools/session.py`**: import `get_session_branch` from `session_branch`.
   - **`src/infrahub_mcp/server.py`**: `app_lifespan` builds `AppContext(client=..., config=_config, session_branches=SessionBranches())`, and `AppContext` is imported from `context`.
   - **`src/infrahub_mcp/utils.py`**: remove the moved code. `get_client` and `get_config` use `get_app_context`.
-- [ ] T009 [US1] Write `tests/unit/test_session_branch.py`:
+- [X] T009 [US1] Write `tests/unit/test_session_branch.py`:
   - Port every test listed in `test-map.md` (T002), and record in `test-map.md` which new test replaces each old one.
   - Build contexts with `make_app_context(client=FakeClient(...))`.
   - Read state only through `get_session_branch`, `cached_count` and `lock_count`.
   - Then delete `tests/unit/test_session_branch_validation.py` and `tests/unit/test_reset_session_branch.py`.
-- [ ] T010 [P] [US1] Update the other tests that build or import `AppContext`, or import the moved session functions:
+- [X] T010 [P] [US1] Update the other tests that build or import `AppContext`, or import the moved session functions:
   - `tests/unit/test_token_passthrough.py` (6 constructions)
   - `tests/unit/test_traversal.py` (1 construction)
   - `tests/unit/test_branch_pattern.py`: import from `infrahub_mcp.session_branch`
   - `tests/unit/test_write_graphql.py`: move the `_maybe_recover_read_only` tests to `recover_after_write_error` in `test_session_branch.py`
   - Any `patch("infrahub_mcp.tools.write.get_or_create_session_branch")`, which becomes `resolve_session_branch`
-- [ ] T011 [US1] Check SC-002:
+- [X] T011 [US1] Check SC-002:
   - Run the SC-002 greps from `quickstart.md`. Expect no output.
   - Run the phase gate, then commit with the message "refactor: session branch module owns the session-branch lifecycle".
 
