@@ -1124,7 +1124,9 @@ def _try_serve_from_cache(
     :func:`_ensure_entry` calls this again after acquiring the lock, so
     waiters queued behind a probe observe its outcome instead of repeating
     it: a failure serves them stale (or fails fast), and a forced probe's
-    fresh attempt debounces the forced reads behind it.
+    fresh attempt debounces the forced reads behind it. An unvalidated
+    waiter is not served here; :func:`_raise_if_failed_while_queued` fails it
+    fast after a failure that landed while it waited.
     """
     config = app_ctx.config
     now = _now()
@@ -1309,6 +1311,48 @@ async def _validate_caller_outside_lock(
     return refreshed
 
 
+def _attempt_state(entry: CachedSchemaEntry | None) -> tuple[int, float] | None:
+    """Return *entry*'s failure count and last-attempt stamp, or ``None`` when there is no entry."""
+    if entry is None:
+        return None
+    return entry.consecutive_failures, entry.last_attempt_monotonic
+
+
+def _raise_if_failed_while_queued(
+    app_ctx: AppContext,
+    client: InfrahubClient,
+    branch: str,
+    *,
+    entry: CachedSchemaEntry | None,
+    attempt_before_lock: tuple[int, float] | None,
+) -> None:
+    """Fail an unvalidated caller fast when another caller's upstream attempt failed while it waited for the lock.
+
+    Called under the branch lock, after :func:`_try_serve_from_cache` has
+    declined. That re-check never serves an unvalidated passthrough caller,
+    so without this every caller queued behind a failed refetch repeated the
+    probe and the refetch in turn, and N queued callers waited N upstream
+    timeouts one after another. *attempt_before_lock* is
+    :func:`_attempt_state` taken just before the caller asked for the lock.
+    The caller fails fast only when the entry now records a failure that was
+    not there then: an earlier failure, from before it queued, still lets it
+    probe with its own credential, and a success while it waited (failure
+    count back to zero) lets it probe as usual. Nothing is counted and the
+    caller is not served the stale entry: its credential was never checked.
+    """
+    if entry is None or not entry.consecutive_failures:
+        return
+    if _caller_is_validated(app_ctx, client, branch):
+        return
+    if _attempt_state(entry) == attempt_before_lock:
+        return
+    _raise_schema_unavailable(
+        branch,
+        "another request's schema revalidation failed while this one waited, "
+        f"and this caller's credential could not be checked. {_UNREACHABLE_HINT}",
+    )
+
+
 async def _ensure_entry(
     *,
     ctx: Context,
@@ -1353,7 +1397,11 @@ async def _ensure_entry(
     the caller was never validated, and priming it would let its next read
     in this request pass as validated — while :func:`_note_failure` has
     already counted the failure, so a passthrough outage still trips and
-    heals the breaker. On a cold branch there is no entry to serve stale and
+    heals the breaker. An unvalidated caller that queued on the lock while
+    another caller's attempt failed fails fast instead of repeating the
+    probe and refetch (:func:`_raise_if_failed_while_queued`), so a refetch
+    outage costs queued callers one upstream timeout, not one each. On a
+    cold branch there is no entry to serve stale and
     nothing to probe: :func:`_cold_fetch_under_lock` runs the full fetch
     with the caller's client, and its failure propagates unchanged, as in
     every mode.
@@ -1382,6 +1430,7 @@ async def _ensure_entry(
     if validated_entry is not None:
         return validated_entry
 
+    attempt_before_lock = _attempt_state(app_ctx.schema_cache.get(resolved_branch))
     async with _branch_lock(app_ctx, resolved_branch):
         # Re-read after acquiring the branch lock — another waiter may have populated.
         hot_entry = _try_serve_from_cache(
@@ -1395,6 +1444,9 @@ async def _ensure_entry(
             return hot_entry
 
         entry = app_ctx.schema_cache.get(resolved_branch)
+        _raise_if_failed_while_queued(
+            app_ctx, client, resolved_branch, entry=entry, attempt_before_lock=attempt_before_lock
+        )
         if entry is None:
             if metrics is not None:
                 metrics.record_schema_cache_event("miss")

@@ -2793,6 +2793,65 @@ class TestPassthroughProbesRunOutsideTheBranchLock:
         assert _summary_probes(caller) == 1  # only the lock path's recovery probe: the fast path never ran
         assert app_ctx.schema_cache["main"].consecutive_failures == 0  # healed
 
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("auth_mode", _PASSTHROUGH_AUTH_MODES)
+    async def test_callers_queued_behind_a_failed_refetch_fail_fast_instead_of_refetching(
+        self,
+        auth_mode: str,
+    ) -> None:
+        """Four callers, a changed hash, ``/api/schema`` timing out: one refetch, not one per queued caller."""
+        ctx, app_ctx = _ctx_for_auth_mode(auth_mode)
+        old = _make_branch_schema(schema_hash="H1")
+        app_ctx.schema_cache["main"] = _within_window_entry(old, now=schema_cache._now())
+
+        release = asyncio.Event()
+        callers = [_make_client() for _ in range(4)]
+        for caller in callers:
+            caller._get.return_value = _make_response(json_body={"main": "H2"})
+            caller.schema._fetch.side_effect = _slow_failure(release)
+
+        tasks = [asyncio.create_task(get_cached_branch_schema(ctx, client=caller)) for caller in callers]
+        for _ in range(50):  # yield until all four hold or wait for the branch lock
+            if app_ctx._schema_cache_locks.users("main") == len(callers):
+                break
+            await asyncio.sleep(0)
+        assert app_ctx._schema_cache_locks.users("main") == len(callers)
+
+        release.set()
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+        assert all(isinstance(result, ToolError) for result in results)
+        assert sum(caller.schema._fetch.await_count for caller in callers) == 1
+        assert app_ctx.schema_cache["main"].consecutive_failures == 1  # the one refetch, counted once
+        assert all(not caller.schema.set_cache.called for caller in callers)  # none served stale
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("auth_mode", _PASSTHROUGH_AUTH_MODES)
+    async def test_a_lone_caller_after_an_earlier_failure_still_refetches_with_its_own_credential(
+        self,
+        clock: _FakeClock,
+        auth_mode: str,
+    ) -> None:
+        """A failure from before this caller queued is no reason to fail it fast: it refetches and is served."""
+        ctx, app_ctx = _ctx_for_auth_mode(auth_mode)
+        old = _make_branch_schema(schema_hash="H1")
+        app_ctx.schema_cache["main"] = _entry(
+            old,
+            fetched_at_monotonic=clock.now - 100,
+            consecutive_failures=1,
+            last_attempt_monotonic=clock.now - 5,  # failed inside the 30 s throttle
+        )
+        new = _make_branch_schema(schema_hash="H2")
+        caller = _make_client()
+        caller._get.return_value = _make_response(json_body={"main": "H2"})
+        caller.schema._fetch.return_value = new
+
+        assert await get_cached_branch_schema(ctx, client=caller) is new
+
+        caller.schema._fetch.assert_awaited_once_with(branch="main")
+        assert app_ctx.schema_cache["main"].consecutive_failures == 0
+        assert caller.schema.cache["main"] is new
+
 
 # ---------------------------------------------------------------------------
 # Circuit break
