@@ -38,7 +38,7 @@ Introduce a process-wide, hash-validated schema cache anchored on `AppContext`, 
 ### Positive
 
 - Repeat schema reads within one request incur zero upstream calls once the request's client has been validated, and in the shared-credential modes every read inside the skip-window is upstream-free. In passthrough modes the full `/api/schema` fetch per request is replaced by one `/summary` probe per request.
-- Schema changes are *detected* within a `schema_cache_ttl + one /summary round-trip` bound, and the new schema is served after the full refetch that a hash difference triggers (`/api/schema` + `/schema.graphql`) — no manual cache flush required after upstream schema edits.
+- Schema changes are *detected* within a `schema_cache_ttl + one /summary round-trip` bound, and the new schema is served after the full refetch that a hash difference triggers — no manual cache flush required after upstream schema edits. The refetch fetches `/api/schema` and clears the cached SDL, which is filled again on the next `infrahub://graphql-schema` read.
 - A 10-coroutine burst against a cold cache results in exactly one upstream full fetch (verified by single-flight test), and a fetch or probe parked for one branch delays no read for another (verified by the per-branch lock tests).
 - Internal call paths that consume the SDK's `client.schema.*` API (write tools, node tools) benefit because each tool passes its own client into the helper, which primes that client via `set_cache(...)`; the `client.filters` / `get` / `create` that follows finds the branch schema in the SDK cache instead of refetching `/api/schema`.
 - Sustained Infrahub outages eventually fail closed instead of indefinitely serving silently-stale schema; routine restarts ride through.

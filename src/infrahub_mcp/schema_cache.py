@@ -1795,12 +1795,13 @@ async def get_cached_graphql_sdl(
     entry = await _ensure_entry(ctx=ctx, client=client, branch=branch, force_revalidate=False)
     if entry.graphql_sdl is not None:
         return entry.graphql_sdl
-    # The fill fetches the SDL as it is upstream now. Confirm the structured
-    # snapshot is still current first, so the two cannot describe different
-    # schema states: an entry inside its skip-window may predate a change.
-    # The forced probe is debounced, so an entry fetched moments ago (the
-    # usual case) is not probed again. A throttled fill fails first, so it
-    # costs no probe either.
+    # The fill fetches the SDL as it is upstream now, and an entry inside its
+    # skip-window may predate a schema change. The read therefore attempts a
+    # forced revalidation of the structured snapshot first. That attempt can
+    # be debounced (an entry fetched moments ago, the usual case, is not
+    # probed again) or fail (a validated caller is then served stale), so
+    # the SDL can be newer than the cached schema until the next successful
+    # probe. A throttled fill fails first, so it costs no probe either.
     _raise_if_sdl_fill_throttled(entry, config=app_ctx.config, now=_now())
     entry = await _ensure_entry(ctx=ctx, client=client, branch=entry.branch, force_revalidate=True)
     if entry.graphql_sdl is not None:
