@@ -1,0 +1,40 @@
+changelog/+session-info-address-case.fixed.md
+  s_77b2f87ca9d097::t_776948157a6fef 1
+changelog/+deepen-core-modules.housekeeping.md
+  s_77b2f87ca9d097::t_776948157a6fef 1
+specs/004-deepen-core-modules/tasks.md
+  s_77b2f87ca9d097::t_77a70b9a31cc63 199,203,206,210
+dev/knowledge/architecture.md
+  s_77b2f87ca9d097::t_e68fb5213ba860 33-35
+  s_77b2f87ca9d097::t_f61207fae2f9c4 23-28,67-83
+  s_77b2f87ca9d097::t_77ccef367e2f6b 49
+  s_77b2f87ca9d097::t_28b51719dc5763 64-66
+  s_77b2f87ca9d097::t_c2b243f0c8463a 84-86
+  s_016878a01a81b1::t_93cb46a2257edb 62-63
+specs/004-deepen-core-modules/baseline.md
+  s_77b2f87ca9d097::t_340d19852d2ad1 55-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f5ce8c08cc38d0072eef12a5255f72a7e02d8a26",
+  "prompts": {},
+  "sessions": {
+    "s_016878a01a81b1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a5670fc958496ded0",
+        "model": "unknown"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    },
+    "s_77b2f87ca9d097": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9cf09e97-585f-4dc3-985b-7f1d8524d1e6",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
