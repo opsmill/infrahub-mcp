@@ -81,7 +81,7 @@ An AI assistant calls a tool or reads a resource with an unknown kind, or sends 
 1. **Given** an unknown kind, **When** any of `get_nodes`, `search_nodes`, `get_schema`, `node_upsert` or `node_delete` is called, **Then** the error names the kind and lists valid kinds, with the same wording in every tool.
 2. **Given** an unknown kind, **When** the schema resource is read, **Then** the error also lists valid kinds.
 3. **Given** a mutation document sent to `query_graphql`, or a privileged mutation sent to `mutate_graphql`, **When** the tool validates it, **Then** the error is the same as today and the check runs in one place.
-4. **Given** a tool error, **When** it reaches the client, **Then** it is still returned as an `isError` tool result (decisions in #218 and #237), and it is logged once.
+4. **Given** a tool error, **When** it reaches the client, **Then** it is still returned as an `isError` tool result (decisions in #218 and #237), it is written once to the server log, and the client still receives the same log notification.
 
 ---
 
@@ -110,7 +110,7 @@ An AI assistant calls a tool or reads a resource with an unknown kind, or sends 
 - **FR-010**: One function MUST compute the valid `get_nodes` filters for a kind; the schema detail and filter validation MUST both use it.
 - **FR-011**: One error mapping module MUST resolve kinds (raising with the list of valid kinds), turn SDK exceptions into tool errors with remediation hints, and hold the GraphQL document policy.
 - **FR-012**: The schema resource MUST give the same kind-not-found hint as the tools.
-- **FR-013**: Tool errors MUST still reach the client as `isError` results; each error MUST be logged once.
+- **FR-013**: Tool errors MUST still reach the client as `isError` results. Each error MUST be written once to the server log, and the log notification the client receives MUST stay as it is today.
 - **FR-014**: The middleware order MUST stay unchanged (ADR 0002).
 - **FR-015**: The change MUST NOT add runtime or development dependencies.
 - **FR-016**: Authentication behaviour MUST stay unchanged (ADR 0003).
