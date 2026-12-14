@@ -1,0 +1,79 @@
+.agents/skills/speckit-opsmill-extract/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 16,22,26,70,92-95,103-105
+.agents/skills/speckit-specify/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 20
+.agents/skills/speckit-iterate-define/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 16
+.agents/skills/speckit-opsmill-summary/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 16
+.agents/skills/speckit-critique-run/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 16
+.agents/skills/speckit-tinyspec-implement/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 20
+.agents/skills/speckit-iterate-apply/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 16
+.agents/skills/speckit-archive-run/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 19
+.agents/skills/speckit-opsmill-qa/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 16
+.agents/commands/create-issue.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 24,33
+.agents/skills/speckit-constitution/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 20
+.agents/skills/speckit-clarify/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 20
+.agents/skills/speckit-analyze/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 20,255
+.agents/commands/speckit.extract.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 11,89
+.agents/skills/speckit-converge/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 19
+.agents/skills/speckit-tinyspec-tinyspec/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 20
+AGENTS.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 118-121,136
+.agents/commands/pr.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 17,55,58,77,102,121,178,198
+.agents/skills/speckit-opsmill-prep/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 16
+.agents/skills/speckit-opsmill-implement/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 16
+.agents/skills/speckit-tasks/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 20
+.agents/skills/speckit-opsmill-auto/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 16
+.agents/skills/speckit-plan/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 20
+.agents/skills/speckit-archive/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 19
+.agents/commands/rebase.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 33,35,81,84,86
+.agents/skills/speckit-git-feature/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 20
+.agents/skills/speckit-implement/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 20
+.agents/skills/speckit-taskstoissues/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 28
+.agents/skills/speckit-opsmill-retrospect/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 16
+.agents/skills/speckit-checklist/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 50
+.agents/skills/speckit-tinyspec-classify/SKILL.md
+  s_83d2f7e39dd00c::t_ba4b0504d67313 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2fc64a5464768c7697c1b0de2af60263a6dc42b3",
+  "prompts": {},
+  "sessions": {
+    "s_83d2f7e39dd00c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fc3dc4cc-4479-4546-925f-3bb333080bf7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
