@@ -1,0 +1,19 @@
+.agents/skills/speckit-opsmill-extract/SKILL.md
+  s_83d2f7e39dd00c::t_2fff12385db7fd 139,145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8eda2ee5e961c9b9476e33e31499943f06cbf991",
+  "prompts": {},
+  "sessions": {
+    "s_83d2f7e39dd00c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fc3dc4cc-4479-4546-925f-3bb333080bf7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
