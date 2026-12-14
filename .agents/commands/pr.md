@@ -192,14 +192,14 @@ Watch CI after opening the PR. Linter jobs catch most problems.
      gh run view <run-id> --log-failed
      ```
 
-   - Reproduce the issue locally:
+   - Reproduce the issue locally with the checks only. `invoke ci` changes no file, whereas `invoke format` rewrites Python files with Ruff autofixes:
 
      ```bash
-     uv run invoke format ci
+     uv run invoke ci
      ```
 
    - Analyze the failure and propose a fix to the user
-   - After approval, commit the fix and push
+   - After approval, apply the fix (run `uv run invoke format` only at this point, if the fix needs autofixes), commit it and push
    - Continue monitoring until linters pass
 4. Report final CI status to the user
 
