@@ -86,12 +86,17 @@ If conflicts occur:
    uv run invoke format ci
    ```
    Fix any issues introduced by conflict resolution.
+4. Check whether the format step changed any file:
+   ```bash
+   git status --short
+   ```
+   If it lists changes, the rebased commits do not contain them. Show the changes to the user and, after approval, commit them and run `uv run invoke ci` again. Do not push until the working tree is clean.
 
 ### 5. Force Push & Monitor CI (only when `push` argument is provided)
 
 **Skip this phase entirely if `push` was NOT passed as an argument.** Instead, inform the user the rebase is complete and they can push when ready.
 
-When `push` IS provided:
+When `push` IS provided, and only once `git status --short` prints nothing:
 
 1. Force-push the rebased branch:
    ```bash
