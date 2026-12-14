@@ -1,0 +1,21 @@
+.specify/extensions/.registry
+  s_1f6dfe11dae3e2::t_abe69cfde8f768 207-209,211,216-219
+.specify/extensions/reconcile/commands/reconcile.md
+  s_1f6dfe11dae3e2::t_20d6b648b79e03 54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "df0b7ff9b9bd9c4893915f208b5729f81acc3224",
+  "prompts": {},
+  "sessions": {
+    "s_1f6dfe11dae3e2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01838f4f-e770-4418-b399-a6f4888cdbe4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pol Michel <polmichel29@gmail.com>"
+    }
+  }
+}
