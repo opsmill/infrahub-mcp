@@ -22,9 +22,9 @@ Internal documentation for infrahub-mcp contributors. For user-facing docs, see 
 Agent commands live at the repository root under `.agents/commands/`:
 
 - [create-issue](../.agents/commands/create-issue.md) - Transform ideas into well-structured GitHub issues
-- [pr](../.agents/commands/pr.md) - Full PR workflow: commit, analyze, document, create, monitor CI
-- [rebase](../.agents/commands/rebase.md) - Safe rebase onto stable with conflict resolution
 - [speckit.extract](../.agents/commands/speckit.extract.md) - Extract ADRs/knowledge/guidelines from completed specs
+
+To open a pull request or rebase a branch, use the OpsMill skills `opsmill-product-pr` and `opsmill-product-rebase`. This repository does not keep its own copy of those workflows.
 
 ## Document Lifecycle
 
