@@ -30,10 +30,7 @@ Rebase the current branch onto the latest base branch, resolving any merge confl
   git status --short
   ```
   If there are uncommitted changes, **stop** — rebase requires a clean working tree.
-- [ ] The base branch is `stable` unless the user names another. List the local commits, to compare against after the rebase:
-  ```bash
-  git log --oneline origin/stable..HEAD
-  ```
+- [ ] Set the base branch: `stable`, unless the user names another. The commands below write it as `<base>`.
 
 ### 2. Update Base Branch & Rebase
 
@@ -41,11 +38,15 @@ Rebase the current branch onto the latest base branch, resolving any merge confl
    ```bash
    git fetch origin
    ```
-2. Start the rebase:
+2. List the local commits, to compare against after the rebase:
    ```bash
-   git rebase origin/stable
+   git log --oneline origin/<base>..HEAD
    ```
-3. If the rebase completes cleanly, skip to Phase 4.
+3. Start the rebase:
+   ```bash
+   git rebase origin/<base>
+   ```
+4. If the rebase completes cleanly, skip to Phase 4.
 
 ### 3. Resolve Merge Conflicts
 
@@ -78,7 +79,7 @@ If conflicts occur:
 
 1. Run a quick sanity check:
    ```bash
-   git log origin/stable..HEAD --oneline
+   git log origin/<base>..HEAD --oneline
    ```
 2. Confirm the commit history looks correct (same number of local commits, no duplicates)
 3. Run the full CI mirror to catch any resolution issues (`AGENTS.md` requires it before pushing):
@@ -139,7 +140,7 @@ When `push` IS provided, and only once `git status --short` prints nothing:
 
 A branch that:
 
-- Is cleanly rebased onto the latest `stable`
+- Is cleanly rebased onto the latest base branch (`stable` by default)
 - Has all merge conflicts resolved preserving local intent
 - Passes formatters and linters after resolution
 - (When `push` is provided) Is force-pushed upstream with passing CI
