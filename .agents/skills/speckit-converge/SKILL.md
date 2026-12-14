@@ -16,7 +16,7 @@ disable-model-invocation: false
 $ARGUMENTS
 ```
 
-Consider the user input before proceeding (if not empty).
+You **MUST** consider the user input before proceeding (if not empty).
 
 ## Pre-Execution Checks
 
