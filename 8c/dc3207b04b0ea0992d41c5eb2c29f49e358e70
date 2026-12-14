@@ -1,0 +1,20 @@
+dev/README.md
+  s_83d2f7e39dd00c::t_1b2fbf9458b86b 27
+  s_83d2f7e39dd00c::t_65f725e2211d3c 28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8cdc3207b04b0ea0992d41c5eb2c29f49e358e70",
+  "prompts": {},
+  "sessions": {
+    "s_83d2f7e39dd00c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fc3dc4cc-4479-4546-925f-3bb333080bf7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
