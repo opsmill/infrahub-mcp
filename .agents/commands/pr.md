@@ -33,7 +33,7 @@ Handle the full workflow from current branch state to an open, CI-monitored pull
   git status --short
   ```
 
-  If there are uncommitted changes and `commit` was NOT passed, **warn the user** but do not commit.
+  If there are uncommitted changes and `commit` was NOT passed, **warn the user** and do not commit them. The only commits allowed without `commit` are the documentation updates (step 4) and CI fixes (step 7) that the user approves.
 - [ ] Ensure the branch tracks a remote:
 
   ```bash
@@ -214,7 +214,7 @@ Watch CI after opening the PR. Linter jobs catch most problems.
 **Branch Safety:**
 
 - This command will NEVER commit to `stable` or `main`
-- If uncommitted changes exist and `commit` was not passed, warn but do not commit
+- If uncommitted changes exist and `commit` was not passed, warn and do not commit them; without `commit`, the only commits are documentation updates (step 4) and CI fixes (step 7) that the user approves
 
 **Business Value Focus:**
 
