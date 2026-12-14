@@ -13,7 +13,7 @@ metadata:
 $ARGUMENTS
 ```
 
-You **MUST** consider the user input before proceeding (if not empty).
+Consider the user input before proceeding (if not empty).
 
 Supported argument: `--force` to overwrite an existing `qa-checklist.md`
 without prompting. Any other free-form text is treated as additional

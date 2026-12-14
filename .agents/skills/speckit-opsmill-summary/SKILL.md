@@ -13,7 +13,7 @@ metadata:
 $ARGUMENTS
 ```
 
-You **MUST** consider the user input before proceeding (if not empty).
+Consider the user input before proceeding (if not empty).
 
 Supported argument: `--since <commit|time>` to bound the summary window.
 Examples:
