@@ -136,13 +136,13 @@ Use this format:
 
 | # | Target File | Section | Change | Summary |
 |---|-------------|---------|--------|---------|
-| 3 | dev/knowledge/backend/api.md | Queries | UPDATE | <what changes> |
+| 3 | dev/knowledge/architecture.md | Queries | UPDATE | <what changes> |
 
 #### Guidelines Updates (<count>)
 
 | # | Target File | Section | Change | Summary |
 |---|-------------|---------|--------|---------|
-| 4 | dev/guidelines/backend/python.md | Error Handling | UPDATE | <what changes> |
+| 4 | dev/guidelines/python.md | Error Handling | UPDATE | <what changes> |
 
 #### Skipped (with reasons)
 
