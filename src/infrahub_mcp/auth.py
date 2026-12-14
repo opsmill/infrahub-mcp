@@ -125,23 +125,6 @@ _SLASH_DOT = re.compile(r"/\.")
 _DOT_LOCK_END = re.compile(r"\.lock$")
 
 
-def assert_writable_branch(branch: str, *, default_branch: str) -> None:
-    """Reject writes targeting the Infrahub default branch.
-
-    Session branches (``mcp/session-...``) and feature branches bypass this
-    guard — only the instance's default branch (typically ``main``) is
-    blocked. The default branch is resolved from the Infrahub server via
-    ``client.branch.all()`` and cached on the ``AppContext``.
-    """
-    if branch == default_branch:
-        msg = (
-            f"Writes to the default branch {branch!r} are not allowed. "
-            "Use the auto-created session branch or a feature branch; "
-            "merge via propose_changes."
-        )
-        raise ValueError(msg)
-
-
 def sanitize_user_for_branch(raw: str) -> str:
     """Sanitize a user identity string for use in git branch names.
 

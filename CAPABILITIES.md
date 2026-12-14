@@ -183,7 +183,7 @@
             <td>
                 <code><b>query_graphql</b></code>
             </td>
-            <td>Execute a read-only GraphQL query against Infrahub — use for reads only, never mutations.<br/><br/>Mutations are rejected at the AST level: use `<code>mutate_graphql</code>` instead<br/>(available when write mode is enabled). For simple attribute reads, prefer<br/>`<code>get_nodes</code>` / `<code>search_nodes</code>` — use GraphQL only when you need relationship<br/>traversal, aggregation, or fields not exposed by the typed tools.<br/><br/>To discover available kinds and their attributes, read the ``infrahub://schema``<br/>resource. If your client does not support MCP resources, call the `<code>get_schema</code>`<br/>tool instead. For the full GraphQL SDL, read ``infrahub://graphql-schema``.</td>
+            <td>Execute a read-only GraphQL query against Infrahub — use for reads only, never mutations.<br/><br/>Mutations and subscriptions are rejected at the AST level: use `<code>mutate_graphql</code>` for mutations<br/>(available when write mode is enabled). For simple attribute reads, prefer<br/>`<code>get_nodes</code>` / `<code>search_nodes</code>` — use GraphQL only when you need relationship<br/>traversal, aggregation, or fields not exposed by the typed tools.<br/><br/>To discover available kinds and their attributes, read the ``infrahub://schema``<br/>resource. If your client does not support MCP resources, call the `<code>get_schema</code>`<br/>tool instead. For the full GraphQL SDL, read ``infrahub://graphql-schema``.</td>
             <td>
                 <ul>
                     <li> <code>branch</code> : string | null<br /></li>

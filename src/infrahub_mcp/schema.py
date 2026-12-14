@@ -5,17 +5,16 @@ duplicating schema-fetching logic.
 """
 
 import asyncio
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from infrahub_sdk.exceptions import SchemaNotFoundError
 
+from infrahub_mcp.connection import resolve_client
 from infrahub_mcp.constants import NAMESPACES_INTERNAL, schema_attribute_type_mapping
 from infrahub_mcp.schema_cache import get_cached_branch_schema, get_cached_kind
-from infrahub_mcp.utils import resolve_client
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from fastmcp import Context
     from infrahub_sdk.client import InfrahubClient
     from infrahub_sdk.schema import MainSchemaTypesAPI
@@ -30,7 +29,7 @@ async def get_schema_catalog(
     """Return a kind-to-label mapping of all non-internal schema kinds.
 
     *client* is the client the schema read goes through; when omitted, one is
-    resolved here, once. See :func:`~infrahub_mcp.utils.resolve_client` for why
+    resolved here, once. See :func:`~infrahub_mcp.connection.resolve_client` for why
     a caller that already holds this request's client passes it.
     """
     client = resolve_client(ctx, client)
@@ -97,6 +96,61 @@ def _build_peer_schema(peer: Any) -> dict[str, Any]:
     }
 
 
+def build_filter_list(
+    schema: "MainSchemaTypesAPI", peer_schemas: Mapping[str, "MainSchemaTypesAPI"]
+) -> list[dict[str, str]]:
+    """Build the ``get_nodes`` filter list for ``schema``.
+
+    This is the single place that computes filter names. It lists one
+    ``<attr>__value`` filter per attribute, then one ``<rel>__<peer_attr>__value``
+    filter per attribute of each relationship peer found in ``peer_schemas``.
+
+    Args:
+        schema: Schema of the kind being filtered.
+        peer_schemas: Peer kind to peer schema, as returned by ``fetch_peer_schemas``.
+
+    Returns:
+        List of ``{"filter": name, "type": GraphQL type}`` dicts, in schema order.
+    """
+    filter_list: list[dict[str, str]] = [
+        {
+            "filter": f"{attr.name}__value",
+            "type": schema_attribute_type_mapping.get(attr.kind, "String"),
+        }
+        for attr in schema.attributes
+    ]
+    for rel in schema.relationships:
+        rel_schema = peer_schemas.get(rel.peer)
+        if rel_schema is None:
+            continue
+        filter_list.extend(
+            {
+                "filter": f"{rel.name}__{attr.name}__value",
+                "type": schema_attribute_type_mapping.get(attr.kind, "String"),
+            }
+            for attr in rel_schema.attributes
+        )
+    return filter_list
+
+
+async def get_filter_list(
+    ctx: "Context", client: "InfrahubClient", schema: "MainSchemaTypesAPI", branch: str | None
+) -> list[dict[str, str]]:
+    """Fetch the peer schemas of ``schema`` and return its ``get_nodes`` filter list.
+
+    Args:
+        ctx: FastMCP request context.
+        client: Infrahub SDK client.
+        schema: Schema of the kind being filtered.
+        branch: Optional branch to query.
+
+    Returns:
+        Same list as ``build_filter_list``.
+    """
+    peer_schemas = await get_peer_schemas(ctx, schema, branch=branch, client=client)
+    return build_filter_list(schema, peer_schemas)
+
+
 async def get_schema_detail(
     ctx: "Context",
     kind: str,
@@ -150,27 +204,8 @@ async def get_schema_detail(
         # the snapshot the kind came from, not the one read above.
         branch_nodes = (await get_cached_branch_schema(ctx, branch=branch, client=client)).nodes
 
-    filter_list: list[dict[str, str]] = [
-        {
-            "filter": f"{attr.name}__value",
-            "type": schema_attribute_type_mapping.get(attr.kind, "String"),
-        }
-        for attr in schema.attributes
-    ]
-
     peer_schemas = await get_peer_schemas(ctx, schema, branch=branch, client=client, branch_nodes=branch_nodes)
-
-    for rel in schema.relationships:
-        rel_schema = peer_schemas.get(rel.peer)
-        if rel_schema is None:
-            continue
-        filter_list.extend(
-            {
-                "filter": f"{rel.name}__{attr.name}__value",
-                "type": schema_attribute_type_mapping.get(attr.kind, "String"),
-            }
-            for attr in rel_schema.attributes
-        )
+    filter_list = build_filter_list(schema, peer_schemas)
 
     relationships: list[dict[str, Any]] = []
     for rel in schema.relationships:

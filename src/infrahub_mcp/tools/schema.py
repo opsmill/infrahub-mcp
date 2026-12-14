@@ -9,8 +9,9 @@ from infrahub_sdk.exceptions import SchemaNotFoundError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from infrahub_mcp.schema import get_schema_catalog, get_schema_detail, get_valid_kinds_summary
-from infrahub_mcp.utils import _log_and_raise_error, get_client, get_config
+from infrahub_mcp.connection import get_client, get_config
+from infrahub_mcp.errors import kind_not_found, raise_tool_error
+from infrahub_mcp.schema import get_schema_catalog, get_schema_detail
 
 mcp: FastMCP = FastMCP(name="Infrahub Schema")
 
@@ -72,11 +73,15 @@ async def get_schema(
     try:
         detail = await get_schema_detail(ctx, kind=kind, branch=branch, expand_peers=expand_peers, client=client)
     except SchemaNotFoundError:
-        valid = await get_valid_kinds_summary(ctx, branch=branch, client=client)
-        await _log_and_raise_error(
-            ctx=ctx,
-            error=f"Schema not found for kind: {kind}.",
-            remediation=f"{valid}\nCall get_schema() for the full catalog, or get_schema(kind='<kind>') for details.",
+        await raise_tool_error(
+            ctx,
+            *await kind_not_found(
+                ctx,
+                client,
+                kind,
+                branch,
+                next_step="Call get_schema() for the full catalog, or get_schema(kind='<kind>') for details.",
+            ),
         )
 
     return toon.encode(detail)

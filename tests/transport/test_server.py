@@ -198,7 +198,7 @@ async def test_mounted_resource_template_matches_tool_result(connected: Connecti
 async def test_resource_error_preserves_session(connected: Connection) -> None:
     """A missing mounted resource returns actionable guidance without closing the session."""
     client, _ = connected
-    with pytest.raises(MCPError, match="Schema not found for kind 'MissingWidget'"):
+    with pytest.raises(MCPError, match="Schema not found for kind: MissingWidget"):
         await client.read_resource("infrahub://schema/MissingWidget")
     resource = await client.read_resource("infrahub://schema")
     assert json.loads(resource[0].text) == {"TestWidget": "Widget — 東京"}  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
