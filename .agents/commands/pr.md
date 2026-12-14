@@ -76,26 +76,32 @@ When `commit` IS provided:
 
 The PR description covers every change since the branch left `stable`, not only the latest commit.
 
-1. Find the merge base with `stable`:
+1. Fetch the latest `stable`, so the comparison does not use a stale local branch:
 
    ```bash
-   git merge-base stable HEAD
+   git fetch origin stable
    ```
 
-2. Review all commits on this branch:
+2. Find the merge base with `origin/stable`:
 
    ```bash
-   git log stable..HEAD --oneline
+   git merge-base origin/stable HEAD
    ```
 
-3. Review the full diff:
+3. Review all commits on this branch:
 
    ```bash
-   git diff stable...HEAD --stat
+   git log origin/stable..HEAD --oneline
    ```
 
-4. Read changed files to understand the full scope of changes.
-5. Check if a spec exists for this work (look in `.specify/` or `specs/`).
+4. Review the full diff:
+
+   ```bash
+   git diff origin/stable...HEAD --stat
+   ```
+
+5. Read changed files to understand the full scope of changes.
+6. Check if a spec exists for this work (look in `.specify/` or `specs/`).
 
 ### 4. Documentation Review
 
