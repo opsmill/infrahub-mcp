@@ -1,0 +1,19 @@
+dev/adr/0001-context-nuggets-pattern.md
+  s_83d2f7e39dd00c::t_cd6b13351c56b6 3,40,50-61,74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f3af80651b9ef95f2ada8cf2d53ec30a06da0b9f",
+  "prompts": {},
+  "sessions": {
+    "s_83d2f7e39dd00c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "fc3dc4cc-4479-4546-925f-3bb333080bf7",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
