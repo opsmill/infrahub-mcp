@@ -27,7 +27,7 @@ Connects AI assistants to Infrahub over the open MCP standard, so agents can rea
 - `development/` — Dockerfile, development docker-compose and Keycloak setup for local OIDC testing
 - `docs/` — User-facing documentation (Docusaurus)
 - `dev/` — Internal developer documentation — see [dev/README.md](dev/README.md)
-- `.agents/` — AI agent commands and skills
+- `.agents/` — AI agent skills
 - `.specify/` — Speckit scaffolding (templates, workflows, extensions)
 
 ## Commands
@@ -129,7 +129,7 @@ The stack is composed once at startup via `configure_middleware()` in `middlewar
 
 ## Navigation
 
-Internal developer docs are indexed in [dev/README.md](dev/README.md): architecture in [dev/knowledge/](dev/knowledge/), how-to guides in [dev/guides/](dev/guides/), coding rules in [dev/guidelines/](dev/guidelines/), decisions in [dev/adr/](dev/adr/), project rules in [dev/constitution.md](dev/constitution.md), and agent commands in [.agents/commands/](.agents/commands/).
+Internal developer docs are indexed in [dev/README.md](dev/README.md): architecture in [dev/knowledge/](dev/knowledge/), how-to guides in [dev/guides/](dev/guides/), coding rules in [dev/guidelines/](dev/guidelines/), decisions in [dev/adr/](dev/adr/), project rules in [dev/constitution.md](dev/constitution.md), and agent skills in [.agents/skills/](.agents/skills/).
 
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
