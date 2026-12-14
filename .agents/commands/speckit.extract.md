@@ -1,9 +1,5 @@
 ---
 description: Extract ADRs, knowledge, and guidelines from completed specifications into dev/ documentation.
-handoffs:
-  - label: Build Specification
-    agent: speckit.specify
-    prompt: Implement the feature specification. I want to build...
 ---
 
 ## User Input
@@ -12,7 +8,7 @@ handoffs:
 $ARGUMENTS
 ```
 
-You **MUST** consider the user input before proceeding (if not empty).
+Consider the user input before proceeding (if not empty).
 
 ## Outline
 
@@ -90,7 +86,7 @@ Present findings in a structured extraction plan:
 
 | # | Source | Title | Target File |
 |---|--------|-------|-------------|
-| 1 | spec.md | <title> | dev/adr/adr-NNN-<slug>.md |
+| 1 | spec.md | <title> | dev/adr/NNNN-<slug>.md |
 
 #### Knowledge Updates (<count>)
 

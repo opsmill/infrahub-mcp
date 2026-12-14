@@ -115,10 +115,10 @@ The stack is composed once at startup via `configure_middleware()` in `middlewar
 
 ### Ask First
 
-- Adding new dependencies
-- Changing authentication behavior
-- Modifying the middleware stack order
-- Schema or API contract changes
+- Adding new dependencies — the constitution requires each new dependency to be justified ([dev/constitution.md](dev/constitution.md))
+- Changing authentication behavior — it decides who can read and change Infrahub data ([ADR 0003](dev/adr/0003-dual-layer-authentication.md))
+- Modifying the middleware stack order — each layer relies on the layers around it running first ([ADR 0002](dev/adr/0002-middleware-stack-ordering.md))
+- Schema or API contract changes — MCP clients depend on tool names, parameters and resource shapes, so a change can break them
 
 ### Never Do
 
@@ -133,5 +133,5 @@ Internal developer docs are indexed in [dev/README.md](dev/README.md): architect
 
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
-shell commands, and other important information, read the current plan
+shell commands, and other important information, read the `plan.md` of the feature in progress under `specs/<NNN-feature>/`
 <!-- SPECKIT END -->

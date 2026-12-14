@@ -30,13 +30,9 @@ Rebase the current branch onto the latest base branch, resolving any merge confl
   git status --short
   ```
   If there are uncommitted changes, **stop** — rebase requires a clean working tree.
-- [ ] Determine the base branch (default: `stable`):
+- [ ] The base branch is `stable` unless the user names another. List the local commits, to compare against after the rebase:
   ```bash
-  git log --oneline stable..HEAD | wc -l
-  ```
-- [ ] Count local commits to know what to expect after rebase:
-  ```bash
-  git log --oneline stable..HEAD
+  git log --oneline origin/stable..HEAD
   ```
 
 ### 2. Update Base Branch & Rebase
@@ -82,12 +78,12 @@ If conflicts occur:
 
 1. Run a quick sanity check:
    ```bash
-   git log stable..HEAD --oneline
+   git log origin/stable..HEAD --oneline
    ```
 2. Confirm the commit history looks correct (same number of local commits, no duplicates)
-3. Run formatters and linters to catch any resolution issues:
+3. Run the full CI mirror to catch any resolution issues (`AGENTS.md` requires it before pushing):
    ```bash
-   uv run pre-commit run
+   uv run invoke format ci
    ```
    Fix any issues introduced by conflict resolution.
 

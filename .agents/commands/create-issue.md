@@ -21,9 +21,7 @@ Transform feature descriptions, bug reports, or improvement ideas into well-stru
 
 ### 1. Repository Research & Context Gathering
 
-<thinking>
-Before writing anything, understand the landscape — what exists, what's related, and what the conventions are.
-</thinking>
+Before drafting, find the related issues, pull requests and conventions.
 
 - [ ] Identify the repository and confirm access:
   ```bash
@@ -32,7 +30,7 @@ Before writing anything, understand the landscape — what exists, what's relate
 - [ ] Check for related existing issues:
   ```bash
   gh issue list --state open --limit 20
-  gh issue search "<keywords>" --limit 10
+  gh issue list --search "<keywords>" --state all --limit 10
   ```
 - [ ] Review project structure for relevant context:
   - `dev/constitution.md` — project principles
@@ -48,10 +46,6 @@ Before writing anything, understand the landscape — what exists, what's relate
   ```
 
 ### 2. Issue Planning & Structure
-
-<thinking>
-Think like a product manager — what would make this issue clear and actionable? Consider multiple perspectives.
-</thinking>
 
 **Title & Categorization:**
 

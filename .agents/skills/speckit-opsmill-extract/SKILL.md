@@ -13,19 +13,17 @@ metadata:
 $ARGUMENTS
 ```
 
-You **MUST** consider the user input before proceeding (if not empty).
+Consider the user input before proceeding (if not empty).
 
 ## Outline
 
 Goal: Analyze one or more completed spec directories and extract durable knowledge into the project's documentation system (`dev/knowledge/`, `dev/guidelines/`, `dev/adr/`), then mark each spec as extracted.
 
-This command accepts multiple specs as input (space-separated) and processes them sequentially. It operationalizes the documentation lifecycle: `specs/ → knowledge/ or guidelines/` (see `dev/guidelines/markdown.md`).
+This command accepts multiple specs as input (space-separated) and processes them sequentially. It operationalizes the documentation lifecycle: `specs/ → knowledge/ or guidelines/` (see `dev/guidelines/feature-completion.md`).
 
 ## Phase 0: Setup & Validation
 
-<thinking>
-First, resolve all spec directories from the user's arguments and validate each one contains the expected artifacts.
-</thinking>
+First, resolve every spec directory the user named and check that each holds the expected artifacts.
 
 1. **Parse arguments** — split `$ARGUMENTS` into individual spec identifiers (space-separated). If `$ARGUMENTS` is empty, list available spec directories and ask the user to pick one or more.
 
@@ -69,9 +67,7 @@ First, resolve all spec directories from the user's arguments and validate each 
 
 ## Phase 1: Analysis & Classification
 
-<thinking>
-For each spec, I need to parse each source and classify content into three buckets: ADR, Knowledge, Guideline. I should also identify content to skip with a clear reason. I'll process specs sequentially and tag each finding with its source spec.
-</thinking>
+Classify the content of each spec into three buckets (ADR, Knowledge, Guideline), and record content to skip with its reason. Process the specs one at a time and tag each finding with its source spec.
 
 Repeat the following steps for **each resolved spec directory**. Tag every finding with the source spec name so the extraction plan in Phase 2 groups items by spec.
 
@@ -93,10 +89,10 @@ Scan for content that describes **how the system works after the feature**:
 
 | Source | What to look for | Target file |
 |--------|-----------------|-------------|
-| `data-model.md` | New entities, fields, relationships, constraints | `dev/knowledge/backend/data-models.md` |
-| `contracts/` | New or changed GraphQL queries, mutations, types | `dev/knowledge/backend/api.md` |
-| `research.md` | New service patterns, architectural patterns | `dev/knowledge/backend/services.md` or relevant file |
-| `spec.md` | New concepts or domain terminology | `dev/knowledge/backend/overview.md` or relevant file |
+| `data-model.md` | New entities, fields, relationships, constraints | `dev/knowledge/architecture.md` or relevant file |
+| `contracts/` | New or changed GraphQL queries, mutations, types | `dev/knowledge/architecture.md` or relevant file |
+| `research.md` | New service patterns, architectural patterns | `dev/knowledge/architecture.md` or relevant file |
+| `spec.md` | New concepts or domain terminology | `dev/knowledge/architecture.md` or relevant file |
 
 For each finding, map it to a specific existing knowledge file and section. If no existing file fits, propose a new file with a name following `kebab-case.md` convention.
 
@@ -104,9 +100,9 @@ For each finding, map it to a specific existing knowledge file and section. If n
 
 Scan `research.md` for implementation patterns that establish **repeatable, prescriptive conventions** for future code:
 
-- New parameter patterns → `dev/guidelines/backend/python.md` or `dev/guidelines/cyclopts.md`
-- New error handling conventions → `dev/guidelines/backend/python.md`
-- New API design conventions → `dev/guidelines/backend/graphql.md` (create if needed)
+- New parameter patterns → `dev/guidelines/python.md`
+- New error handling conventions → `dev/guidelines/python.md`
+- New API design conventions → `dev/guidelines/python.md` (or a new file under `dev/guidelines/` if needed)
 - New testing patterns → relevant guidelines file
 
 Only extract patterns that are **prescriptive** (should be followed in future code). Do NOT extract patterns that are merely **descriptive** of how this specific feature works — those belong in knowledge.

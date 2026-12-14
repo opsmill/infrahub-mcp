@@ -14,7 +14,7 @@ Handle the full workflow from current branch state to an open, CI-monitored pull
 
 **Supported arguments:**
 
-- `commit` — Stage, commit, and push uncommitted changes before proceeding. **Without this argument, no commits are made** — the command works only with what is already committed on the branch.
+- `commit` — Stage, commit, and push uncommitted changes before proceeding. **Without this argument, the command commits nothing from the working tree** — it works only with what is already committed on the branch. The exceptions are documentation updates (step 4) and CI fixes (step 7) that the user approves.
 
 ## Main Tasks
 
@@ -52,10 +52,10 @@ Handle the full workflow from current branch state to an open, CI-monitored pull
 
 When `commit` IS provided:
 
-1. Run the required quality gates:
+1. Run the required quality gates (the full CI mirror, as `AGENTS.md` requires before pushing):
 
    ```bash
-   uv run pre-commit run
+   uv run invoke format ci
    ```
 
    Fix any issues that arise before committing.
@@ -74,9 +74,7 @@ When `commit` IS provided:
 
 ### 3. Analyze All Branch Changes
 
-<thinking>
-Don't just look at the latest commit — analyze ALL changes since diverging from stable. The PR description must cover everything.
-</thinking>
+The PR description covers every change since the branch left `stable`, not only the latest commit.
 
 1. Find the merge base with `stable`:
 
@@ -101,9 +99,7 @@ Don't just look at the latest commit — analyze ALL changes since diverging fro
 
 ### 4. Documentation Review
 
-<thinking>
-Stale docs are worse than no docs. Check what changed and whether documentation needs updating.
-</thinking>
+Stale documentation misleads readers, so check whether the changes need documentation updates.
 
 For each significant change, verify documentation is current:
 
@@ -122,9 +118,7 @@ If any documentation is missing or stale:
 
 ### 5. Draft PR Description
 
-<thinking>
-Focus on business value — what problem does this solve, what capability does it add? The reviewer should understand WHY before they look at HOW. Reference the spec if one exists.
-</thinking>
+Lead with the problem the change solves or the capability it adds, so the reviewer reads why before how. Reference the spec if one exists.
 
 **PR Title:** Short, conventional format (under 70 chars). Examples:
 
@@ -181,9 +175,7 @@ Omit this section if no docs were changed.]
 
 ### 7. Monitor CI & Fix Issues
 
-<thinking>
-Don't just open the PR and walk away. Watch CI, especially linters — they frequently catch issues. Fix them proactively.
-</thinking>
+Watch CI after opening the PR. Linter jobs catch most problems.
 
 1. After PR creation, wait for CI to start and monitor GitHub Actions (check every 30-60 seconds):
 
@@ -203,8 +195,7 @@ Don't just open the PR and walk away. Watch CI, especially linters — they freq
    - Reproduce the issue locally:
 
      ```bash
-     uv run pre-commit run
-     uv run pytest
+     uv run invoke format ci
      ```
 
    - Analyze the failure and propose a fix to the user

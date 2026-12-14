@@ -25,7 +25,7 @@ Continue with the existing workflow unchanged. Do not install or enable the exte
 $ARGUMENTS
 ```
 
-You **MUST** consider the user input before proceeding (if not empty).
+Consider the user input before proceeding (if not empty).
 
 ## Pre-Execution Checks
 

@@ -17,7 +17,7 @@ Generate a single lightweight specification file for small tasks that don't warr
 $ARGUMENTS
 ```
 
-You **MUST** consider the user input before proceeding (if not empty). The user describes the small change they want to make (e.g., "add a logout button to the navbar", "fix the date format in the invoice PDF", "add input validation to the signup form").
+Consider the user input before proceeding (if not empty). The user describes the small change they want to make (e.g., "add a logout button to the navbar", "fix the date format in the invoice PDF", "add input validation to the signup form").
 
 ## Prerequisites
 
