@@ -20,6 +20,8 @@ Ask the agent to read `infrahub://schema` (or call `get_schema()` with no argume
 
 Expected output includes entries like `DcimDevice`, `InfraDevice`, or whatever your schema defines. If `leaf-01` belongs to a kind the agent didn't try, you've already found the bug.
 
+When the agent names a kind that does not exist, such as `DcimDevices`, the error lists the valid kinds, so the agent can correct the name without reading the catalog first.
+
 ### 2. Inspect the kind's filters
 
 Read `infrahub://schema/{kind}` (or call `get_schema(kind="DcimDevice")`) to see:
@@ -41,23 +43,22 @@ A common mistake: filtering on `name` instead of `name__value`. The latter is co
 
 ### 3. Try partial match for human-entered names
 
-`leaf-01` might actually be stored as `leaf-01.example.com` or `LEAF-01`. Use `search_nodes`, which is a convenience wrapper around `get_nodes` with `partial_match=True`:
+`leaf-01` might actually be stored as `leaf-01.example.com` or `LEAF-01`. Use `search_nodes`, which matches the text as a substring against every attribute of the kind:
 
 ```text
 search_nodes(query="leaf-01", kind="DcimDevice", limit=10)
 ```
 
-This returns up to 10 display labels containing the substring. If it returns one match, you have your canonical name.
+This returns up to 10 matching nodes, each shown by its display label, or by its HFID or ID when it has no display label. The text can match any attribute, so a returned label does not always contain it. If it returns one match, you have your canonical name.
 
 ### 4. Traverse relationships
 
-If the engineer actually wants *interfaces on leaf-01*, the agent can use `get_nodes` with `prefetch_relationships` to pull the device and its interfaces in one call:
+If the engineer actually wants *interfaces on leaf-01*, the agent can read the device and its interfaces in one `get_nodes` call. With `include_attributes=True`, the result lists the peers of each relationship by their label, so the `interfaces` field contains the device's interfaces:
 
 ```text
 get_nodes(
     kind="DcimDevice",
     filters={"name__value": "leaf-01"},
-    prefetch_relationships=True,
     include_attributes=True,
 )
 ```
