@@ -30,7 +30,7 @@ class TestHealthEndpoint:
         mock_client = MagicMock()
         mock_client.get_version = AsyncMock(return_value="1.2.3")
 
-        with patch("infrahub_mcp.server.InfrahubClient", return_value=mock_client):
+        with patch("infrahub_mcp.connection.InfrahubClient", return_value=mock_client):
             app = mcp.http_app()
             client = TestClient(app)
             response = client.get("/health")
@@ -44,7 +44,7 @@ class TestHealthEndpoint:
         mock_client.get_version = AsyncMock(side_effect=ServerNotReachableError(address="http://localhost:8000"))
 
         with (
-            patch("infrahub_mcp.server.InfrahubClient", return_value=mock_client),
+            patch("infrahub_mcp.connection.InfrahubClient", return_value=mock_client),
             patch.dict("os.environ", {"INFRAHUB_ADDRESS": "http://localhost:8000"}),
         ):
             app = mcp.http_app()
@@ -60,7 +60,7 @@ class TestHealthEndpoint:
         """Verify no UnboundLocalError when InfrahubClient() itself raises."""
         with (
             patch(
-                "infrahub_mcp.server.InfrahubClient",
+                "infrahub_mcp.connection.InfrahubClient",
                 side_effect=ServerNotReachableError(address="http://bad:8000"),
             ),
             patch.dict("os.environ", {"INFRAHUB_ADDRESS": "http://bad:8000"}),
@@ -79,7 +79,7 @@ class TestHealthEndpoint:
             side_effect=ServerNotResponsiveError(url="http://localhost:8000/api/query/graphql", timeout=10)
         )
 
-        with patch("infrahub_mcp.server.InfrahubClient", return_value=mock_client):
+        with patch("infrahub_mcp.connection.InfrahubClient", return_value=mock_client):
             app = mcp.http_app()
             client = TestClient(app)
             response = client.get("/health")
@@ -92,7 +92,7 @@ class TestHealthEndpoint:
         mock_client = MagicMock()
         mock_client.get_version = AsyncMock(side_effect=AuthenticationError(message="Invalid token"))
 
-        with patch("infrahub_mcp.server.InfrahubClient", return_value=mock_client):
+        with patch("infrahub_mcp.connection.InfrahubClient", return_value=mock_client):
             app = mcp.http_app()
             client = TestClient(app)
             response = client.get("/health")
@@ -105,7 +105,7 @@ class TestHealthEndpoint:
         mock_client = MagicMock()
         mock_client.get_version = AsyncMock(side_effect=ConnectionError("Connection refused"))
 
-        with patch("infrahub_mcp.server.InfrahubClient", return_value=mock_client):
+        with patch("infrahub_mcp.connection.InfrahubClient", return_value=mock_client):
             app = mcp.http_app()
             client = TestClient(app)
             response = client.get("/health")

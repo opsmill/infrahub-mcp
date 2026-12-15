@@ -1,6 +1,6 @@
 # 1. Context Nuggets Pattern for Repository Organization
 
-**Status:** Accepted
+**Status:** Accepted; agent commands removed on 2026-12-14 (see "Agent commands" under Decision)
 **Date:** 2026-04-21
 **Author:** @bkohler
 
@@ -37,17 +37,27 @@ focused Python project rather than a monorepo.
   - `guidelines/` — prescriptive rules (how to write code)
   - `knowledge/` — descriptive reference (how the system works)
 
-- **`.agents/`**: AI agent commands and skills at the repository root:
-  - `commands/` — reusable agent commands
+- **`.agents/`**: AI agent skills at the repository root:
   - `skills/` — domain-specific skill guides
 
 - **Tool compatibility via symlinks:**
-  - `.claude/commands` → `../.agents/commands`
   - `.claude/skills` → `../.agents/skills`
   - `.specify/memory/constitution.md` → `../../dev/constitution.md`
 
 - **`AGENTS.md`** becomes a lightweight map (~100 lines) with pointers
   to detailed docs, not a knowledge dump.
+
+### Agent commands
+
+The original layout also had `.agents/commands/`, linked from
+`.claude/commands`. On 2026-12-14 the four commands it held (`pr`,
+`rebase`, `create-issue`, `speckit.extract`) were removed, because
+each was an older copy of a workflow that now comes from elsewhere:
+the OpsMill skills (`opsmill-product-pr`, `opsmill-product-rebase`,
+`opsmill-product-creating-issues`) and the OpsMill speckit extension
+(`speckit-opsmill-extract`). The repository keeps no agent commands,
+so `.agents/commands/` and the `.claude/commands` link were removed
+too.
 
 ### Key Principles
 
@@ -61,7 +71,7 @@ focused Python project rather than a monorepo.
 ### Positive
 
 - AI agents can load only the relevant context nugget, saving tokens.
-- Claude Code slash commands work via the `.claude/commands` symlink.
+- Claude Code loads the repository's skills via the `.claude/skills` symlink.
 - Speckit reads the constitution via the `.specify/memory` symlink.
 - Clear separation: guidelines (how) vs. knowledge (what) vs. ADRs (why).
 - Pattern consistency across Opsmill repositories.

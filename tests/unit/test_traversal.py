@@ -23,7 +23,6 @@ from infrahub_sdk.graph_traversal import (
     ReachableNodesResult,
 )
 
-from infrahub_mcp.config import ServerConfig
 from infrahub_mcp.tools.traversal import _find_paths_impl, _find_reachable_impl
 from infrahub_mcp.traversal import (
     NodeResolutionError,
@@ -33,7 +32,7 @@ from infrahub_mcp.traversal import (
     shape_path_result,
     shape_reachable_result,
 )
-from infrahub_mcp.utils import AppContext
+from tests.unit.conftest import make_app_context
 
 UUID_A = "1891a122-8875-bae7-3866-10658751d7cc"
 UUID_B = "1891a12b-27e5-fe3e-386c-1065983045b0"
@@ -206,7 +205,7 @@ async def test_run_find_reachable_default_max_results() -> None:
 
 def _make_ctx(client: AsyncMock) -> MagicMock:
     ctx = MagicMock()
-    ctx.request_context.lifespan_context = AppContext(client=client, config=ServerConfig())
+    ctx.request_context.lifespan_context = make_app_context(client=client)
     ctx.error = AsyncMock()
     ctx.info = AsyncMock()
     return ctx

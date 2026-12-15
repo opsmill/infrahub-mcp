@@ -30,6 +30,24 @@ async def test_query_rejects_mutations_before_accessing_sdk(query: str) -> None:
     get_client.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "query",
+    [
+        "subscription { changed { id } }",
+        "subscription Changed { changed { id } }",
+        "query Current { allNodes { id } } subscription Changed { changed { id } }",
+    ],
+    ids=["anonymous", "named", "mixed-operations"],
+)
+async def test_query_rejects_subscriptions_before_accessing_sdk(query: str) -> None:
+    """Subscription operations cannot pass the queries-only tool boundary."""
+    with patch("infrahub_mcp.tools.gql.get_client") as get_client:
+        with pytest.raises(ToolError, match="Subscriptions are not allowed in query_graphql"):
+            await query_graphql(ctx=MagicMock(), query=query)
+
+    get_client.assert_not_called()
+
+
 @pytest.mark.parametrize("query", ["", "# comment only", "{{{invalid", "query { allNodes( }"])
 async def test_query_reports_invalid_syntax_before_accessing_sdk(query: str) -> None:
     with patch("infrahub_mcp.tools.gql.get_client") as get_client:

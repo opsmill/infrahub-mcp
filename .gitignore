@@ -34,7 +34,6 @@ venv/
 !.claude/settings.json
 # Committed views of the portable .agents/ content (see dev/adr/0001)
 !.claude/skills
-!.claude/commands
 **/worktrees
 .token-savior-cache.json
 

@@ -16,7 +16,7 @@ A feature has been merged into the `main` branch. Your goal is to **archive** th
 $ARGUMENTS
 ```
 
-You **MUST** consider the user input before proceeding (if not empty).
+Consider the user input before proceeding (if not empty).
 
 ### Input Parsing
 

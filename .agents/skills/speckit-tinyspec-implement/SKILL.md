@@ -17,7 +17,7 @@ Implement a small change by following the plan and tasks in its tinyspec file. W
 $ARGUMENTS
 ```
 
-You **MUST** consider the user input before proceeding (if not empty). The user may specify which tinyspec to implement (e.g., "logout-button") or a path to the tinyspec file.
+Consider the user input before proceeding (if not empty). The user may specify which tinyspec to implement (e.g., "logout-button") or a path to the tinyspec file.
 
 ## Prerequisites
 

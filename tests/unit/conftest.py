@@ -1,4 +1,15 @@
+from typing import Any
+
 import pytest
+
+from infrahub_mcp.config import ServerConfig
+from infrahub_mcp.context import AppContext
+from infrahub_mcp.session_branch import SessionBranches
+
+
+def make_app_context(client: Any = None, config: ServerConfig | None = None) -> AppContext:
+    """Build an ``AppContext`` with fresh session-branch state, as the server lifespan does."""
+    return AppContext(client=client, config=config or ServerConfig(), session_branches=SessionBranches())
 
 
 @pytest.fixture(autouse=True)
