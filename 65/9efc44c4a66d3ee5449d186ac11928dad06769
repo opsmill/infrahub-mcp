@@ -1,0 +1,32 @@
+docs/docs/use-cases/natural-language-graphql.mdx
+  s_dcdfddd328cb0a::t_a17120881bfd1c 56
+docs/docs/references/methods.mdx
+  s_dcdfddd328cb0a::t_c37034f04ca496 289
+  s_dcdfddd328cb0a::t_c6eb4e1c94960d 181
+  s_dcdfddd328cb0a::t_2d98a06031bba6 107-108
+  s_dcdfddd328cb0a::t_a32f3d2df31c00 106
+  s_dcdfddd328cb0a::t_dd6f8e711d943b 122,126
+  s_dcdfddd328cb0a::t_81298c463a6dce 286-288,290-296
+  s_dcdfddd328cb0a::t_6efd386eb87df4 36-37
+docs/docs/references/configuration.mdx
+  s_dcdfddd328cb0a::t_280fd20e438230 19-20
+docs/docs/use-cases/troubleshooting-queries.mdx
+  s_dcdfddd328cb0a::t_52edec760dbde4 23-24
+  s_dcdfddd328cb0a::t_d63580fbb1407d 56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "659efc44c4a66d3ee5449d186ac11928dad06769",
+  "prompts": {},
+  "sessions": {
+    "s_dcdfddd328cb0a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "505f3966-b863-48c3-a58f-9dd274316f5e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Benoit Kohler <benoit+claude@opsmill.com>"
+    }
+  }
+}
