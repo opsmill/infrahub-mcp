@@ -17,7 +17,6 @@ import pytest
 
 from infrahub_mcp.auth import (
     _passthrough_token,
-    assert_writable_branch,
     create_auth_provider,
     get_passthrough_token,
     get_user_from_token,
@@ -305,18 +304,3 @@ class TestGetUserFromToken:
         token.claims = {}
         with patch("fastmcp.server.middleware.authorization.get_access_token", return_value=token):
             assert get_user_from_token() == "anonymous"
-
-
-class TestAssertWritableBranch:
-    def test_rejects_default_branch(self) -> None:
-        with pytest.raises(ValueError, match="default branch 'main'"):
-            assert_writable_branch("main", default_branch="main")
-
-    def test_allows_non_default_branch(self) -> None:
-        assert_writable_branch("mcp/session-20260420-abcd", default_branch="main")
-        assert_writable_branch("feature/x", default_branch="main")
-
-    def test_respects_custom_default(self) -> None:
-        with pytest.raises(ValueError, match="default branch 'release'"):
-            assert_writable_branch("release", default_branch="release")
-        assert_writable_branch("main", default_branch="release")

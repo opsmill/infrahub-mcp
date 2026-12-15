@@ -17,7 +17,7 @@ Analyze a task description to determine whether it should use the lightweight ti
 $ARGUMENTS
 ```
 
-You **MUST** consider the user input before proceeding (if not empty). The user describes what they want to build or fix.
+Consider the user input before proceeding (if not empty). The user describes what they want to build or fix.
 
 ## Prerequisites
 
