@@ -4,13 +4,13 @@ Internal documentation for infrahub-mcp contributors. For user-facing docs, see 
 
 ## Quick Navigation
 
-| I want to...                  | Go to                  |
-| ----------------------------- | ---------------------- |
-| Understand the architecture   | `knowledge/`           |
-| Follow coding standards       | `guidelines/`          |
-| Learn why we made a decision  | `adr/`                 |
-| Read the project constitution | `constitution.md`      |
-| Use agent commands            | `../.agents/commands/` |
+| I want to...                  | Go to                |
+| ----------------------------- | -------------------- |
+| Understand the architecture   | `knowledge/`         |
+| Follow coding standards       | `guidelines/`        |
+| Learn why we made a decision  | `adr/`               |
+| Read the project constitution | `constitution.md`    |
+| Use agent skills              | `../.agents/skills/` |
 
 ## Directory Guide
 
@@ -19,12 +19,10 @@ Internal documentation for infrahub-mcp contributors. For user-facing docs, see 
 - **guidelines/**: Prescriptive rules. How code should be written.
 - **knowledge/**: Descriptive reference. How the system works.
 
-Agent commands live at the repository root under `.agents/commands/`:
+Agent skills live at the repository root under `.agents/skills/`. They come from the speckit collection and the OpsMill speckit extension (in `.specify/extensions/opsmill/`). The repository keeps no agent commands of its own:
 
-- [create-issue](../.agents/commands/create-issue.md) - Transform ideas into well-structured GitHub issues
-- [pr](../.agents/commands/pr.md) - Full PR workflow: commit, analyze, document, create, monitor CI
-- [rebase](../.agents/commands/rebase.md) - Safe rebase onto stable with conflict resolution
-- [speckit.extract](../.agents/commands/speckit.extract.md) - Extract ADRs/knowledge/guidelines from completed specs
+- To extract ADRs, knowledge and guidelines from completed specs, use the `speckit-opsmill-extract` skill.
+- To open an issue, open a pull request or rebase a branch, use the OpsMill skills `opsmill-product-creating-issues`, `opsmill-product-pr` and `opsmill-product-rebase`. This repository does not keep its own copy of them.
 
 ## Document Lifecycle
 
@@ -55,3 +53,4 @@ Mark deprecated docs clearly. Don't delete — update with pointers to replaceme
 - [0008](adr/0008-graph-traversal-over-schema-depth.md) - Graph Traversal Tools over Recursive Schema-Depth Expansion
 - [0009](adr/0009-session-branch-key-without-mcp-sessions.md) - Session-Branch Key Without MCP Sessions
 - [0010](adr/0010-hash-validated-schema-cache.md) - Hash-Validated Schema Cache for Passthrough Auth Modes
+- [0011](adr/0011-core-module-ownership.md) - One Owner for Each Core MCP Concern

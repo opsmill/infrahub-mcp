@@ -6,9 +6,12 @@ import contextlib
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+from fastmcp.exceptions import ToolError
 from infrahub_sdk.exceptions import SchemaNotFoundError
 
-from infrahub_mcp.schema import get_schema_detail
+from infrahub_mcp.schema import build_filter_list, get_peer_schemas, get_schema_detail
+from infrahub_mcp.tools.nodes import _validate_filters
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -70,7 +73,7 @@ def _patch_cached_kind(schemas: dict[str, MagicMock]) -> Generator[tuple[AsyncMo
     with (
         patch("infrahub_mcp.schema.get_cached_kind", new=cached_kind),
         patch("infrahub_mcp.schema.get_cached_branch_schema", new=branch_read),
-        patch("infrahub_mcp.utils.get_client", return_value=MagicMock(name="resolved-client")) as get_client,
+        patch("infrahub_mcp.connection.get_client", return_value=MagicMock(name="resolved-client")) as get_client,
     ):
         yield cached_kind, branch_read, get_client
 
@@ -165,6 +168,84 @@ async def test_filters_include_peer_attributes() -> None:
     assert "children__label__value" in filters
 
 
+def test_build_filter_list_without_peers() -> None:
+    schema = _make_schema_node(
+        kind="KindA",
+        label="Kind A",
+        namespace="Test",
+        attributes=[_make_attribute("name"), _make_attribute("count", kind="Number")],
+        relationships=[_make_relationship("children", "KindB")],
+    )
+    assert build_filter_list(schema, {}) == [
+        {"filter": "name__value", "type": "String"},
+        {"filter": "count__value", "type": "Integer"},
+    ]
+
+
+def test_build_filter_list_skips_missing_peer() -> None:
+    schemas = _schemas_a_b()
+    schema_a = schemas["KindA"]
+    schema_a.relationships = [
+        _make_relationship("children", "KindB"),
+        _make_relationship("broken", "NonExistent"),
+    ]
+    filters = build_filter_list(schema_a, {"KindB": schemas["KindB"]})
+    assert [f["filter"] for f in filters] == ["name__value", "children__label__value"]
+
+
+async def test_fetch_peer_schemas_fetches_each_unique_peer_once() -> None:
+    schemas = _schemas_a_b()
+    schema_a = schemas["KindA"]
+    schema_a.relationships = [
+        _make_relationship("children", "KindB"),
+        _make_relationship("siblings", "KindB"),
+        _make_relationship("broken", "NonExistent"),
+    ]
+    client = MagicMock(name="client")
+    with _patch_cached_kind(schemas) as (cached_kind, _branch_read, _get_client):
+        peers = await get_peer_schemas(MagicMock(), schema_a, branch="main", client=client, branch_nodes={})
+    assert peers == {"KindB": schemas["KindB"]}
+    fetched = [call.kwargs["kind"] for call in cached_kind.await_args_list]
+    assert sorted(fetched) == ["KindB", "NonExistent"]
+
+
+async def test_schema_detail_filters_match_validate_filters() -> None:
+    schemas = _schemas_a_b()
+    schemas["KindA"].relationships = [
+        _make_relationship("children", "KindB"),
+        _make_relationship("broken", "NonExistent"),
+    ]
+    client = MagicMock(name="client")
+    ctx = AsyncMock()
+    with _patch_cached_kind(schemas):
+        detail = await get_schema_detail(ctx, kind="KindA", client=client)
+    detail_filters = {f["filter"] for f in detail["filters"]}
+    assert detail_filters == {"name__value", "children__label__value"}
+
+    # Every filter that get_schema_detail lists is accepted.
+    with _patch_cached_kind(schemas):
+        await _validate_filters(
+            ctx=ctx,
+            client=client,
+            schema=schemas["KindA"],
+            kind="KindA",
+            branch=None,
+            filters=dict.fromkeys(detail_filters, "x"),
+        )
+
+    # A filter that get_schema_detail does not list is rejected, and the error names the same set.
+    with _patch_cached_kind(schemas), pytest.raises(ToolError) as exc_info:
+        await _validate_filters(
+            ctx=ctx,
+            client=client,
+            schema=schemas["KindA"],
+            kind="KindA",
+            branch=None,
+            filters={"broken__name__value": "x"},
+        )
+    assert "Valid filters for KindA: children__label__value, name__value" in str(exc_info.value)
+
+
 async def test_kind_detail_with_peers_resolves_one_client_and_threads_it() -> None:
     """One credential check per request: the kind and its peers are read on the same client.
 
@@ -215,7 +296,7 @@ async def test_kind_found_by_forced_revalidation_reads_peers_from_its_snapshot()
     with (
         patch("infrahub_mcp.schema.get_cached_branch_schema", AsyncMock(side_effect=[old_snapshot, new_snapshot])),
         patch("infrahub_mcp.schema.get_cached_kind", AsyncMock(return_value=kind_a)),
-        patch("infrahub_mcp.utils.get_client", return_value=MagicMock(name="resolved-client")),
+        patch("infrahub_mcp.connection.get_client", return_value=MagicMock(name="resolved-client")),
     ):
         result = await get_schema_detail(MagicMock(), kind="KindA", expand_peers=True)
 
