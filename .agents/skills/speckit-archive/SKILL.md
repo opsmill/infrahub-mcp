@@ -5,6 +5,9 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: Stanislav Deviatov
   source: archive:commands/archive.md
+  version: 1.0.0
+user-invocable: true
+disable-model-invocation: false
 ---
 
 Act as the **Chief Software Architect** and **Documentation Maintainer**.
