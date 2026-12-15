@@ -16,6 +16,8 @@ The Infrahub MCP server is configured entirely through environment variables. Al
 
 Set either `INFRAHUB_API_TOKEN` or both `INFRAHUB_USERNAME` and `INFRAHUB_PASSWORD`. The server refuses to start when you set a token and a password together. In `none` and `oidc` modes, every MCP client shares these credentials. The `token-passthrough` and `basic-passthrough` modes do not use them: each request calls Infrahub with the credential that the client sent. When each user needs their own identity, use [OIDC](../getting-started/authentication.mdx#oidc) or one of the passthrough modes described in [Authentication and authorization](#authentication-and-authorization).
 
+The server reads `INFRAHUB_ADDRESS`, `INFRAHUB_API_TOKEN`, `INFRAHUB_USERNAME` and `INFRAHUB_PASSWORD` whatever the letter case of the variable name, as the Infrahub SDK does, so `infrahub_address` works the same as `INFRAHUB_ADDRESS`.
+
 ## HTTP listener
 
 The `infrahub-mcp` command takes the bind address and port as command-line flags, not environment variables.

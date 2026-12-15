@@ -33,6 +33,8 @@ Discover available schema kinds or retrieve the full detail for a single kind.
 
 Prefer reading the `infrahub://schema` resource if your client supports MCP resources — this tool provides the same data for clients that don't.
 
+An unknown `kind` returns an error that lists the valid kinds. `get_nodes`, `search_nodes`, `node_upsert` and `node_delete` return the same error for an unknown kind.
+
 #### Parameters
 
 - **kind** (string): kind to get detail for; omit to list all kinds
@@ -101,7 +103,9 @@ Find nodes by part of a value. The query is matched as a substring against every
 - idempotent
 - no destroy
 
-Return the current MCP session state. Reports the active session branch (if any) and the Infrahub instance address. A session branch is lazily auto-created on the first write tool call and is named `mcp/session-YYYYMMDD-<hex>`. Before the first write, `session_branch` is `null` and all read tools target the default branch.
+Return the current MCP session state: the active session branch, if any, and the address of the Infrahub instance. The server creates the session branch on the first call to `node_upsert`, `node_delete` or `mutate_graphql`, and names it after `INFRAHUB_MCP_BRANCH_PATTERN`, `mcp/session-YYYYMMDD-<hex>` by default. You can also select a branch with `reset_session_branch(branch=...)`. Until then, `session_branch` is `null`. The read tools do not follow the session branch: they read the default branch unless you pass `branch`.
+
+The response contains `session_branch` (string or `null`), `has_session_branch` (boolean) and `infrahub_address`, which is `unknown` when `INFRAHUB_ADDRESS` is not set.
 
 ## GraphQL
 
@@ -115,11 +119,11 @@ Return the current MCP session state. Reports the active session branch (if any)
 - idempotent
 - no destroy
 
-Execute a read-only GraphQL query against Infrahub. Mutations are rejected at the AST level — use `mutate_graphql` instead. For straightforward attribute reads, prefer `get_nodes` or `search_nodes`.
+Execute a read-only GraphQL query against Infrahub. The server rejects mutations and subscriptions before the query reaches Infrahub; send mutations with `mutate_graphql`. For straightforward attribute reads, prefer `get_nodes` or `search_nodes`.
 
 #### Parameters
 
-- **query** (string, required): GraphQL query document (mutations rejected)
+- **query** (string, required): GraphQL query document (mutations and subscriptions rejected)
 - **branch** (string): branch to execute against; default is the server's default branch
 
 ## Graph traversal
@@ -174,7 +178,7 @@ Find nodes of the given kinds reachable from a source node — impact and depend
 
 ## Write operations
 
-Write tools target the **active session branch**, auto-created on the first write of a session (`mcp/session-YYYYMMDD-<hex>`). Use `propose_changes` to open a review once your changes are ready. Write tools are hidden when the server runs in read-only mode.
+Write tools target the **active session branch**, auto-created on the first write of a session and named after `INFRAHUB_MCP_BRANCH_PATTERN` (`mcp/session-YYYYMMDD-<hex>` by default). Use `propose_changes` to open a review once your changes are ready. Write tools are hidden when the server runs in read-only mode.
 
 The session branch is tracked per authenticated caller, and per MCP session when the client has one. Without credentials or an MCP session, all clients of the server share one session branch. If it has been merged or deleted, the next write automatically recovers onto a fresh branch — no server restart is needed. Use `reset_session_branch` to reset or switch branches deliberately.
 
@@ -279,3 +283,14 @@ A merged or deleted session branch is recovered automatically on the next write;
 #### Parameters
 
 - **branch** (string): target branch; omit to reset to a fresh auto-created branch
+
+## Resources
+
+Clients that support MCP resources can read the schema and the branch list as resources instead of calling a tool. The three schema resources return the schema of the default branch; to read the schema of a kind on another branch, call `get_schema` with `branch`.
+
+| Resource | Returns |
+| --- | --- |
+| `infrahub://schema` | A JSON object that maps each non-internal kind to its label |
+| `infrahub://schema/{kind}` | The kind's attributes, relationships, and the filter keys accepted by `get_nodes`, encoded in TOON. Relationships include one level of each peer's schema when `INFRAHUB_MCP_SCHEMA_EXPAND_PEERS` is enabled, which is the default. An unknown kind returns an error that lists the valid kinds |
+| `infrahub://graphql-schema` | The GraphQL schema of the Infrahub instance, in SDL |
+| `infrahub://branches` | A JSON object keyed by branch name, with `is_default` and `description` for each branch |

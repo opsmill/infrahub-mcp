@@ -53,7 +53,7 @@ query_graphql(
 )
 ```
 
-Mutations are rejected by `query_graphql` — this is a read-only path. If the agent tries to mutate, it gets a clear error telling it to use `mutate_graphql` or `node_upsert` instead.
+`query_graphql` only runs queries: it rejects mutations and subscriptions. If the agent sends a mutation, the error tells it to use `mutate_graphql`.
 
 ### 4. Narrate the result
 
