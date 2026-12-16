@@ -2,9 +2,8 @@
 
 Each caller's writes go to its own session branch. This module keys the branch to
 the caller, creates it on the first write, checks it before reuse, recovers when it
-was merged or deleted, resets or switches it on request, and caches the instance's
-default branch. The state lives in a ``SessionBranches`` object that the server
-lifespan stores on ``AppContext``.
+was merged or deleted, and resets or switches it on request. The state lives in a
+``SessionBranches`` object that the server lifespan stores on ``AppContext``.
 """
 
 from __future__ import annotations
@@ -24,31 +23,30 @@ from infrahub_sdk.branch import BranchStatus
 from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError
 
 from infrahub_mcp.auth import get_caller_identity, get_user_from_token
-from infrahub_mcp.connection import get_client
+from infrahub_mcp.connection import get_client, get_default_branch
 from infrahub_mcp.context import AppContext, get_app_context
 from infrahub_mcp.errors import raise_tool_error
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable
+    from collections.abc import AsyncGenerator
 
     from fastmcp import Context
     from infrahub_sdk.client import InfrahubClient
 
-_FALLBACK_DEFAULT_BRANCH = "main"
 _UNWRITABLE_STATUSES = frozenset({BranchStatus.MERGED, BranchStatus.DELETING})
 _MAX_SESSION_ENTRIES = 1024
 _PROCESS_SESSION_KEY = "process"
 
 
 class SessionBranches:
-    """State of each caller's session branch, plus the instance's default branch.
+    """State of each caller's session branch.
 
     The branch name and its lock are keyed by the string from ``_session_key``
     (authenticated caller and MCP session id, else the server process). The maps
     keep at most ``max_entries`` idle keys and drop the least recently used idle
     key first. Active keys may temporarily exceed the limit; their branches and
     locks stay until all holders and waiters finish. A reset or recovery for one
-    key never disturbs another. The default branch is instance-wide.
+    key never disturbs another.
 
     The methods are for this module's functions; other modules use the
     module-level functions. ``cached_count`` and ``lock_count`` are read-only
@@ -61,8 +59,6 @@ class SessionBranches:
         self._locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
         # Number of tasks holding or waiting for each key's lock; a key is absent when unused.
         self._lock_users: dict[str, int] = {}
-        self._default_branch: str | None = None
-        self._default_branch_lock = asyncio.Lock()
 
     @property
     def cached_count(self) -> int:
@@ -137,18 +133,6 @@ class SessionBranches:
                 del users[key]
                 self._trim_branches()
                 self._trim_locks()
-
-    async def default_branch(self, lookup: Callable[[], Awaitable[str | None]]) -> str:
-        """Return the cached default branch, calling ``lookup`` until it reports one.
-
-        ``lookup`` returns ``None`` when Infrahub reports no default branch. The
-        ``main`` fallback is then returned but not cached, so the next call looks
-        the default branch up again.
-        """
-        async with self._default_branch_lock:
-            if self._default_branch is None:
-                self._default_branch = await lookup()
-            return self._default_branch or _FALLBACK_DEFAULT_BRANCH
 
 
 def _state(ctx: Context) -> tuple[AppContext, SessionBranches]:
@@ -346,24 +330,6 @@ async def _create_branch_fixed(app_ctx: AppContext, ctx: Context) -> str:
             raise ToolError(msg) from exc
         raise
     return branch_name
-
-
-async def get_default_branch(ctx: Context) -> str:
-    """Return the Infrahub default branch name, lazily resolved via the SDK and cached.
-
-    Queries ``client.branch.all()`` and picks the branch with ``is_default=True``.
-    The name is cached on ``SessionBranches`` for the lifetime of the server process,
-    so the round-trip happens once. When Infrahub reports no default branch, ``main``
-    is returned and nothing is cached.
-    """
-    _, state = _state(ctx)
-
-    async def lookup() -> str | None:
-        client = get_client(ctx)
-        branches = await client.branch.all()
-        return next((b.name for b in branches.values() if b.is_default), None)
-
-    return await state.default_branch(lookup)
 
 
 async def _stale_branch_reason(client: InfrahubClient, branch_name: str) -> str | None:

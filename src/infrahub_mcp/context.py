@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -24,13 +25,18 @@ class AppContext:  # pylint: disable=too-many-instance-attributes  # context agg
     ``client`` is the shared Infrahub client (``None`` in the passthrough modes),
     ``config`` the validated server configuration, and ``session_branches`` the
     state of each caller's session branch, owned by ``infrahub_mcp.session_branch``.
-    Other modules never read the attributes of ``session_branches``. The schema
-    cache fields hold process-wide branch snapshots and their per-branch locks.
+    Other modules never read the attributes of ``session_branches``.
+    ``default_branch`` and ``default_branch_lock`` cache the instance's default
+    branch name and are owned by ``infrahub_mcp.connection.get_default_branch``.
+    The schema cache fields hold process-wide branch snapshots and their
+    per-branch locks.
     """
 
     client: InfrahubClient | None
     config: ServerConfig
     session_branches: SessionBranches
+    default_branch: str | None = None
+    default_branch_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     schema_cache: OrderedDict[str, CachedSchemaEntry] = field(default_factory=OrderedDict)
     schema_cache_cold_failures: dict[str, float] = field(default_factory=dict)
     _schema_cache_locks: KeyedLocks = field(default_factory=KeyedLocks)

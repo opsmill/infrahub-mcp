@@ -1,3 +1,5 @@
+# One cohesive cache: probes, refetch, locking and eviction share private state.
+# pylint: disable=too-many-lines
 """Hash-validated schema cache for the Infrahub MCP server.
 
 In the passthrough auth modes ``get_client`` builds a new ``InfrahubClient``
@@ -51,7 +53,7 @@ import httpx
 from fastmcp.exceptions import ToolError
 from infrahub_sdk.exceptions import AuthenticationError, BranchNotFoundError, SchemaNotFoundError
 
-from infrahub_mcp.connection import resolve_client
+from infrahub_mcp.connection import get_default_branch, resolve_client
 from infrahub_mcp.constants import PASSTHROUGH_AUTH_MODES
 from infrahub_mcp.context import AppContext, get_app_context
 
@@ -68,15 +70,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger("infrahub_mcp.schema_cache")
 
 
-async def get_default_branch(ctx: Context) -> str:
-    """Resolve the default branch without a module import cycle through error mapping."""
-    from infrahub_mcp.session_branch import get_default_branch as resolve_default_branch  # noqa: PLC0415
-
-    return await resolve_default_branch(ctx)
-
-
+# Each field is per-branch probe/refetch state; grouping them would only add indirection.
 @dataclass(frozen=True, slots=True)
-class CachedSchemaEntry:
+class CachedSchemaEntry:  # pylint: disable=too-many-instance-attributes
     """Immutable cache value for one branch.
 
     Entries are frozen, so readers take one from the dict without a lock: a dict

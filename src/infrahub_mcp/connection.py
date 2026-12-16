@@ -32,6 +32,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_FALLBACK_DEFAULT_BRANCH = "main"
+
 MISSING_ADDRESS_MSG = (
     "INFRAHUB_ADDRESS is required. Set it to the URL of your Infrahub instance (e.g. http://localhost:8000)."
 )
@@ -247,6 +249,22 @@ def get_client(ctx: Context) -> InfrahubClient:
         msg = "No Infrahub client available."
         raise ToolError(msg)
     return app_ctx.client
+
+
+async def get_default_branch(ctx: Context) -> str:
+    """Return the Infrahub default branch name, lazily resolved via the SDK and cached.
+
+    Queries ``client.branch.all()`` and picks the branch with ``is_default=True``.
+    The name is cached on ``AppContext`` for the lifetime of the server process,
+    so the round-trip happens once. When Infrahub reports no default branch, ``main``
+    is returned and nothing is cached, so the next call looks it up again.
+    """
+    app_ctx = get_app_context(ctx)
+    async with app_ctx.default_branch_lock:
+        if app_ctx.default_branch is None:
+            branches = await get_client(ctx).branch.all()
+            app_ctx.default_branch = next((b.name for b in branches.values() if b.is_default), None)
+        return app_ctx.default_branch or _FALLBACK_DEFAULT_BRANCH
 
 
 def resolve_client(ctx: Context, client: InfrahubClient | None) -> InfrahubClient:
