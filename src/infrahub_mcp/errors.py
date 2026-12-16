@@ -127,7 +127,10 @@ def check_graphql_document(query: str, *, allow: Literal["query", "mutation"]) -
         if allow == "query":
             msg = f"Invalid GraphQL syntax: {exc}"
         else:
-            msg = f"Invalid GraphQL syntax: {exc}. Fix the mutation and retry; read infrahub://graphql-schema for the SDL."
+            msg = (
+                f"Invalid GraphQL syntax: {exc}. "
+                "Fix the mutation and retry; read infrahub://graphql-schema for the SDL."
+            )
         raise ToolError(msg) from exc
 
     if allow == "query":

@@ -1,3 +1,5 @@
+# All middleware classes live here by design (AGENTS.md, ADR 0002), so the module is long.
+# pylint: disable=too-many-lines
 """Middleware stack for the Infrahub MCP server.
 
 Composes FastMCP built-in middleware with Infrahub-specific interceptors
