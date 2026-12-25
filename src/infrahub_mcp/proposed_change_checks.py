@@ -342,6 +342,16 @@ class ChecksRun:
         return [*(task for task in self.tasks if not task.is_final), *self.earlier_active]
 
     @property
+    def running(self) -> list[CheckTask]:
+        """Active tasks that a worker has started. Before that, the title of a task is a random name."""
+        return [task for task in self.active if task.state == RUNNING]
+
+    @property
+    def max_unchanged_seconds(self) -> float:
+        """How long to follow the run while nothing changes: longer while it waits for a worker."""
+        return _MAX_START_SECONDS if self.active or not self.tasks else _MAX_IDLE_SECONDS
+
+    @property
     def failed(self) -> list[CheckTask]:
         """Tasks that ended with an error, so that their checks did not run to the end."""
         return [task for task in self.tasks if task.state in FAILED_STATES]
@@ -388,6 +398,16 @@ class ProposedChange:
     state: str
     source_branch: str
 
+    @classmethod
+    def from_node(cls, node: dict[str, Any]) -> ProposedChange:
+        """Build the proposed change from its GraphQL node."""
+        return cls(
+            id=node["id"],
+            title=node["display_label"],
+            state=node["state"]["value"],
+            source_branch=node["source_branch"]["value"],
+        )
+
 
 @dataclass(frozen=True)
 class ChecksProgress:
@@ -418,8 +438,7 @@ def _describe(validators: list[dict[str, Any]], run: ChecksRun) -> str:
     """Describe the progress of the checks in one line."""
     completed = sum(validator["state"]["value"] == _VALIDATOR_COMPLETED for validator in validators)
     text = f"{completed} of {len(validators)} validators completed so far"
-    # Until a task runs, its title is a random name.
-    titles = [task.title for task in run.active if task.state == RUNNING]
+    titles = [task.title for task in run.running]
     if not titles:
         return text
     more = f" and {len(titles) - _MAX_TITLES} more" if len(titles) > _MAX_TITLES else ""
@@ -467,8 +486,8 @@ def _knows_start(started: list[dict[str, Any]], run: ChecksRun) -> bool:
 
 async def _read_state(
     wait: Wait, client: InfrahubClient, proposed_change_id: str, previous_run_id: str | None
-) -> tuple[dict[str, Any], bool] | None:
-    """Read the state of the checks, and whether tasks of the most recent run can be missing from it.
+) -> tuple[dict[str, Any], ChecksRun, bool] | None:
+    """Read the state of the checks, their most recent run, and whether tasks of the run can be missing from it.
 
     Returns ``None`` when Infrahub does not answer.
     """
@@ -485,19 +504,19 @@ async def _read_state(
     if data is None:
         return None
     if not edges(data, "CoreProposedChange"):
-        return data, False
+        return data, ChecksRun(tasks=()), False
     last_page = data
     pages = 1
     while True:
         run = _latest_run(data, proposed_change_id, previous_run_id)
         if not run.tasks:
-            return data, False
+            return data, run, False
         started, never_started = edges(last_page, "started"), edges(last_page, "never_started")
         is_cut = _can_hide_tasks(started, run) or _can_hide_tasks(never_started, run)
         if len(started) == _MAX_TASKS and not _knows_start(edges(data, "started"), run):
             is_cut = True
         if not is_cut or pages == _MAX_TASK_PAGES:
-            return data, is_cut or _can_hide_tasks(edges(data, "waiting"), run)
+            return data, run, is_cut or _can_hide_tasks(edges(data, "waiting"), run)
         older = await wait.query(client, _OLDER_TASKS_QUERY, tasks | {"offset": pages * _MAX_TASKS})
         if older is None:
             return None
@@ -505,40 +524,6 @@ async def _read_state(
         pages += 1
         for name in ("started", "never_started"):
             data[name]["edges"].extend(last_page[name]["edges"])
-
-
-def _read_progress(data: dict[str, Any], previous_run_id: str | None, *, is_cut: bool) -> ChecksProgress | None:
-    """Return the state of the checks, or ``None`` when the proposed change does not exist."""
-    nodes = edges(data, "CoreProposedChange")
-    if not nodes:
-        return None
-    node = nodes[0]
-    return ChecksProgress(
-        proposed_change=ProposedChange(
-            id=node["id"],
-            title=node["display_label"],
-            state=node["state"]["value"],
-            source_branch=node["source_branch"]["value"],
-        ),
-        run=_latest_run(data, node["id"], previous_run_id),
-        finished=False,
-        can_miss_tasks=is_cut,
-    )
-
-
-class _Activity:
-    """Remembers when the checks last ran or changed."""
-
-    def __init__(self, now: float) -> None:
-        self._last = now
-        self._run: ChecksRun | None = None
-
-    def is_too_old(self, run: ChecksRun, now: float) -> bool:
-        """Return whether nothing has happened for longer than the limit for the state of ``run``."""
-        if run != self._run or any(task.state == RUNNING for task in run.active):
-            self._last, self._run = now, run
-        waits_for_a_worker = run.active or not run.tasks
-        return now - self._last > (_MAX_START_SECONDS if waits_for_a_worker else _MAX_IDLE_SECONDS)
 
 
 async def follow_checks(
@@ -551,29 +536,31 @@ async def follow_checks(
     Returns ``None`` when Infrahub has no proposed change with this id.
     """
     progress: ChecksProgress | None = None
+    last_run: ChecksRun | None = None
+    unchanged_since = wait.elapsed
     complete_since: float | None = None
-    complete_run: ChecksRun | None = None
-    activity = _Activity(wait.elapsed)
     while True:
         state = await _read_state(wait, client, proposed_change_id, previous_run_id)
         if state is not None:
-            data, is_cut = state
-            progress = _read_progress(data, previous_run_id, is_cut=is_cut)
-            if progress is None:
+            data, run, is_cut = state
+            nodes = edges(data, "CoreProposedChange")
+            if not nodes:
                 return None
-            run = progress.run
+            progress = ChecksProgress(ProposedChange.from_node(nodes[0]), run, finished=False, can_miss_tasks=is_cut)
+            if run != last_run or run.running:
+                last_run, unchanged_since, complete_since = run, wait.elapsed, None
 
-            expected = await _expected_artifact_checks(wait, client, run) if not run.active else None
+            # The announced artifact checks matter only when no other task is missing: their log can be long.
+            expected = await _expected_artifact_checks(wait, client, run) if run.is_complete(0) else None
             if expected is None or is_cut or not run.is_complete(expected):
                 complete_since = None
-            elif complete_since is None or complete_run != run:
-                complete_since, complete_run = wait.elapsed, run
+                has_stopped = wait.elapsed - unchanged_since > run.max_unchanged_seconds
+                if has_stopped or progress.proposed_change.state != _OPEN_STATE:
+                    return progress
+            elif complete_since is None:
+                complete_since = wait.elapsed
             elif wait.elapsed - complete_since >= _CONFIRM_SECONDS:
                 return replace(progress, finished=True)
-
-            has_stopped = activity.is_too_old(run, wait.elapsed) or progress.proposed_change.state != _OPEN_STATE
-            if has_stopped and complete_since is None:
-                return progress
             await wait.report(_describe(edges(data, "CoreValidator"), run))
         if not await wait.pause(wait.poll_seconds if complete_since is None else _CONFIRM_SECONDS):
             return progress
@@ -699,14 +686,8 @@ async def _read_generator_errors(
     for task in sorted(map(CheckTask.from_node, edges(data, "InfrahubTask")), key=lambda task: task.created_at):
         if task.generator_instance and (check_id := repeated.get(task.generator_instance)):
             last_tasks[check_id] = task
-    if not last_tasks:
-        return {}
     outcomes = await read_outcomes(wait, client, {task.id: task.state for task in last_tasks.values()})
-    return {
-        check_id: outcomes[task.id].errors[-1]
-        for check_id, task in last_tasks.items()
-        if task.id in outcomes and outcomes[task.id].errors
-    }
+    return {check_id: errors[-1] for check_id, task in last_tasks.items() if (errors := outcomes[task.id].errors)}
 
 
 async def read_result(wait: Wait, client: InfrahubClient, progress: ChecksProgress) -> dict[str, Any] | None:
@@ -726,9 +707,7 @@ async def read_result(wait: Wait, client: InfrahubClient, progress: ChecksProgre
 
     unexplained = {validator["id"] for validator in failing if not validator["failed"]["count"]}
     failed_tasks = progress.run.failed + await _failed_single_checks(wait, client, progress, unexplained)
-    outcomes = {}
-    if failed_tasks:
-        outcomes = await read_outcomes(wait, client, {task.id: task.state for task in failed_tasks[:_MAX_FAILED_TASKS]})
+    outcomes = await read_outcomes(wait, client, {task.id: task.state for task in failed_tasks[:_MAX_FAILED_TASKS]})
 
     return {
         "result": _judge(validators, progress.run) if progress.finished else None,
@@ -756,7 +735,7 @@ async def read_result(wait: Wait, client: InfrahubClient, progress: ChecksProgre
                 "workflow": task.workflow,
                 "state": task.state,
                 "validator": names.get(task.validator_id or ""),
-                "message": outcomes[task.id].message if task.id in outcomes else None,
+                "message": outcomes[task.id].message,
             }
             for task in failed_tasks[:_MAX_FAILED_TASKS]
         ],

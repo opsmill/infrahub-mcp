@@ -26,7 +26,7 @@ async def _create_tag(client: Client) -> tuple[str, str]:
 
 async def _peers(client: InfrahubClient, widget: dict[str, Any]) -> tuple[str | None, set[str]]:
     """Return the peer of ``main_tag`` and the peers of ``tags``, as Infrahub stores them."""
-    node = await client.get(
+    node: Any = await client.get(
         kind=WIDGET_KIND, id=widget["id"], branch=widget["branch"], include=["tags"], populate_store=False
     )
     return node.main_tag.id, set(node.tags.peer_ids)
@@ -69,5 +69,5 @@ async def test_unknown_peer_leaves_the_node_unchanged(
             "node_upsert", {"kind": WIDGET_KIND, "id": widget["id"], "data": {"color": "blue", "tags": [blue, missing]}}
         )
 
-    node = await infrahub_client.get(kind=WIDGET_KIND, id=widget["id"], branch=widget["branch"])
+    node: Any = await infrahub_client.get(kind=WIDGET_KIND, id=widget["id"], branch=widget["branch"])
     assert node.color.value == "red"

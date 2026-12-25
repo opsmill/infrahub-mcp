@@ -173,7 +173,12 @@ class Task:
     proposed_change: str = _PC
     branch: str = _BRANCH
     has_started: bool = True
+    start_delay: float = 0
     duration: float = 0
+
+    @property
+    def started(self) -> float:
+        return self.created + self.start_delay
 
     @property
     def id(self) -> str:
@@ -206,9 +211,11 @@ class Task:
             "workflow": self.workflow,
             "state": self.state,
             "branch": self.branch,
-            "created_at": (created_at := (_START + timedelta(seconds=self.created)).isoformat()),
-            "start_time": created_at if self.has_started and self.state not in _WAITING_STATES else None,
-            "updated_at": (_START + timedelta(seconds=self.created + self.duration)).isoformat(),
+            "created_at": (_START + timedelta(seconds=self.created)).isoformat(),
+            "start_time": (_START + timedelta(seconds=self.started)).isoformat()
+            if self.has_started and self.state not in _WAITING_STATES
+            else None,
+            "updated_at": (_START + timedelta(seconds=self.started + self.duration)).isoformat(),
             "parameters": {"model": model},
             "logs": _edges(
                 [
@@ -348,8 +355,8 @@ class FakeInfrahub:
             return _page(checks, limit)
 
         def tasks(_info: GraphQLResolveInfo, limit: int = 10, offset: int = 0, **filters: Any) -> dict[str, Any]:
-            newest_first = sorted(snapshot.tasks, key=lambda task: task.created, reverse=True)
-            found = [task.node() for task in newest_first if task.is_returned(filters)]
+            last_started_first = sorted(snapshot.tasks, key=lambda task: task.started, reverse=True)
+            found = [task.node() for task in last_started_first if task.is_returned(filters)]
             return _edges(found[offset : offset + limit])
 
         root = {
@@ -969,6 +976,24 @@ class TestRunOfMoreThan200Tasks:
         for number in range(100)
         for workflow, delay in _CHECKS_OF_ONE_REPOSITORY
     )
+
+    async def test_its_first_tasks_count_when_a_task_of_an_earlier_run_starts_after_them(
+        self, infrahub: FakeInfrahub
+    ) -> None:
+        """Infrahub sorts the tasks by start time, so that task is the last of the first 200."""
+        late = Task(_USER_CHECK_DEFINITION, pipeline_id="pipeline-0", created=-600, start_delay=600.5)
+        run = tuple(
+            replace(task, start_delay=1) if task.workflow == _RUN_GENERATORS else task
+            for task in _run({_SCHEMA_INTEGRITY: "CRASHED"})
+        )
+        started_later = sum(task.started > late.started for task in run)
+        definitions = tuple(
+            Task(_USER_CHECK_DEFINITION, created=20, title=f"Definition {number}")
+            for number in range(199 - started_later)
+        )
+        infrahub.shows(Snapshot((late, *run, *definitions), _PASSED_VALIDATORS))
+
+        assert (await _wait(infrahub))["result"] == "error"
 
     async def test_it_is_reported_with_the_start_of_the_run(self, infrahub: FakeInfrahub) -> None:
         infrahub.shows(Snapshot(_run() + self._repositories, _PASSED_VALIDATORS))
@@ -1825,10 +1850,21 @@ _FAILED_ARTIFACT = Task(
 )
 
 
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        _SINGLE_ARTIFACT_CHECK,
+        _SINGLE_GENERATOR_CHECK,
+        "git-repository-check-import-status",
+        "git-repository-check-merge-conflict",
+        "git-repository-run-user-check",
+    ],
+)
 async def test_a_validator_that_failed_without_a_failed_check_gives_the_reason_of_its_task(
-    infrahub: FakeInfrahub,
+    infrahub: FakeInfrahub, workflow: str
 ) -> None:
-    infrahub.shows(Snapshot((*_run(), _FAILED_ARTIFACT), (*_PASSED_VALIDATORS, _ARTIFACT_VALIDATOR)))
+    task = replace(_FAILED_ARTIFACT, workflow=workflow)
+    infrahub.shows(Snapshot((*_run(), task), (*_PASSED_VALIDATORS, _ARTIFACT_VALIDATOR)))
 
     result = await _wait(infrahub)
 
@@ -1836,9 +1872,9 @@ async def test_a_validator_that_failed_without_a_failed_check_gives_the_reason_o
     assert result["failures"] == []
     assert result["failed_tasks"] == [
         {
-            "task_id": _FAILED_ARTIFACT.id,
+            "task_id": task.id,
             "title": "Create artifact for alpha",
-            "workflow": _FAILED_ARTIFACT.workflow,
+            "workflow": workflow,
             "state": "FAILED",
             "validator": "Artifact Validator: widget-config",
             "message": "The Transform raised KeyError",

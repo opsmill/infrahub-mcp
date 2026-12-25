@@ -147,19 +147,22 @@ def _outcome(lines: list[dict[str, Any]], state: str) -> TaskOutcome:
 async def read_outcomes(wait: Wait, client: InfrahubClient, states: dict[str, str]) -> dict[str, TaskOutcome]:
     """Read the logs of finished tasks, once Infrahub has stored their last line.
 
-    ``states`` maps the ID of each task to its final state. Infrahub does not store a last
-    line for a task that completed without a message, so the outcome is returned without a
-    message after a few reads.
+    ``states`` maps the ID of each task to its final state, and every task gets an outcome.
+    Infrahub does not store a last line for a task that completed without a message, so the
+    outcome is returned without a message after a few reads.
     """
-    outcomes: dict[str, TaskOutcome] = {}
+    outcomes = {task_id: TaskOutcome(message=None, errors=[]) for task_id in states}
+    if not states:
+        return outcomes
     variables = {"ids": list(states), "limit": len(states), "log_limit": MAX_LOG_LINES}
     for read in range(_LOG_READS):
         data = await wait.query(client, _TASK_LOGS_QUERY, variables)
         if data is not None:
-            outcomes = {
+            read_now = {
                 node["id"]: _outcome(edges(node, "logs"), states[node["id"]]) for node in edges(data, "InfrahubTask")
             }
-            if all(outcome.message is not None for outcome in outcomes.values()):
+            outcomes |= read_now
+            if all(outcome.message is not None for outcome in read_now.values()):
                 break
         if read == _LOG_READS - 1 or not await wait.pause(_LOG_DELAY_SECONDS):
             break

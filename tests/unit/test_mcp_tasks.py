@@ -30,6 +30,7 @@ from infrahub_sdk.exceptions import (
     RateLimitError,
     ServerNotReachableError,
     ServerNotResponsiveError,
+    URLNotFoundError,
 )
 from mcp import MCPError
 from starlette.middleware import Middleware
@@ -61,8 +62,22 @@ _UNUSABLE_ANSWERS = [
     KeyError("data"),
     RateLimitError(url=f"{_ADDRESS}/graphql", attempts=1),
     httpx.ReadError("connection lost"),
+    URLNotFoundError(url=f"{_ADDRESS}/graphql/main"),
 ]
 _OUTAGE_ERRORS = [*_CONNECTION_ERRORS, *_UNUSABLE_ANSWERS]
+
+
+def _status_error(status: int) -> httpx.HTTPStatusError:
+    response = httpx.Response(status, request=httpx.Request("POST", f"{_ADDRESS}/api/auth/refresh"))
+    return httpx.HTTPStatusError(f"status {status}", request=response.request, response=response)
+
+
+def _login_error(status: int) -> AuthenticationError:
+    """Return the error of the SDK when Infrahub does not renew a login that has expired."""
+    error = AuthenticationError("Expired Signature")
+    error.__cause__ = _status_error(status)
+    return error
+
 
 Tool = Callable[..., Awaitable[Any]]
 Connect = Callable[[dict[str, str]], Client]
@@ -688,12 +703,44 @@ class _SilentInfrahub:
 
 
 class TestWaitQuery:
-    @pytest.mark.parametrize("error", _OUTAGE_ERRORS, ids=lambda error: type(error).__name__)
+    @pytest.mark.parametrize(
+        "error", [*_OUTAGE_ERRORS, _login_error(503), _status_error(503)], ids=lambda error: type(error).__name__
+    )
     async def test_outage_after_a_first_answer_does_not_end_the_wait(self, error: Exception) -> None:
         wait = _wait_in_request(make_app_context())
         client = _infrahub({"read": 1}, error, {"read": 2})
 
         assert [await wait.query(client, "{ read }", {}) for _ in range(3)] == [{"read": 1}, None, {"read": 2}]
+
+    @pytest.mark.parametrize("error", [_login_error(401), _login_error(403), _status_error(401)], ids=repr)
+    async def test_refused_login_ends_the_wait(self, error: Exception) -> None:
+        wait = _wait_in_request(make_app_context())
+        client = _infrahub({"read": 1}, error)
+        await wait.query(client, "{ read }", {})
+
+        with pytest.raises(type(error)):
+            await wait.query(client, "{ read }", {})
+
+    @pytest.mark.parametrize("answered_before", [True, False])
+    async def test_query_without_an_answer_ends_with_the_wait(
+        self, monkeypatch: pytest.MonkeyPatch, *, answered_before: bool
+    ) -> None:
+        """A client gives up on a request after 60 seconds, and the SDK waits that long for an answer."""
+        monkeypatch.setattr(mcp_tasks, "REQUEST_WAIT_SECONDS", 0.0)
+        monkeypatch.setattr(mcp_tasks, "_LAST_ANSWER_SECONDS", 0.05)
+        wait = _wait_in_request(make_app_context())
+        infrahub = _SilentInfrahub()
+        if answered_before:
+            await wait.query(_infrahub({"read": 1}), "{ read }", {})
+
+        async with asyncio.timeout(5):
+            if answered_before:
+                assert await wait.query(infrahub.client, "{ read }", {}) is None
+            else:
+                with pytest.raises(ServerNotResponsiveError):
+                    await wait.query(infrahub.client, "{ read }", {})
+
+        assert infrahub.dropped
 
     @pytest.mark.parametrize("error", _CONNECTION_ERRORS, ids=lambda error: type(error).__name__)
     async def test_connection_error_is_raised_when_infrahub_has_never_answered(self, error: Exception) -> None:

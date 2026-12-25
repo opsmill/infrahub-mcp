@@ -23,7 +23,7 @@ async def get_session_info(ctx: Context) -> dict[str, Any]:
     selected with ``reset_session_branch(branch=...)`` can be any existing writable branch.
     Until the first write or an explicit selection, ``session_branch`` is ``None``. The
     read tools target the default branch unless you pass ``branch``, except
-    ``get_branch_diff``, which uses the session branch.
+    ``get_generators`` and ``get_branch_diff``, which use the session branch.
 
     Typical uses:
 

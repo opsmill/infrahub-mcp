@@ -9,21 +9,30 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+from contextlib import asynccontextmanager
 from operator import itemgetter
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from graphql import build_schema, graphql_sync
 from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError, ServerNotResponsiveError
 
 from infrahub_mcp import infrahub_tasks, mcp_tasks
 from infrahub_mcp.config import ServerConfig
+from infrahub_mcp.mcp_tasks import InfrahubTasksExtension
 from infrahub_mcp.session_branch import resolve_session_branch
 from infrahub_mcp.tools.long_running import get_branch_diff
+from infrahub_mcp.tools.long_running import mcp as long_running_mcp
 from tests.unit.conftest import make_app_context
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
+    from infrahub_mcp.context import AppContext
 
 _SCHEMA = build_schema("""
 type Query {
@@ -312,6 +321,26 @@ class TestBranch:
 
 
 class TestPages:
+    @pytest.mark.parametrize("page", [{"limit": 0}, {"limit": 201}, {"offset": -1}], ids=str)
+    async def test_impossible_page_is_refused(self, page: dict[str, int]) -> None:
+        """Only a call through an MCP client checks the input schema of the tool."""
+        client = FakeInfrahub([_node("a")])
+        config = ServerConfig(auth_mode="none")
+
+        @asynccontextmanager
+        async def lifespan(_server: FastMCP) -> AsyncGenerator[AppContext]:
+            yield make_app_context(client=client, config=config)
+
+        server = FastMCP("test", lifespan=lifespan)
+        server.add_extension(InfrahubTasksExtension(config))
+        server.mount(long_running_mcp)
+
+        async with Client(server) as mcp_client:
+            with pytest.raises(ToolError, match=r"limit|offset"):
+                await mcp_client.call_tool("get_branch_diff", {"branch": _BRANCH, **page})
+
+        assert client.updates == []
+
     @pytest.mark.parametrize(
         ("count", "limit", "page_sizes"),
         [(7, 3, [3, 3, 1]), (6, 3, [3, 3]), (3, 3, [3]), (3, 1, [1, 1, 1])],
@@ -593,6 +622,22 @@ class TestRefresh:
 
 
 class TestInfrahubDoesNotAnswer:
+    @pytest.mark.parametrize("refresh", [True, False])
+    async def test_diff_that_is_not_returned_in_time_is_not_finished(
+        self, monkeypatch: pytest.MonkeyPatch, *, refresh: bool
+    ) -> None:
+        """Infrahub does not answer while it computes the diff of the same branch for another caller."""
+        monkeypatch.setattr(mcp_tasks, "REQUEST_WAIT_SECONDS", 0.0)
+        monkeypatch.setattr(mcp_tasks, "_LAST_ANSWER_SECONDS", 0.05)
+        client = SilentInfrahub("DiffTree")
+
+        async with asyncio.timeout(5):
+            result = await get_branch_diff(ctx=_ctx(client), branch=_BRANCH, refresh=refresh)
+
+        assert result["finished"] is False
+        assert "another caller" in result["message"]
+        assert client.dropped
+
     @pytest.mark.parametrize(
         ("unanswered", "refresh"),
         [

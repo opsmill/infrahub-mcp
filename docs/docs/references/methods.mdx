@@ -103,7 +103,7 @@ Find nodes by part of a value. The query is matched as a substring against every
 - idempotent
 - no destroy
 
-Return the current MCP session state: the active session branch, if any, and the address of the Infrahub instance. The server creates the session branch on the first call to `node_upsert`, `node_delete`, `mutate_graphql` or `run_generator`, and names it after `INFRAHUB_MCP_BRANCH_PATTERN`, `mcp/session-YYYYMMDD-<hex>` by default. You can also select a branch with `reset_session_branch(branch=...)`. Until then, `session_branch` is `null`. The read tools read the default branch unless you pass `branch`. The exception is `get_branch_diff`, which compares the session branch with the default branch, and needs `branch` when there is no session branch.
+Return the current MCP session state: the active session branch, if any, and the address of the Infrahub instance. The server creates the session branch on the first call to `node_upsert`, `node_delete`, `mutate_graphql` or `run_generator`, and names it after `INFRAHUB_MCP_BRANCH_PATTERN`, `mcp/session-YYYYMMDD-<hex>` by default. You can also select a branch with `reset_session_branch(branch=...)`. Until then, `session_branch` is `null`. The read tools read the default branch unless you pass `branch`. There are two exceptions: `get_generators` reads the session branch when there is one, and `get_branch_diff` compares the session branch with the default branch, and needs `branch` when there is no session branch.
 
 The response contains `session_branch` (string or `null`), `has_session_branch` (boolean) and `infrahub_address`, which is `unknown` when `INFRAHUB_ADDRESS` is not set.
 
@@ -178,7 +178,7 @@ Find nodes of the given kinds reachable from a source node — impact and depend
 
 ## Diffs, tasks and checks
 
-Infrahub computes a diff, runs a Generator and runs the checks of a proposed change in the background, which can take from a few seconds to many minutes. The three tools in this section wait for that work and return its result. How long one call waits depends on the client:
+Infrahub computes a diff, runs a Generator and runs the checks of a proposed change in the background, which can take from a few seconds to many minutes. `get_branch_diff`, `wait_for_task` and `wait_for_proposed_change_checks` wait for that work and return its result. How long one call waits depends on the client:
 
 - **A client that supports [MCP tasks](https://modelcontextprotocol.io/extensions/tasks/overview)** receives a task as soon as it calls the tool, and the result when Infrahub has finished. The tool waits up to [`INFRAHUB_MCP_TASK_TIMEOUT`](./configuration.mdx#mcp-tasks) seconds, one hour by default.
 - **Any other client** waits for the answer to its call. The tool waits up to 50 seconds.
@@ -549,7 +549,7 @@ Requires Infrahub 1.2.0 or later, and 1.3.0 or later to wait for the result with
 - No Generator has this name or ID on the session branch, or several Generators have this name. The Generator does not run.
 - The group of targets of the Generator is empty on the session branch. The Generator does not run.
 - A node in `target_node_ids` is not a member of the group of targets. The Generator does not run, for the other nodes either.
-- Infrahub did not return the ID of the task, so the Generator may have started. The error contains the GraphQL query that finds its task. Send that query before you run the Generator again.
+- Infrahub did not return the ID of the task, so the Generator may have started. The error contains the GraphQL query that finds its task, also when the task still waits for a worker. Send that query before you run the Generator again.
 
 <!-- vale off -->
 ### reset_session_branch

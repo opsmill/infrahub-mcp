@@ -31,9 +31,10 @@ write_mcp: FastMCP = FastMCP(name="Infrahub Generator Runs")
 
 _FIND_HINT = "List the generators with get_generators()."
 
+# The caller gives ``$ids``, ``$name`` or neither: GraphQL drops an argument whose variable has no value.
 _CATALOG_QUERY = """
-query Generators({variables}$limit: Int, $offset: Int) {{
-  CoreGeneratorDefinition({arguments}) {{
+query Generators($ids: [ID], $name: String, $limit: Int, $offset: Int) {{
+  CoreGeneratorDefinition(ids: $ids, name__value: $name{page}) {{
     count
     edges {{ node {{
       id
@@ -46,33 +47,31 @@ query Generators({variables}$limit: Int, $offset: Int) {{
   }}
 }}
 """
-_LIST_QUERY = _CATALOG_QUERY.format(
-    variables="", arguments="limit: $limit, offset: $offset", members="members { count }"
+_LIST_QUERY = _CATALOG_QUERY.format(page=", limit: $limit, offset: $offset", members="members { count }")
+_TARGETS_QUERY = _CATALOG_QUERY.format(
+    page="",
+    members="members(limit: $limit, offset: $offset) { count edges { node { id display_label __typename } } }",
 )
-_TARGETS = "members(limit: $limit, offset: $offset) { count edges { node { id display_label __typename } } }"
-_TARGETS_BY_ID = _CATALOG_QUERY.format(variables="$ids: [ID], ", arguments="ids: $ids", members=_TARGETS)
-_TARGETS_BY_NAME = _CATALOG_QUERY.format(variables="$name: String, ", arguments="name__value: $name", members=_TARGETS)
 
 # ``selected`` counts the requested nodes that belong to the group: Infrahub ignores the others.
 _DEFINITION_QUERY = """
-query GeneratorDefinition(${variable}: {type}, $nodes: [ID!], $limit: Int, $with_nodes: Boolean!) {{
-  CoreGeneratorDefinition({filter}: ${variable}) {{
-    edges {{ node {{
+query GeneratorDefinition($ids: [ID], $name: String, $nodes: [ID!], $limit: Int, $with_nodes: Boolean!) {
+  CoreGeneratorDefinition(ids: $ids, name__value: $name) {
+    edges { node {
       id
-      name {{ value }}
-      targets {{ node {{
+      name { value }
+      targets { node {
         id
         display_label
-        members {{ count }}
-        selected: members(ids: $nodes, limit: $limit) @include(if: $with_nodes) {{ edges {{ node {{ id }} }} }}
-      }} }}
-    }} }}
-  }}
-}}
+        members { count }
+        selected: members(ids: $nodes, limit: $limit) @include(if: $with_nodes) { edges { node { id } } }
+      } }
+    } }
+  }
+}
 """
-_QUERY_BY_ID = _DEFINITION_QUERY.format(variable="ids", type="[ID]", filter="ids")
-_QUERY_BY_NAME = _DEFINITION_QUERY.format(variable="name", type="String", filter="name__value")
 
+# Without ``$nodes``, the generator runs for all its targets.
 _RUN_MUTATION = """
 mutation RunGenerator($id: String!, $nodes: [String!]) {
   CoreGeneratorDefinitionRun(data: { id: $id, nodes: $nodes }, wait_until_completion: false) {
@@ -81,14 +80,14 @@ mutation RunGenerator($id: String!, $nodes: [String!]) {
   }
 }
 """
-_RUN_ALL_MUTATION = """
-mutation RunGenerator($id: String!) {
-  CoreGeneratorDefinitionRun(data: { id: $id }, wait_until_completion: false) {
-    ok
-    task { id }
-  }
-}
-"""
+
+# Infrahub adds the ID of the generator to a task only when a worker starts it.
+_FIND_RUN_QUERY = (
+    'query {{ started: InfrahubTask(related_node__ids: ["{generator_id}"], limit: 5) '
+    "{{ edges {{ node {{ id state branch created_at }} }} }} "
+    'waiting: InfrahubTask(workflow: ["request-generator-definition-run"], state: [SCHEDULED, PENDING, RUNNING], '
+    "limit: 10) {{ edges {{ node {{ id state created_at parameters }} }} }} }}"
+)
 
 _MAX_PAGE = 200
 
@@ -103,11 +102,9 @@ _ANSWER_LOST_ERRORS = (
 )
 
 
-def _by_id_or_name(generator: str, by_id: str, by_name: str) -> tuple[str, dict[str, Any]]:
-    """Return the query that finds ``generator``, and its variables."""
-    if is_valid_uuid(generator):
-        return by_id, {"ids": [generator]}
-    return by_name, {"name": generator}
+def _selector(generator: str) -> dict[str, Any]:
+    """Return the query variable that selects ``generator``, which is an ID or a name."""
+    return {"ids": [generator]} if is_valid_uuid(generator) else {"name": generator}
 
 
 async def _only_definition(ctx: Context, data: dict[str, Any], generator: str, branch: str) -> dict[str, Any]:
@@ -191,11 +188,10 @@ async def get_generators(
     """
     client = get_client(ctx)
     branch = branch or get_session_branch(ctx) or await get_default_branch(ctx)
-    query = _LIST_QUERY
-    variables: dict[str, Any] = {}
+    query = _LIST_QUERY if generator is None else _TARGETS_QUERY
+    variables: dict[str, Any] = {"limit": limit, "offset": offset}
     if generator is not None:
-        query, variables = _by_id_or_name(generator, _TARGETS_BY_ID, _TARGETS_BY_NAME)
-    variables |= {"limit": limit, "offset": offset}
+        variables |= _selector(generator)
     try:
         data = await client.execute_graphql(query=query, variables=variables, branch_name=branch)
     except URLNotFoundError:
@@ -221,9 +217,9 @@ async def _find_definition(
     ctx: Context, client: InfrahubClient, generator: str, node_ids: list[str] | None, branch: str
 ) -> dict[str, Any]:
     """Return the generator definition with this ID or name on ``branch``."""
-    query, variables = _by_id_or_name(generator, _QUERY_BY_ID, _QUERY_BY_NAME)
+    variables = _selector(generator)
     variables |= {"nodes": node_ids or [], "limit": len(node_ids or []), "with_nodes": node_ids is not None}
-    data = await client.execute_graphql(query=query, variables=variables, branch_name=branch)
+    data = await client.execute_graphql(query=_DEFINITION_QUERY, variables=variables, branch_name=branch)
     return await _only_definition(ctx, data, generator, branch)
 
 
@@ -322,9 +318,7 @@ async def run_generator(
     if node_ids is not None:
         variables["nodes"] = node_ids
     try:
-        data = await client.execute_graphql(
-            query=_RUN_ALL_MUTATION if node_ids is None else _RUN_MUTATION, variables=variables, branch_name=branch
-        )
+        data = await client.execute_graphql(query=_RUN_MUTATION, variables=variables, branch_name=branch)
         task_id = data["CoreGeneratorDefinitionRun"]["task"]["id"]
     except GraphQLError as exc:
         await recover_after_write_error(ctx, exc)
@@ -334,9 +328,11 @@ async def run_generator(
             ctx,
             f"Infrahub did not return the ID of the task, so the generator {name!r} may have started "
             f"({type(exc).__name__}).",
-            "Do not run it again yet. Look for its task with query_graphql: "
-            f'query {{ InfrahubTask(related_node__ids: ["{definition["id"]}"], limit: 5) '
-            "{ edges { node { id state branch created_at } } } }",
+            "Do not run it again yet: its task may still wait for a worker. The query below returns the tasks of this "
+            "generator that have started, and those of every generator that have not: compare the generator ID and the "
+            "branch in their `parameters`. When no task matches, send the query again after one minute, and run the "
+            "generator again only if there is still none. "
+            f"Send it with query_graphql: {_FIND_RUN_QUERY.format(generator_id=definition['id'])}",
         )
 
     return {

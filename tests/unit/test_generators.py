@@ -48,7 +48,7 @@ type Query {
   CoreGeneratorDefinition(
     ids: [ID], name__value: String, limit: Int, offset: Int
   ): PaginatedCoreGeneratorDefinition!
-  InfrahubTask(related_node__ids: [String], limit: Int): Tasks!
+  InfrahubTask(related_node__ids: [String], workflow: [String], state: [StateType], limit: Int): Tasks!
 }
 type Mutation {
   CoreGeneratorDefinitionRun(
@@ -88,7 +88,8 @@ type TaskInfo { id: String }
 
 type Tasks { edges: [TaskNodes!]! }
 type TaskNodes { node: TaskNode }
-type TaskNode { id: String! state: String branch: String created_at: String! }
+type TaskNode { id: String! state: StateType branch: String created_at: String! parameters: GenericScalar }
+enum StateType { SCHEDULED PENDING RUNNING COMPLETED FAILED CANCELLED CRASHED PAUSED CANCELLING }
 """)
 
 _FABRIC_ID = "18f477d5-bcbf-5a00-35ca-c51dc732138c"
@@ -112,6 +113,7 @@ class FakeInfrahub:
         self._run_error = run_error
         self._returns_task = returns_task
         self.branches_read: list[str | None] = []
+        self.worker_is_free = True
 
     async def execute_graphql(
         self, query: str, variables: dict[str, Any] | None = None, branch_name: str | None = None
@@ -151,11 +153,33 @@ class FakeInfrahub:
             raise self._run_error
         return {"ok": True, "task": {"id": f"task-{len(self.runs)}"} if self._returns_task else None}
 
-    def _tasks(self, _info: Any, related_node__ids: list[str], limit: int) -> dict[str, Any]:
+    def _tasks(
+        self,
+        _info: Any,
+        limit: int,
+        related_node__ids: list[str] | None = None,
+        workflow: list[str] | None = None,
+        state: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Return the runs as Infrahub does: a run has no related node and no branch until a worker starts it."""
+        run_state = "RUNNING" if self.worker_is_free else "SCHEDULED"
         tasks = [
-            {"id": f"task-{number}", "state": "RUNNING", "branch": run["branch"], "created_at": "2026-01-01T00:00:00Z"}
+            {
+                "id": f"task-{number}",
+                "state": run_state,
+                "branch": run["branch"] if self.worker_is_free else None,
+                "created_at": "2026-01-01T00:00:00Z",
+                "parameters": {
+                    "model": {
+                        "generator_definition": {"definition_id": run["data"]["id"]},
+                        "branch": run["branch"],
+                    }
+                },
+            }
             for number, run in enumerate(self.runs, start=1)
-            if run["data"]["id"] in related_node__ids
+            if (related_node__ids is None or (self.worker_is_free and run["data"]["id"] in related_node__ids))
+            and (workflow is None or "request-generator-definition-run" in workflow)
+            and (state is None or run_state in state)
         ]
         return {"edges": [{"node": task} for task in tasks[:limit]]}
 
@@ -336,8 +360,17 @@ async def test_lost_answer_leads_to_the_run_that_may_have_started(error: Excepti
     assert "run_generator" not in message
     assert len(client.runs) == 1
 
-    found = await query_graphql(ctx=ctx, query=message.partition("query_graphql: ")[2])
-    assert [edge["node"]["id"] for edge in found["InfrahubTask"]["edges"]] == ["task-1"]
+    query = message.partition("query_graphql: ")[2]
+    found = await query_graphql(ctx=ctx, query=query)
+    assert [edge["node"]["id"] for edge in found["started"]["edges"]] == ["task-1"]
+
+    client.worker_is_free = False
+    found = await query_graphql(ctx=ctx, query=query)
+    assert found["started"]["edges"] == []
+    (waiting,) = [edge["node"] for edge in found["waiting"]["edges"]]
+    assert waiting["id"] == "task-1"
+    assert waiting["parameters"]["model"]["generator_definition"]["definition_id"] == _FABRIC_ID
+    assert waiting["parameters"]["model"]["branch"] == get_session_branch(ctx)
 
 
 async def test_missing_task_leads_to_the_run_that_may_have_started() -> None:
@@ -448,8 +481,8 @@ async def test_impossible_page_is_refused(page: dict[str, int]) -> None:
     """A page without a generator would announce more generators for ever."""
     client = FakeInfrahub(_definition())
 
-    async with _mcp_client(_ctx(client)) as mcp_client:
-        with pytest.raises(ToolError):
+    async with _mcp_client(client) as mcp_client:
+        with pytest.raises(ToolError, match=r"limit|offset"):
             await mcp_client.call_tool("get_generators", page)
 
     assert client.branches_read == []

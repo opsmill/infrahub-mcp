@@ -17,7 +17,7 @@ from pydantic import Field
 from infrahub_mcp.branch_diff import DiffNotReadError, read_page, update_diff
 from infrahub_mcp.connection import get_config
 from infrahub_mcp.errors import raise_tool_error
-from infrahub_mcp.infrahub_tasks import FAILED_STATES, RUNNING, follow_task, read_outcomes
+from infrahub_mcp.infrahub_tasks import FAILED_STATES, follow_task, read_outcomes
 from infrahub_mcp.mcp_tasks import RUNS_AS_TASK, Wait, infrahub_client
 from infrahub_mcp.proposed_change_checks import (
     ChecksProgress,
@@ -86,17 +86,14 @@ async def wait_for_task(
         if not task.is_final:
             result["message"] = "The task has not ended. Call wait_for_task again with the same task_id."
             return result
-        outcome = (await read_outcomes(wait, client, {task.id: task.state})).get(task.id)
-        result["message"] = outcome.message if outcome is not None else None
-        result["errors"] = outcome.errors if outcome is not None else []
-        return result
+        outcome = (await read_outcomes(wait, client, {task.id: task.state}))[task.id]
+        return result | {"message": outcome.message, "errors": outcome.errors}
 
 
 def _active_message(run: ChecksRun) -> str:
-    # Until a task runs, its title is a random name.
-    running = [f"{task.title} ({task.id})" for task in run.active if task.state == RUNNING]
-    if running:
-        return f"Checks are still running: {', '.join(running[:_MAX_NAMED_TASKS])}. {_CALL_AGAIN}"
+    if run.running:
+        names = ", ".join(f"{task.title} ({task.id})" for task in run.running[:_MAX_NAMED_TASKS])
+        return f"Checks are still running: {names}. {_CALL_AGAIN}"
     return (
         f"The checks are waiting for an Infrahub worker. {_CALL_AGAIN} If the answer stays the same for more "
         "than 30 minutes, ask the user to check that Infrahub's workers run and to view the waiting tasks in "
@@ -249,11 +246,10 @@ async def _refresh_diff(ctx: Context, wait: Wait, client: InfrahubClient, branch
     if task is None:
         return None
     if task.state in FAILED_STATES:
-        outcome = (await read_outcomes(wait, client, {task.id: task.state})).get(task.id)
-        reason = outcome.message if outcome is not None else None
+        outcome = (await read_outcomes(wait, client, {task.id: task.state}))[task.id]
         await raise_tool_error(
             ctx,
-            f"Infrahub could not compute the diff of branch {branch!r}: {reason or task.state}",
+            f"Infrahub could not compute the diff of branch {branch!r}: {outcome.message or task.state}",
             "Call the tool with refresh=false to read the last diff that Infrahub computed.",
         )
     return None if task.is_final else task.id

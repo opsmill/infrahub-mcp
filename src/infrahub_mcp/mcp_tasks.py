@@ -28,13 +28,15 @@ from fastmcp.server.dependencies import get_http_headers
 from fastmcp.utilities.tasks import TaskConfig
 from fastmcp_tasks import TasksExtension
 from fastmcp_tasks.models import CreateTaskResult
-from httpx import TransportError
+from httpx import HTTPStatusError, TransportError
 from infrahub_sdk.exceptions import (
+    AuthenticationError,
     GraphQLError,
     JsonDecodeError,
     RateLimitError,
     ServerNotReachableError,
     ServerNotResponsiveError,
+    URLNotFoundError,
 )
 from mcp import MCPError
 from mcp_types import INVALID_PARAMS
@@ -56,6 +58,8 @@ if TYPE_CHECKING:
 
 # Many MCP clients give up on a request after 60 seconds.
 REQUEST_WAIT_SECONDS = 50.0
+# Time after the end of a wait to read a result that is ready. The sum must stay below 60 seconds.
+_LAST_ANSWER_SECONDS = 5.0
 RESULT_RETENTION = timedelta(hours=1)
 # A task that waits for Infrahub uses almost no CPU but holds a slot until it ends.
 _TASK_SLOTS = 200
@@ -64,6 +68,7 @@ _MAX_TASK_OWNERS = 10_000
 # An Infrahub upgrade or restart must not end a wait that has already started.
 _MAX_OUTAGE_SECONDS = 120.0
 # KeyError: the SDK reads ``data`` from any JSON body, including a proxy's error page.
+# URLNotFoundError: some proxies answer 404 while no Infrahub server is behind them.
 _OUTAGE_ERRORS = (
     JsonDecodeError,
     KeyError,
@@ -71,6 +76,7 @@ _OUTAGE_ERRORS = (
     ServerNotReachableError,
     ServerNotResponsiveError,
     TransportError,
+    URLNotFoundError,
 )
 
 # Many tool calls can wait at the same time, so a long wait reads less often.
@@ -171,8 +177,6 @@ async def infrahub_client(ctx: Context) -> AsyncGenerator[InfrahubClient]:
     with passthrough_credentials(header_value):
         try:
             yield get_client(ctx)
-        except ToolError:
-            raise
         except Exception as exc:
             if (found := connection_error_message(exc)) is None:
                 raise
@@ -183,6 +187,12 @@ def _is_server_error(exc: GraphQLError) -> bool:
     """Return whether every error of the answer is a failure of Infrahub, not of the request."""
     statuses = [(error.get("extensions") or {}).get("http_status") for error in exc.errors]
     return bool(statuses) and all(isinstance(status, int) and status >= _SERVER_ERROR for status in statuses)
+
+
+def _is_failed_login(exc: AuthenticationError | HTTPStatusError) -> bool:
+    """Return whether Infrahub could not renew an expired login, instead of refusing it."""
+    cause = exc.__cause__ if isinstance(exc, AuthenticationError) else exc
+    return isinstance(cause, HTTPStatusError) and cause.response.is_server_error
 
 
 def _raise_readable(exc: Exception) -> NoReturn:
@@ -234,9 +244,7 @@ class Wait:
         """Send ``message`` to the client, as progress or as the status message of the task."""
         await self._ctx.report_progress(progress=round(self.elapsed, 1), message=message)
 
-    async def query(
-        self, client: InfrahubClient, query: str, variables: dict[str, Any], branch: str | None = None
-    ) -> dict[str, Any] | None:
+    async def query(self, client: InfrahubClient, query: str, variables: dict[str, Any]) -> dict[str, Any] | None:
         """Run a query that is safe to send again, or return ``None`` while Infrahub is temporarily unavailable.
 
         The error is raised when Infrahub has never answered during this wait, or has not
@@ -244,11 +252,13 @@ class Wait:
         that already worked: Infrahub uses the status 500 for an invalid query too.
         """
         try:
-            data = await self._until_stopping(
-                client.execute_graphql(query=query, variables=variables, branch_name=branch)
-            )
+            data = await self._until_stopping(client.execute_graphql(query=query, variables=variables))
         except GraphQLError as exc:
             if query not in self._answered or not _is_server_error(exc) or self._outage_is_too_long():
+                raise
+            return None
+        except (AuthenticationError, HTTPStatusError) as exc:
+            if not _is_failed_login(exc) or self._outage_is_too_long():
                 raise
             return None
         except _OUTAGE_ERRORS as exc:
@@ -285,11 +295,14 @@ class Wait:
     async def _until_stopping[T](self, request: Coroutine[Any, Any, T]) -> T:
         answer = asyncio.ensure_future(request)
         stopping = asyncio.ensure_future(self._stopping.wait())
+        remaining = max(0.0, self._limit + _LAST_ANSWER_SECONDS - self.elapsed)
         try:
-            await asyncio.wait({answer, stopping}, return_when=asyncio.FIRST_COMPLETED)
-            if not answer.done():
+            await asyncio.wait({answer, stopping}, timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
+            if answer.done():
+                return answer.result()
+            if self._stopping.is_set():
                 raise ToolError(_STOPPING_MSG)
-            return answer.result()
+            raise ServerNotResponsiveError(url="", message="it did not answer before the end of the wait")
         finally:
             answer.cancel()
             stopping.cancel()
