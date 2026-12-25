@@ -99,6 +99,9 @@ class ServerConfig(BaseSettings):
             where ``branch_pattern`` mints a fresh branch per session and every one of
             them would otherwise leave a schema behind for the life of the process.
             Set to 0 to disable the bound.
+        task_timeout: Longest time in seconds that a tool call running as an MCP task
+            waits for Infrahub. Past it, the tool returns what it knows and the agent
+            can call it again. A finished result stays available for one more hour.
     """
 
     model_config = SettingsConfigDict(
@@ -143,6 +146,7 @@ class ServerConfig(BaseSettings):
     schema_cache_max_consecutive_failures: int = Field(default=10, ge=0)
     schema_cache_max_staleness_seconds: int = Field(default=900, ge=0)
     schema_cache_max_branches: int = Field(default=64, ge=0)
+    task_timeout: int = Field(default=3600, ge=60, le=86_400)
 
     @property
     def log_level_debug(self) -> bool:

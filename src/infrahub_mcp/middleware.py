@@ -16,7 +16,6 @@ import contextvars
 import logging
 import secrets
 import time
-from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, override
 
 import pydantic_core
@@ -49,12 +48,10 @@ from fastmcp.server.middleware.response_limiting import (
 )
 from fastmcp.server.middleware.timing import DetailedTimingMiddleware
 from fastmcp.tools.base import InputRequiredToolResult, ToolResult
-from httpx import ConnectError as HttpxConnectError
-from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError, ServerNotResponsiveError
 from mcp import MCPError
 
 from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token, get_user_from_token
-from infrahub_mcp.connection import MISSING_BASIC_MSG, MISSING_TOKEN_MSG
+from infrahub_mcp.connection import MISSING_BASIC_MSG, MISSING_TOKEN_MSG, connection_error_message
 from infrahub_mcp.constants import (
     AUTH_MODE_BASIC_PASSTHROUGH,
     AUTH_MODE_OIDC,
@@ -188,6 +185,9 @@ class ReadOnlyMiddleware(Middleware):
             "get_session_info",
             "find_paths",
             "find_reachable",
+            "wait_for_task",
+            "wait_for_proposed_change_checks",
+            "get_branch_diff",
         }
     )
 
@@ -350,34 +350,6 @@ class ToolResultErrorHandlingMiddleware(ErrorHandlingMiddleware):
 # ---------------------------------------------------------------------------
 
 
-def _connection_error_message(exc: BaseException) -> tuple[int, str] | None:
-    """Return the JSON-RPC code and actionable message for an Infrahub connection error."""
-    if isinstance(exc, ServerNotReachableError):
-        return -32002, f"Infrahub is unreachable at {exc.address}. Check that the instance is running."
-    if isinstance(exc, ServerNotResponsiveError):
-        return -32002, (
-            f"Infrahub is not responding: {str(exc).rstrip('.')}. "
-            "Check that the instance is running and not overloaded."
-        )
-    if isinstance(exc, AuthenticationError):
-        # The SDK raises AuthenticationError for both a 401 and a 403 response from Infrahub.
-        status_code = getattr(getattr(exc.__cause__, "response", None), "status_code", None)
-        if status_code == HTTPStatus.FORBIDDEN:
-            return -32001, (
-                f"Infrahub returned a 403 Forbidden error — {exc}. "
-                "Check that the account behind the credentials has permission for this operation."
-            )
-        return -32001, (
-            f"Infrahub returned a 401 Unauthorized error — {exc}. "
-            "Check your credentials (API token, username/password, or passthrough header)."
-        )
-    if isinstance(exc, (ConnectionError, HttpxConnectError)):
-        return -32002, (
-            f"Cannot connect to Infrahub: {exc}. Check that INFRAHUB_ADDRESS is correct and the instance is reachable."
-        )
-    return None
-
-
 class InfrahubConnectionMiddleware(Middleware):
     """Catch Infrahub SDK connection errors and return actionable messages.
 
@@ -416,7 +388,7 @@ class InfrahubConnectionMiddleware(Middleware):
             raise
         except Exception as exc:
             for original in (exc, exc.__cause__):
-                if original is not None and (found := _connection_error_message(original)) is not None:
+                if original is not None and (found := connection_error_message(original)) is not None:
                     break
             else:
                 raise

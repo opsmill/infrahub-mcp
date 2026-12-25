@@ -5,13 +5,9 @@ description = "MCP server to interact with Infrahub"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    # Security floor, not a direct import: fastmcp-slim only requires authlib>=1.6.11,
-    # which lets pip/uvx installs resolve releases affected by GHSA-6v38-4h7w-rj9h,
-    # GHSA-7vr2-2fgp-9w7p and GHSA-8m4g-j4wp-wgcg (fixed in 1.9.1).
-    "authlib>=1.9.1",
-    # 4.1.0 is the first release whose ErrorHandlingMiddleware re-raises an
-    # untransformed error as-is; ToolResultErrorHandlingMiddleware relies on it.
-    "fastmcp>=4.1.0",
+    # 4.2.11 restarts a task worker that stops unexpectedly; before it, the server kept
+    # accepting tasks that never ended. mcp_tasks.py also needs execution_ttl (4.2.0).
+    "fastmcp[tasks]>=4.2.11",
     "mcp>=2.0",
     "infrahub-sdk==1.25.0",
     "pydantic>=2.10,<3",

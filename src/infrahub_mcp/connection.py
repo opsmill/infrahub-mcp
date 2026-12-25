@@ -1,4 +1,4 @@
-"""Infrahub connection settings: address and credential resolution, client creation.
+"""Infrahub connection settings: address and credential resolution, client creation, connection errors.
 
 This module is the one place that reads the Infrahub connection variables
 (``INFRAHUB_ADDRESS``, ``INFRAHUB_API_TOKEN``, ``INFRAHUB_USERNAME``,
@@ -12,12 +12,15 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastmcp.exceptions import ToolError
+from httpx import ConnectError as HttpxConnectError
 from infrahub_sdk import Config
 from infrahub_sdk.client import InfrahubClient
+from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError, ServerNotResponsiveError
 
 from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token
 from infrahub_mcp.constants import AUTH_MODE_TOKEN_PASSTHROUGH, PASSTHROUGH_AUTH_MODES
@@ -261,3 +264,31 @@ def resolve_client(ctx: Context, client: InfrahubClient | None) -> InfrahubClien
 def get_config(ctx: Context) -> ServerConfig:
     """Return the server configuration for the current request."""
     return get_app_context(ctx).config
+
+
+def connection_error_message(exc: BaseException) -> tuple[int, str] | None:
+    """Return the JSON-RPC code and actionable message for an Infrahub connection error."""
+    if isinstance(exc, ServerNotReachableError):
+        return -32002, f"Infrahub is unreachable at {exc.address}. Check that the instance is running."
+    if isinstance(exc, ServerNotResponsiveError):
+        return -32002, (
+            f"Infrahub is not responding: {str(exc).rstrip('.')}. "
+            "Check that the instance is running and not overloaded."
+        )
+    if isinstance(exc, AuthenticationError):
+        # The SDK raises AuthenticationError for both a 401 and a 403 response from Infrahub.
+        status_code = getattr(getattr(exc.__cause__, "response", None), "status_code", None)
+        if status_code == HTTPStatus.FORBIDDEN:
+            return -32001, (
+                f"Infrahub returned a 403 Forbidden error — {exc}. "
+                "Check that the account behind the credentials has permission for this operation."
+            )
+        return -32001, (
+            f"Infrahub returned a 401 Unauthorized error — {exc}. "
+            "Check your credentials (API token, username/password, or passthrough header)."
+        )
+    if isinstance(exc, (ConnectionError, HttpxConnectError)):
+        return -32002, (
+            f"Cannot connect to Infrahub: {exc}. Check that INFRAHUB_ADDRESS is correct and the instance is reachable."
+        )
+    return None

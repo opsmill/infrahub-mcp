@@ -25,7 +25,7 @@ from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError
 
 from infrahub_mcp.auth import get_caller_identity, get_user_from_token
 from infrahub_mcp.connection import get_client
-from infrahub_mcp.context import AppContext, get_app_context
+from infrahub_mcp.context import AppContext, get_app_context, runs_as_task
 from infrahub_mcp.errors import raise_tool_error
 
 if TYPE_CHECKING:
@@ -176,8 +176,12 @@ def _session_key(ctx: Context) -> str:
     key for the server process. With stdio one process serves one client, so this
     is the client's session. Unauthenticated HTTP clients without a session id
     share this key.
+
+    A background task has no request. Clients start one only on the 2026-07-28
+    protocol, where the session id is always absent, so the key is the same as in
+    the request that started the task.
     """
-    if ctx.request_context is None:
+    if ctx.request_context is None and not runs_as_task(ctx):
         msg = "request_context must not be None"
         raise RuntimeError(msg)
     parts: list[str] = []

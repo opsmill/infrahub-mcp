@@ -18,6 +18,7 @@ from starlette.middleware import Middleware as StarletteMiddleware
 from infrahub_mcp.auth import (
     _passthrough_basic,
     _passthrough_token,
+    decode_basic,
     get_passthrough_basic,
     get_passthrough_token,
     set_passthrough_basic,
@@ -27,7 +28,6 @@ from infrahub_mcp.config import AuthMode, ServerConfig
 from infrahub_mcp.connection import get_client
 from infrahub_mcp.server import (
     _CredentialsPassthroughASGI,
-    _decode_basic,
     _OAuthDiscoveryInterceptASGI,
     get_asgi_middleware,
 )
@@ -562,7 +562,7 @@ class TestGetClientPassthrough:
 
 
 # ---------------------------------------------------------------------------
-# _decode_basic — Base64 credential parsing
+# decode_basic — Base64 credential parsing
 # ---------------------------------------------------------------------------
 
 
@@ -571,28 +571,28 @@ class TestDecodeBasic:
         import base64  # noqa: PLC0415
 
         encoded = base64.b64encode(b"alice:s3cret").decode("ascii")
-        assert _decode_basic(encoded) == ("alice", "s3cret")
+        assert decode_basic(encoded) == ("alice", "s3cret")
 
     def test_password_with_colons(self) -> None:
         import base64  # noqa: PLC0415
 
         encoded = base64.b64encode(b"admin:pass:with:colons").decode("ascii")
-        assert _decode_basic(encoded) == ("admin", "pass:with:colons")
+        assert decode_basic(encoded) == ("admin", "pass:with:colons")
 
     def test_empty_password(self) -> None:
         import base64  # noqa: PLC0415
 
         encoded = base64.b64encode(b"user:").decode("ascii")
-        assert _decode_basic(encoded) == ("user", "")
+        assert decode_basic(encoded) == ("user", "")
 
     def test_invalid_base64_returns_none(self) -> None:
-        assert _decode_basic("!!!not-base64!!!") is None
+        assert decode_basic("!!!not-base64!!!") is None
 
     def test_missing_colon_returns_none(self) -> None:
         import base64  # noqa: PLC0415
 
         encoded = base64.b64encode(b"nocolon").decode("ascii")
-        assert _decode_basic(encoded) is None
+        assert decode_basic(encoded) is None
 
     def test_empty_string_returns_none(self) -> None:
-        assert _decode_basic("") is None
+        assert decode_basic("") is None

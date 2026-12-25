@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import OrderedDict
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -24,23 +26,47 @@ class AppContext:  # pylint: disable=too-many-instance-attributes  # context agg
     ``client`` is the shared Infrahub client (``None`` in the passthrough modes),
     ``config`` the validated server configuration, and ``session_branches`` the
     state of each caller's session branch, owned by ``infrahub_mcp.session_branch``.
-    Other modules never read the attributes of ``session_branches``. The schema
-    cache fields hold process-wide branch snapshots and their per-branch locks.
+    Other modules never read the attributes of ``session_branches``. ``stopping`` is
+    set when the server shuts down, so that a tool call that waits for Infrahub ends.
+    The schema cache fields hold process-wide branch snapshots and their per-branch locks.
     """
 
     client: InfrahubClient | None
     config: ServerConfig
     session_branches: SessionBranches
+    stopping: asyncio.Event = field(default_factory=asyncio.Event)
     schema_cache: OrderedDict[str, CachedSchemaEntry] = field(default_factory=OrderedDict)
     schema_cache_cold_failures: dict[str, float] = field(default_factory=dict)
     _schema_cache_locks: KeyedLocks = field(default_factory=KeyedLocks)
     _schema_sdl_locks: KeyedLocks = field(default_factory=KeyedLocks)
 
 
+# Set by the lifespan before FastMCP starts the task worker, which copies the context.
+_server_app_context: ContextVar[AppContext | None] = ContextVar("_server_app_context", default=None)
+
+
+def publish_app_context(app_ctx: AppContext) -> None:
+    """Make ``app_ctx`` available to the tool calls that run as background tasks."""
+    _server_app_context.set(app_ctx)
+
+
+def get_published_app_context() -> AppContext | None:
+    """Return the context that the server lifespan published, if there is one."""
+    return _server_app_context.get()
+
+
+def runs_as_task(ctx: Context) -> bool:
+    """Return whether the tool runs as a background MCP task, after its request was answered."""
+    return ctx.request_context is None and ctx.is_background_task
+
+
 def get_app_context(ctx: Context) -> AppContext:
-    """Return the ``AppContext`` of the current request."""
-    if ctx.request_context is None:
+    """Return the ``AppContext`` of the current request or background task."""
+    if ctx.request_context is not None:
+        request_app_ctx: AppContext = ctx.request_context.lifespan_context
+        return request_app_ctx
+    app_ctx = get_published_app_context()
+    if app_ctx is None or not runs_as_task(ctx):
         msg = "request_context must not be None"
         raise RuntimeError(msg)
-    app_ctx: AppContext = ctx.request_context.lifespan_context
     return app_ctx
