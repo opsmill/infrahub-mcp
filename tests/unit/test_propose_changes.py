@@ -4,10 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from infrahub_mcp.config import ServerConfig
-from infrahub_mcp.context import AppContext
 from infrahub_mcp.session_branch import resolve_session_branch
 from infrahub_mcp.tools.write import propose_changes
-from tests.unit.conftest import make_app_context
+from tests.unit.conftest import make_app_context, make_request_context
 
 
 def _client(default_branch: str | None) -> MagicMock:
@@ -21,20 +20,8 @@ def _client(default_branch: str | None) -> MagicMock:
     return client
 
 
-def _ctx(app_ctx: AppContext) -> MagicMock:
-    ctx = MagicMock()
-    ctx.request_context.lifespan_context = app_ctx
-    ctx.request_context.session._connection.session_id = "s-1"  # noqa: SLF001
-    ctx.request_context.request.headers = {}
-    ctx.info = AsyncMock()
-    ctx.warning = AsyncMock()
-    ctx.error = AsyncMock()
-    return ctx
-
-
 async def _ctx_with_session_branch(client: MagicMock) -> MagicMock:
-    app_ctx = make_app_context(client=client, config=ServerConfig(auth_mode="none"))
-    ctx = _ctx(app_ctx)
+    ctx = make_request_context(make_app_context(client=client, config=ServerConfig(auth_mode="none")))
     await resolve_session_branch(ctx)
     return ctx
 

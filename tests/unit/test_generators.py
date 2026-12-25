@@ -6,10 +6,6 @@ wrong field, argument or variable in a document fails the test.
 
 from __future__ import annotations
 
-import json
-import os
-import subprocess  # noqa: S404 - runs the server in a child process to test startup config
-import sys
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -18,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
-from graphql import build_schema, graphql_sync
+from graphql import build_schema
 from httpx import RemoteProtocolError
 from infrahub_sdk.branch import BranchStatus
 from infrahub_sdk.exceptions import (
@@ -31,12 +27,13 @@ from infrahub_sdk.exceptions import (
 
 from infrahub_mcp.config import ServerConfig
 from infrahub_mcp.middleware import WRITE_TAG
+from infrahub_mcp.server import mcp as server_mcp
 from infrahub_mcp.session_branch import get_session_branch, resolve_session_branch
 from infrahub_mcp.tools.generators import get_generators, run_generator
 from infrahub_mcp.tools.generators import mcp as generators_mcp
 from infrahub_mcp.tools.generators import write_mcp as generators_write_mcp
 from infrahub_mcp.tools.gql import query_graphql
-from tests.unit.conftest import make_app_context
+from tests.unit.conftest import execute_document, make_app_context, make_request_context
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -123,7 +120,7 @@ class FakeInfrahub:
             "CoreGeneratorDefinitionRun": self._run,
             "InfrahubTask": self._tasks,
         }
-        result = graphql_sync(_SCHEMA, query, root, context_value=branch_name, variable_values=variables)
+        result = execute_document(_SCHEMA, query, root, variables=variables, context=branch_name)
         if result.errors:
             raise result.errors[0].original_error or result.errors[0]
         assert result.data is not None
@@ -214,13 +211,7 @@ def _app_ctx(client: FakeInfrahub) -> AppContext:
 
 
 def _ctx(client: FakeInfrahub) -> MagicMock:
-    ctx = MagicMock()
-    ctx.request_context.lifespan_context = _app_ctx(client)
-    ctx.request_context.session._connection.session_id = "s-1"  # noqa: SLF001
-    ctx.info = AsyncMock()
-    ctx.warning = AsyncMock()
-    ctx.error = AsyncMock()
-    return ctx
+    return make_request_context(_app_ctx(client))
 
 
 @asynccontextmanager
@@ -526,6 +517,13 @@ async def test_other_graphql_error_keeps_the_session_branch_and_the_reason() -> 
     assert len(client.runs) == 1
 
 
+async def test_writable_server_offers_run_generator_and_the_tools_that_wait() -> None:
+    tools = {tool.name for tool in await server_mcp.list_tools()}
+
+    assert {"get_generators", "run_generator"} <= tools
+    assert {"wait_for_task", "wait_for_proposed_change_checks", "get_branch_diff"} <= tools
+
+
 async def test_is_declared_as_a_destructive_write_that_must_not_be_repeated() -> None:
     (tool,) = await generators_write_mcp.list_tools()
 
@@ -534,36 +532,3 @@ async def test_is_declared_as_a_destructive_write_that_must_not_be_repeated() ->
     assert tool.annotations.read_only_hint is False
     assert tool.annotations.destructive_hint is True
     assert tool.annotations.idempotent_hint is False
-
-
-_LIST_TOOLS = """
-import asyncio, json
-from fastmcp import Client
-from infrahub_mcp.server import mcp
-
-async def main():
-    async with Client(mcp) as client:
-        print(json.dumps([tool.name for tool in await client.list_tools()]))
-
-asyncio.run(main())
-"""
-
-
-@pytest.mark.parametrize("read_only", [True, False])
-def test_offered_only_by_a_writable_server(read_only: bool) -> None:
-    # The server reads its configuration at import time, so each case needs a new interpreter.
-    env = {
-        **{key: value for key, value in os.environ.items() if not key.startswith("INFRAHUB_")},
-        "INFRAHUB_ADDRESS": "http://infrahub.invalid",
-        "INFRAHUB_API_TOKEN": "unused",
-        "INFRAHUB_MCP_ENV_FILE": "",
-        "INFRAHUB_MCP_READ_ONLY": "true" if read_only else "false",
-    }
-
-    result = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", _LIST_TOOLS], env=env, capture_output=True, text=True, check=True, timeout=60
-    )
-
-    tools = json.loads(result.stdout.strip().splitlines()[-1])
-    assert ("run_generator" in tools) is not read_only
-    assert {"get_generators", "wait_for_task", "wait_for_proposed_change_checks", "get_branch_diff"} <= set(tools)

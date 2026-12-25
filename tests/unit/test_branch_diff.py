@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
-from graphql import build_schema, graphql_sync
+from graphql import build_schema
 from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError, ServerNotResponsiveError
 
 from infrahub_mcp import infrahub_tasks, mcp_tasks
@@ -27,7 +27,7 @@ from infrahub_mcp.mcp_tasks import InfrahubTasksExtension
 from infrahub_mcp.session_branch import resolve_session_branch
 from infrahub_mcp.tools.long_running import get_branch_diff
 from infrahub_mcp.tools.long_running import mcp as long_running_mcp
-from tests.unit.conftest import make_app_context
+from tests.unit.conftest import execute_document, make_app_context, make_request_context
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -126,7 +126,7 @@ class FakeInfrahub:
         self, query: str, variables: dict[str, Any] | None = None, branch_name: str | None = None
     ) -> dict[str, Any]:
         root = {"DiffTree": self._diff_tree, "DiffUpdate": self._diff_update, "InfrahubTask": self._tasks}
-        result = graphql_sync(_SCHEMA, query, root, variable_values=variables)
+        result = execute_document(_SCHEMA, query, root, variables=variables)
         if result.errors:
             raise result.errors[0].original_error or result.errors[0]
         assert result.data is not None
@@ -254,15 +254,8 @@ def _node(
 
 
 def _ctx(client: FakeInfrahub, *, read_only: bool = False) -> MagicMock:
-    ctx = MagicMock()
-    ctx.request_context.lifespan_context = make_app_context(
-        client=client, config=ServerConfig(auth_mode="none", read_only=read_only)
-    )
-    ctx.request_context.session._connection.session_id = "s-1"  # noqa: SLF001
-    ctx.info = AsyncMock()
-    ctx.error = AsyncMock()
-    ctx.report_progress = AsyncMock()
-    return ctx
+    config = ServerConfig(auth_mode="none", read_only=read_only)
+    return make_request_context(make_app_context(client=client, config=config))
 
 
 async def _walk(ctx: MagicMock, *, limit: int = 50) -> list[list[dict[str, Any]]]:

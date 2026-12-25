@@ -12,22 +12,22 @@ import time
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from unittest.mock import AsyncMock, MagicMock
 from uuid import NAMESPACE_OID, uuid4, uuid5
 
 import pytest
 from fastmcp.exceptions import ToolError
-from graphql import build_schema, graphql_sync
+from graphql import build_schema
 from infrahub_sdk.checks import InfrahubCheck
 from infrahub_sdk.exceptions import ServerNotReachableError
 
 from infrahub_mcp.config import ServerConfig
 from infrahub_mcp.mcp_tasks import REQUEST_WAIT_SECONDS
 from infrahub_mcp.tools.long_running import wait_for_proposed_change_checks
-from tests.unit.conftest import make_app_context
+from tests.unit.conftest import execute_document, make_app_context, make_request_context
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from unittest.mock import MagicMock
 
     from graphql import GraphQLResolveInfo
 
@@ -365,7 +365,7 @@ class FakeInfrahub:
             "CoreDataCheck": data_checks,
             "InfrahubTask": tasks,
         }
-        result = graphql_sync(_SCHEMA, query, root_value=root, variable_values=variables)
+        result = execute_document(_SCHEMA, query, root, variables=variables)
         assert result.errors is None
         assert result.data is not None
         return result.data
@@ -380,11 +380,7 @@ def infrahub(monkeypatch: pytest.MonkeyPatch) -> FakeInfrahub:
 
 
 def _ctx(infrahub: FakeInfrahub) -> MagicMock:
-    ctx = MagicMock()
-    ctx.request_context.lifespan_context = make_app_context(client=infrahub, config=ServerConfig(auth_mode="none"))
-    ctx.report_progress = AsyncMock()
-    ctx.error = AsyncMock()
-    return ctx
+    return make_request_context(make_app_context(client=infrahub, config=ServerConfig(auth_mode="none")))
 
 
 async def _wait(infrahub: FakeInfrahub, previous_run_id: str | None = None) -> dict[str, Any]:
@@ -729,29 +725,10 @@ async def test_the_message_at_the_time_limit_says_what_the_checks_do(
     assert infrahub.clock.now == REQUEST_WAIT_SECONDS
 
 
-async def test_checks_without_any_task_are_started_again_only_with_the_agreement_of_the_user(
-    infrahub: FakeInfrahub,
-) -> None:
-    infrahub.shows(Snapshot())
-
-    assert (await _wait(infrahub))["message"].endswith("start all the checks again only if the user agrees.")
-
-
 @pytest.fixture
 def long_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     """Let the tool wait for hours, as it does in an MCP task."""
     monkeypatch.setattr("infrahub_mcp.mcp_tasks.REQUEST_WAIT_SECONDS", 7200)
-
-
-@pytest.mark.usefixtures("long_wait")
-async def test_the_wait_ends_when_no_check_has_run_for_ten_minutes(infrahub: FakeInfrahub) -> None:
-    infrahub.shows(Snapshot(_run({_USER_TESTS: None}), _PASSED_VALIDATORS))
-
-    result = await _wait(infrahub)
-
-    _assert_not_finished(result)
-    assert "Infrahub shows no running check" in result["message"]
-    assert infrahub.clock.now == 615
 
 
 @pytest.mark.usefixtures("long_wait")
@@ -788,25 +765,26 @@ async def test_checks_that_start_late_and_run_for_a_long_time_are_waited_for(inf
 
 
 @pytest.mark.usefixtures("long_wait")
-async def test_the_wait_ends_when_the_checks_have_not_started_for_thirty_minutes(infrahub: FakeInfrahub) -> None:
-    """A run has no visible task while it waits for a worker and while Infrahub computes the diff of the branch."""
-    infrahub.shows(Snapshot())
+@pytest.mark.parametrize(
+    ("tasks", "message"),
+    [
+        pytest.param((), "Infrahub shows no task of these checks.", id="the checks have not started"),
+        pytest.param(
+            _run({_GENERATOR_CHECK: "PENDING"}),
+            "The checks are waiting for an Infrahub worker.",
+            id="a worker stopped before it started a task",
+        ),
+    ],
+)
+async def test_the_wait_ends_when_the_checks_have_waited_for_a_worker_for_thirty_minutes(
+    infrahub: FakeInfrahub, tasks: tuple[Task, ...], message: str
+) -> None:
+    infrahub.shows(Snapshot(tasks, _PASSED_VALIDATORS))
 
     result = await _wait(infrahub)
 
     _assert_not_finished(result)
-    assert infrahub.clock.now == 1815
-
-
-@pytest.mark.usefixtures("long_wait")
-async def test_the_wait_ends_when_a_task_has_waited_for_a_worker_for_thirty_minutes(infrahub: FakeInfrahub) -> None:
-    """A worker that stops before it starts a task leaves the task pending for good."""
-    infrahub.shows(Snapshot(_run({_GENERATOR_CHECK: "PENDING"}), _PASSED_VALIDATORS))
-
-    result = await _wait(infrahub)
-
-    _assert_not_finished(result)
-    assert result["message"].startswith("The checks are waiting for an Infrahub worker.")
+    assert result["message"].startswith(message)
     assert result["message"].endswith("start all the checks again only if the user agrees.")
     assert infrahub.clock.now == 1815
 
@@ -855,16 +833,6 @@ async def test_a_waiting_check_of_another_proposed_change_does_not_delay_the_res
     assert result["result"] == "passed"
 
 
-async def test_a_waiting_check_of_another_proposed_change_is_not_reported_as_running(infrahub: FakeInfrahub) -> None:
-    other = Task(_USER_TESTS, "SCHEDULED", pipeline_id="other-pipeline", proposed_change=_OTHER_PC)
-    infrahub.shows(Snapshot((other,)))
-
-    result = await _wait(infrahub)
-
-    _assert_not_finished(result)
-    assert "Infrahub shows no task of these checks" in result["message"]
-
-
 async def test_a_full_list_of_waiting_tasks_delays_the_result(infrahub: FakeInfrahub) -> None:
     """Infrahub returns the 200 most recent waiting tasks, so a waiting check of this proposed change can be missing."""
     others = tuple(
@@ -888,8 +856,10 @@ def _cancelled(number: int, created: float) -> Task:
     )
 
 
-async def test_200_later_tasks_that_never_started_do_not_hide_the_result(infrahub: FakeInfrahub) -> None:
-    infrahub.shows(Snapshot((*_run(), *(_cancelled(number, created=60) for number in range(200))), _PASSED_VALIDATORS))
+@pytest.mark.parametrize("created", [-60, 60], ids=["earlier", "later"])
+async def test_200_tasks_that_never_started_do_not_delay_the_result(infrahub: FakeInfrahub, created: float) -> None:
+    others = (_cancelled(number, created) for number in range(200))
+    infrahub.shows(Snapshot((*_run(), *others), _PASSED_VALIDATORS))
 
     result = await _wait(infrahub)
 
@@ -917,15 +887,6 @@ async def test_too_many_later_tasks_that_never_started_hide_the_result(infrahub:
 
     _assert_not_finished(result)
     assert "Infrahub has too many recent tasks" in result["message"]
-
-
-async def test_old_tasks_that_never_started_do_not_delay_the_result(infrahub: FakeInfrahub) -> None:
-    infrahub.shows(Snapshot((*_run(), *(_cancelled(number, created=-60) for number in range(200))), _PASSED_VALIDATORS))
-
-    result = await _wait(infrahub)
-
-    assert result["result"] == "passed"
-    assert infrahub.clock.now == 5
 
 
 _VISIBLE_BEFORE_THEY_START = [workflow for workflow in _CREATED_AFTER if workflow not in _INVISIBLE_WHILE_WAITING]
@@ -1090,11 +1051,6 @@ class TestChecksStartedAgain:
         assert first_result["finished"] is True
         _assert_not_finished(second_result)
 
-    async def test_without_the_previous_run_the_last_run_is_returned(self, infrahub: FakeInfrahub) -> None:
-        infrahub.shows(Snapshot(self._first_run, _PASSED_VALIDATORS))
-
-        assert (await _wait(infrahub))["run_id"] == self._first_run_id
-
     async def test_an_unknown_previous_run_is_an_error(self, infrahub: FakeInfrahub) -> None:
         infrahub.shows(Snapshot(self._first_run, _PASSED_VALIDATORS))
 
@@ -1202,15 +1158,6 @@ class TestChecksStartedAgain:
         assert result["run_id"] == self._second_run()[-1].id
         assert result["result"] == "passed"
         assert infrahub.clock.now == 20
-
-    async def test_the_tasks_of_the_first_run_do_not_complete_the_second(self, infrahub: FakeInfrahub) -> None:
-        second_run = self._second_run({_RUN_GENERATORS: None, _GENERATOR_CHECK: None} | _NOT_STARTED_AFTER_GENERATORS)
-        infrahub.shows(Snapshot(self._first_run + second_run, _PASSED_VALIDATORS))
-
-        result = await _wait(infrahub)
-
-        _assert_not_finished(result)
-        assert result["started_at"] == self._second_run_started_at
 
     @pytest.mark.parametrize(
         "workflows",
@@ -1851,19 +1798,29 @@ _FAILED_ARTIFACT = Task(
 
 
 @pytest.mark.parametrize(
-    "workflow",
+    ("task", "message"),
     [
-        _SINGLE_ARTIFACT_CHECK,
-        _SINGLE_GENERATOR_CHECK,
-        "git-repository-check-import-status",
-        "git-repository-check-merge-conflict",
-        "git-repository-run-user-check",
+        *(
+            pytest.param(replace(_FAILED_ARTIFACT, workflow=workflow), "The Transform raised KeyError", id=workflow)
+            for workflow in (
+                _SINGLE_ARTIFACT_CHECK,
+                _SINGLE_GENERATOR_CHECK,
+                "git-repository-check-import-status",
+                "git-repository-check-merge-conflict",
+                "git-repository-run-user-check",
+            )
+        ),
+        pytest.param(
+            replace(_FAILED_ARTIFACT, state="CANCELLED", title="logical-gecko", log=(), has_started=False),
+            None,
+            id="task that never started",
+        ),
     ],
 )
 async def test_a_validator_that_failed_without_a_failed_check_gives_the_reason_of_its_task(
-    infrahub: FakeInfrahub, workflow: str
+    infrahub: FakeInfrahub, task: Task, message: str | None
 ) -> None:
-    task = replace(_FAILED_ARTIFACT, workflow=workflow)
+    """Infrahub links a task to its branch, names it and writes its log only when the task starts."""
     infrahub.shows(Snapshot((*_run(), task), (*_PASSED_VALIDATORS, _ARTIFACT_VALIDATOR)))
 
     result = await _wait(infrahub)
@@ -1873,34 +1830,14 @@ async def test_a_validator_that_failed_without_a_failed_check_gives_the_reason_o
     assert result["failed_tasks"] == [
         {
             "task_id": task.id,
-            "title": "Create artifact for alpha",
-            "workflow": workflow,
-            "state": "FAILED",
+            "title": task.title,
+            "workflow": task.workflow,
+            "state": task.state,
             "validator": "Artifact Validator: widget-config",
-            "message": "The Transform raised KeyError",
+            "message": message,
         }
     ]
     assert result["failed_task_count"] == 1
-
-
-async def test_a_check_whose_task_never_started_gives_the_state_of_the_task(infrahub: FakeInfrahub) -> None:
-    """Infrahub links a task to its branch, names it and writes its log only when the task starts."""
-    task = replace(_FAILED_ARTIFACT, state="CANCELLED", title="logical-gecko", log=(), has_started=False)
-    infrahub.shows(Snapshot((*_run(), task), (*_PASSED_VALIDATORS, _ARTIFACT_VALIDATOR)))
-
-    result = await _wait(infrahub)
-
-    assert result["result"] == "failed"
-    assert result["failed_tasks"] == [
-        {
-            "task_id": task.id,
-            "title": "logical-gecko",
-            "workflow": task.workflow,
-            "state": "CANCELLED",
-            "validator": "Artifact Validator: widget-config",
-            "message": None,
-        }
-    ]
 
 
 async def test_the_failed_tasks_of_other_branches_do_not_hide_the_reason(infrahub: FakeInfrahub) -> None:

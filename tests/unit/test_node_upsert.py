@@ -19,7 +19,7 @@ from infrahub_mcp.config import ServerConfig
 from infrahub_mcp.session_branch import get_session_branch
 from infrahub_mcp.tools.write import mcp as write_mcp
 from infrahub_mcp.tools.write import node_upsert
-from tests.unit.conftest import make_app_context
+from tests.unit.conftest import make_app_context, make_request_context
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -169,12 +169,7 @@ class FakeInfrahub:
 def _ctx(infrahub: FakeInfrahub) -> MagicMock:
     client = InfrahubClient(config=Config(address="http://infrahub.invalid", requester=infrahub))
     client.branch = MagicMock(create=AsyncMock())
-    ctx = MagicMock()
-    ctx.request_context.lifespan_context = make_app_context(client=client, config=ServerConfig(auth_mode="none"))
-    ctx.request_context.session._connection.session_id = "s-1"  # noqa: SLF001
-    for method in ("info", "warning", "error", "debug"):
-        setattr(ctx, method, AsyncMock())
-    return ctx
+    return make_request_context(make_app_context(client=client, config=ServerConfig(auth_mode="none")))
 
 
 async def test_creates_a_node_with_its_peers_in_one_mutation() -> None:

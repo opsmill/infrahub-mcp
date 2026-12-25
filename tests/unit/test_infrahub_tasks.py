@@ -17,7 +17,7 @@ from infrahub_mcp import infrahub_tasks, mcp_tasks
 from infrahub_mcp.infrahub_tasks import MAX_MESSAGE_LENGTH, TaskOutcome, follow_task, read_outcomes
 from infrahub_mcp.mcp_tasks import Wait
 from infrahub_mcp.tools.long_running import wait_for_task
-from tests.unit.conftest import make_app_context
+from tests.unit.conftest import make_app_context, make_request_context
 
 if TYPE_CHECKING:
     from infrahub_mcp.context import AppContext
@@ -31,10 +31,13 @@ _MESSAGE_WITH_TRACEBACK = (
     "Flow run encountered an exception: GraphQLError: Query failed\n"
     'Traceback (most recent call last):\n  File "tasks.py", line 12, in run\n'
 )
-_COMPLETED = ("info", "Finished in state Completed('Successfully run 3 generators')")
-_FAILED = ("error", "Finished in state Failed('1 of 3 generators failed')")
+_SUCCESS = "Successfully run 3 generators"
+_COMPLETED = ("info", f"Finished in state Completed('{_SUCCESS}')")
+_FAILURE = "1 of 3 generators failed"
+_FAILED = ("error", f"Finished in state Failed('{_FAILURE}')")
 _STEP_COMPLETED = ("info", "Finished in state Completed('Loaded 3 racks')")
-_STEP_FAILED = ("error", "Finished in state Failed('Task run encountered an exception ValueError: no rack')")
+_STEP_ERROR = "Finished in state Failed('Task run encountered an exception ValueError: no rack')"
+_STEP_FAILED = ("error", _STEP_ERROR)
 
 
 @pytest.fixture(autouse=True)
@@ -44,11 +47,7 @@ def _short_delays(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _ctx(app_ctx: AppContext | None = None) -> MagicMock:
-    ctx = MagicMock()
-    ctx.request_context.lifespan_context = app_ctx or make_app_context()
-    ctx.report_progress = AsyncMock()
-    ctx.error = AsyncMock()
-    return ctx
+    return make_request_context(app_ctx or make_app_context())
 
 
 def _reported(ctx: MagicMock) -> list[str]:
@@ -155,8 +154,8 @@ class TestReadOutcomes:
     @pytest.mark.parametrize(
         ("state", "final_line", "message"),
         [
-            pytest.param("COMPLETED", _COMPLETED, "Successfully run 3 generators", id="completed"),
-            pytest.param("FAILED", _FAILED, "1 of 3 generators failed", id="failed"),
+            pytest.param("COMPLETED", _COMPLETED, _SUCCESS, id="completed"),
+            pytest.param("FAILED", _FAILED, _FAILURE, id="failed"),
             pytest.param(
                 "CRASHED",
                 ("error", "Finished in state Crashed('Execution was aborted by a termination signal.')"),
@@ -233,59 +232,43 @@ class TestReadOutcomes:
         assert outcomes == {_TASK_ID: TaskOutcome(message=message, errors=[])}
 
     @pytest.mark.parametrize(
-        ("lines", "message"),
+        ("state", "answers", "message", "errors"),
         [
-            pytest.param((_STEP_FAILED, _COMPLETED), "Successfully run 3 generators", id="message"),
-            pytest.param((_STEP_FAILED,), None, id="no-message"),
+            pytest.param("COMPLETED", [_logs(_STEP_FAILED, _COMPLETED)], _SUCCESS, [_STEP_ERROR], id="failed-step"),
+            pytest.param("COMPLETED", [_logs(_STEP_FAILED)], None, [_STEP_ERROR], id="failed-step-and-no-last-line"),
+            pytest.param(
+                "COMPLETED", [_logs(), _logs(_START), _logs(_START, _COMPLETED)], _SUCCESS, [], id="late-last-line"
+            ),
+            pytest.param("COMPLETED", [_logs(_START)], None, [], id="no-last-line"),
+            pytest.param(
+                "FAILED",
+                [_logs(_STEP_COMPLETED), _logs(_STEP_COMPLETED, _FAILED)],
+                _FAILURE,
+                [],
+                id="failed-task-with-completed-step",
+            ),
+            pytest.param(
+                "FAILED",
+                [_logs(_STEP_FAILED), _logs(_STEP_FAILED, _FAILED)],
+                _FAILURE,
+                [_STEP_ERROR],
+                id="failed-task-with-failed-step",
+            ),
+            pytest.param(
+                "FAILED", [_logs(_STEP_FAILED)], None, [_STEP_ERROR], id="failed-task-with-failed-step-and-no-last-line"
+            ),
         ],
     )
-    async def test_failed_step_of_a_completed_task_is_an_error_and_not_its_message(
-        self, lines: tuple[tuple[str, str], ...], message: str | None
+    async def test_only_the_last_line_of_the_task_is_its_message(
+        self, state: str, answers: list[dict[str, Any]], message: str | None, errors: list[str]
     ) -> None:
-        """A task can handle the failure of a step, or run the step again."""
-        client = MagicMock(execute_graphql=AsyncMock(return_value=_logs(_START, *lines)))
-
-        outcomes = await read_outcomes(Wait(_ctx()), client, {_TASK_ID: "COMPLETED"})
-
-        assert outcomes == {_TASK_ID: TaskOutcome(message=message, errors=[_STEP_FAILED[1]])}
-
-    async def test_completed_step_of_a_failed_task_is_not_its_message(self) -> None:
-        client = _infrahub(_logs(_START, _STEP_COMPLETED), _logs(_START, _STEP_COMPLETED, _FAILED))
-
-        outcomes = await read_outcomes(Wait(_ctx()), client, {_TASK_ID: "FAILED"})
-
-        assert outcomes == {_TASK_ID: TaskOutcome(message="1 of 3 generators failed", errors=[])}
-
-    async def test_failed_step_of_a_failed_task_is_an_error_beside_its_message(self) -> None:
-        client = _infrahub(_logs(_START, ("error", "beta has no rack"), _STEP_FAILED, _FAILED))
-
-        outcomes = await read_outcomes(Wait(_ctx()), client, {_TASK_ID: "FAILED"})
-
-        assert outcomes == {
-            _TASK_ID: TaskOutcome(message="1 of 3 generators failed", errors=["beta has no rack", _STEP_FAILED[1]])
-        }
-
-    async def test_failed_step_of_a_failed_task_is_not_its_message_while_the_last_line_is_missing(self) -> None:
-        client = _infrahub(_logs(_START, _STEP_FAILED), _logs(_START, _STEP_FAILED, _FAILED))
-
-        outcomes = await read_outcomes(Wait(_ctx()), client, {_TASK_ID: "FAILED"})
-
-        assert outcomes == {_TASK_ID: TaskOutcome(message="1 of 3 generators failed", errors=[_STEP_FAILED[1]])}
-
-    async def test_failed_task_without_a_last_line_has_the_reason_of_its_step_in_its_errors(self) -> None:
-        client = MagicMock(execute_graphql=AsyncMock(return_value=_logs(_START, _STEP_FAILED)))
+        """Infrahub stores this line after the final state, or never, and the steps of the task write similar lines."""
+        client = _infrahub(*answers, *[answers[-1]] * 10)
 
         async with asyncio.timeout(5):
-            outcomes = await read_outcomes(Wait(_ctx()), client, {_TASK_ID: "FAILED"})
+            outcomes = await read_outcomes(Wait(_ctx()), client, {_TASK_ID: state})
 
-        assert outcomes == {_TASK_ID: TaskOutcome(message=None, errors=[_STEP_FAILED[1]])}
-
-    async def test_waits_for_the_last_line_that_infrahub_stores_after_the_final_state(self) -> None:
-        client = _infrahub(_logs(), _logs(_START), _logs(_START, _COMPLETED))
-
-        outcomes = await read_outcomes(Wait(_ctx()), client, _COMPLETED_TASK)
-
-        assert outcomes[_TASK_ID].message == "Successfully run 3 generators"
+        assert outcomes == {_TASK_ID: TaskOutcome(message=message, errors=errors)}
 
     async def test_reads_the_end_of_a_long_log(self) -> None:
         """Infrahub returns the oldest lines first, and refuses to return more than 10,000."""
@@ -299,15 +282,7 @@ class TestReadOutcomes:
 
         outcomes = await read_outcomes(Wait(_ctx()), client, _COMPLETED_TASK)
 
-        assert outcomes[_TASK_ID].message == "Successfully run 3 generators"
-
-    async def test_completed_task_without_a_last_line_gives_no_message(self) -> None:
-        client = MagicMock(execute_graphql=AsyncMock(return_value=_logs(_START)))
-
-        async with asyncio.timeout(5):
-            outcomes = await read_outcomes(Wait(_ctx()), client, _COMPLETED_TASK)
-
-        assert outcomes == {_TASK_ID: TaskOutcome(message=None, errors=[])}
+        assert outcomes[_TASK_ID].message == _SUCCESS
 
     async def test_wait_over_gives_what_the_log_says_so_far(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(mcp_tasks, "REQUEST_WAIT_SECONDS", 0.0)
@@ -324,7 +299,7 @@ class TestReadOutcomes:
 
         outcomes = await read_outcomes(wait, client, _COMPLETED_TASK)
 
-        assert outcomes[_TASK_ID].message == "Successfully run 3 generators"
+        assert outcomes[_TASK_ID].message == _SUCCESS
 
     async def test_errors_are_the_first_lines_of_the_error_and_critical_lines(self) -> None:
         client = _infrahub(
@@ -362,8 +337,8 @@ class TestReadOutcomes:
         outcomes = await read_outcomes(Wait(_ctx()), client, {_TASK_ID: "COMPLETED", _OTHER_TASK_ID: "FAILED"})
 
         assert outcomes == {
-            _TASK_ID: TaskOutcome(message="Successfully run 3 generators", errors=[]),
-            _OTHER_TASK_ID: TaskOutcome(message="1 of 3 generators failed", errors=["beta has no rack"]),
+            _TASK_ID: TaskOutcome(message=_SUCCESS, errors=[]),
+            _OTHER_TASK_ID: TaskOutcome(message=_FAILURE, errors=["beta has no rack"]),
         }
 
 
@@ -371,12 +346,12 @@ class TestWaitForTask:
     @pytest.mark.parametrize(
         ("state", "lines", "message", "errors"),
         [
-            pytest.param("COMPLETED", (_COMPLETED,), "Successfully run 3 generators", [], id="completed"),
+            pytest.param("COMPLETED", (_COMPLETED,), _SUCCESS, [], id="completed"),
             pytest.param("COMPLETED", (), None, [], id="completed-without-message"),
             pytest.param(
                 "FAILED",
                 (("error", "beta has no rack"), _FAILED),
-                "1 of 3 generators failed",
+                _FAILURE,
                 ["beta has no rack"],
                 id="failed",
             ),

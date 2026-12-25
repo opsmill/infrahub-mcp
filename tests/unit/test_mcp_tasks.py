@@ -49,7 +49,7 @@ from infrahub_mcp.mcp_tasks import (
 )
 from infrahub_mcp.server import _CredentialsPassthroughASGI
 from infrahub_mcp.session_branch import get_session_branch, resolve_session_branch
-from tests.unit.conftest import make_app_context
+from tests.unit.conftest import make_app_context, make_request_context
 
 _ADDRESS = "http://infrahub.test"
 _CONNECTION_ERRORS = [
@@ -580,9 +580,7 @@ def _wait_in_task(app_ctx: AppContext) -> Wait:
 
 
 def _wait_in_request(app_ctx: AppContext) -> Wait:
-    ctx = MagicMock()
-    ctx.request_context.lifespan_context = app_ctx
-    return Wait(ctx)
+    return Wait(make_request_context(app_ctx))
 
 
 class TestWaitLimit:

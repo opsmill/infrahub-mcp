@@ -152,7 +152,8 @@ async def test_protocol_round_trip(connected: Connection) -> None:
     client, _ = connected
     tools = {tool.name for tool in await client.list_tools()}
     assert {"get_schema", "get_session_info", "query_graphql"} <= tools
-    assert "node_delete" not in tools
+    assert {"get_generators", "wait_for_task", "wait_for_proposed_change_checks", "get_branch_diff"} <= tools
+    assert not {"node_delete", "run_generator"} & tools
     result = await client.call_tool("get_schema", {})
     assert json.loads(result.content[0].text) == {"TestWidget": "Widget — 東京"}  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
     resource = await client.read_resource("infrahub://schema")
