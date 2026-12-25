@@ -19,7 +19,13 @@ from infrahub_mcp.connection import get_config
 from infrahub_mcp.errors import raise_tool_error
 from infrahub_mcp.infrahub_tasks import FAILED_STATES, RUNNING, follow_task, read_outcomes
 from infrahub_mcp.mcp_tasks import RUNS_AS_TASK, Wait, infrahub_client
-from infrahub_mcp.proposed_change_checks import ChecksProgress, UnknownRunError, follow_checks, read_result
+from infrahub_mcp.proposed_change_checks import (
+    ChecksProgress,
+    ChecksRun,
+    UnknownRunError,
+    follow_checks,
+    read_result,
+)
 from infrahub_mcp.session_branch import get_default_branch, get_session_branch
 
 mcp: FastMCP = FastMCP(name="Infrahub Long-Running Operations")
@@ -86,22 +92,32 @@ async def wait_for_task(
         return result
 
 
+def _active_message(run: ChecksRun) -> str:
+    # Until a task runs, its title is a random name.
+    running = [f"{task.title} ({task.id})" for task in run.active if task.state == RUNNING]
+    if running:
+        return f"Checks are still running: {', '.join(running[:_MAX_NAMED_TASKS])}. {_CALL_AGAIN}"
+    return (
+        f"The checks are waiting for an Infrahub worker. {_CALL_AGAIN} If the answer stays the same for more "
+        "than 30 minutes, ask the user to check that Infrahub's workers run and to view the waiting tasks in "
+        "the list of all tasks in Infrahub, and start all the checks again only if the user agrees."
+    )
+
+
 def _unfinished_message(progress: ChecksProgress) -> str:
     if progress.finished:
         return f"The checks have ended, but Infrahub did not return their result in time. {_CALL_AGAIN}"
     state = progress.proposed_change.state
+    if progress.can_miss_tasks and not progress.run.active:
+        return (
+            "Infrahub has too many recent tasks for this tool to find all those of these checks, so their result is "
+            f"not known. This is not a success. {_CALL_AGAIN} If the answer stays the same, ask the user to view "
+            "the checks of the proposed change in Infrahub."
+        )
     if state != "open":
         return f"The proposed change is {state}, so its checks were not followed to the end."
     if progress.run.active:
-        # Until a task runs, its title is a random name.
-        running = [f"{task.title} ({task.id})" for task in progress.run.active if task.state == RUNNING]
-        if not running:
-            return (
-                f"The checks are waiting for an Infrahub worker. {_CALL_AGAIN} If the answer stays the same for more "
-                "than 30 minutes, ask the user to check that Infrahub's workers run and to view the tasks of the "
-                "proposed change in Infrahub, and start all the checks again only if the user agrees."
-            )
-        return f"Checks are still running: {', '.join(running[:_MAX_NAMED_TASKS])}. {_CALL_AGAIN}"
+        return _active_message(progress.run)
     if not progress.run.tasks:
         return (
             "Infrahub shows no task of these checks. It has not started them yet, it is still computing the diff of "
@@ -171,7 +187,8 @@ async def wait_for_proposed_change_checks(
     Returns:
         Dict with ``finished`` (bool), ``result`` (null when not finished), ``validators``,
         ``failures`` (check and reason, without the data conflicts that someone resolved),
-        ``failed_tasks`` (Infrahub tasks that failed, with their state and the reason),
+        ``failed_tasks`` (Infrahub tasks that failed, with their workflow, their state and the
+        reason, which is null for a task that ended before it started),
         ``run_id`` (null when not finished), ``started_at``, and the title, state and source
         branch of the proposed change.
     """
@@ -184,6 +201,8 @@ async def wait_for_proposed_change_checks(
     async with infrahub_client(ctx) as client:
         wait = Wait(ctx)
         try:
+            if previous_run_id is not None and not is_valid_uuid(previous_run_id):
+                raise UnknownRunError(previous_run_id)
             progress = await follow_checks(wait, client, proposed_change_id, previous_run_id)
         except UnknownRunError:
             await raise_tool_error(

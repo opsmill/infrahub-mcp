@@ -324,8 +324,14 @@ Requires Infrahub 1.8.0 or later. Before Infrahub 1.11.10, a check that raised a
 The tool stops waiting before its time limit in three cases, and returns `finished: false`:
 
 - The proposed change is no longer open and its checks have not finished.
-- The checks have started, but no check has run for 10 minutes and Infrahub has not reported all of them.
-- Infrahub has not started the checks, or the checks that remain have waited for a worker, for 30 minutes.
+- The checks have started, and for 10 minutes Infrahub has shown no check that runs or waits, but it has not reported all of them. Some checks are not visible while they wait for a worker.
+- For 30 minutes, Infrahub has not started the checks, or it has shown checks that wait for a worker and none that runs.
+
+The tool also returns `finished: false` when Infrahub has too many recent tasks for the tool to find all those of these checks. View the checks of the proposed change in Infrahub instead. This happens in three cases:
+
+- These checks have more than 1,000 tasks.
+- Since these checks started, more than 1,000 tasks have failed in the checks of all proposed changes together.
+- More than 200 more recent tasks of the checks of other proposed changes wait for a worker. The tool returns the result when their number has decreased.
 
 #### Errors
 

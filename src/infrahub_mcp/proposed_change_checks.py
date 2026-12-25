@@ -12,7 +12,7 @@ validator keeps its previous conclusion while its checks run again. So:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -48,7 +48,7 @@ _INTERNAL_CHECKS = "git-repository-trigger-internal-checks"
 _USER_CHECKS = "git-repository-trigger-user-checks"
 _USER_CHECK_DEFINITION = "git-repository-user-checks-definition-trigger"
 
-# Infrahub links a waiting task to its proposed change only for these workflows.
+# Infrahub shows a task that waits for a worker only for these workflows.
 _VISIBLE_WHILE_WAITING = [
     _DATA_INTEGRITY,
     _SCHEMA_INTEGRITY,
@@ -101,7 +101,8 @@ _MAX_TITLES = 3
 
 _CHECKS_STATE_QUERY = """
 query ProposedChangeChecks(
-  $pc: ID!, $related: [String], $workflows: [String], $waiting: [String], $tasks: Int, $validators: Int
+  $pc: ID!, $related: [String], $workflows: [String], $waiting: [String], $tasks: Int, $validators: Int,
+  $previous: [String], $has_previous: Boolean!
 ) {
   CoreProposedChange(ids: [$pc]) {
     edges { node { id display_label state { value } source_branch { value } } }
@@ -110,21 +111,29 @@ query ProposedChangeChecks(
     edges { node { id display_label state { value } } }
   }
   started: InfrahubTask(related_node__ids: $related, workflow: $workflows, limit: $tasks) {
-    edges { node { id workflow title state created_at start_time parameters } }
+    edges { node { id workflow title state created_at start_time updated_at parameters } }
+  }
+  previous: InfrahubTask(ids: $previous, workflow: $workflows, limit: 1) @include(if: $has_previous) {
+    edges { node { id workflow title state created_at start_time updated_at parameters } }
   }
   waiting: InfrahubTask(state: [SCHEDULED, PENDING, RUNNING], workflow: $waiting, limit: $tasks) {
-    edges { node { id workflow title state created_at start_time parameters } }
+    edges { node { id workflow title state created_at start_time updated_at parameters } }
   }
   never_started: InfrahubTask(state: [FAILED, CRASHED, CANCELLED], workflow: $waiting, limit: $tasks) {
-    edges { node { id workflow title state created_at start_time parameters } }
+    edges { node { id workflow title state created_at start_time updated_at parameters } }
   }
 }
 """
 
 _OLDER_TASKS_QUERY = """
-query OlderTasks($related: [String], $workflows: [String], $tasks: Int, $offset: Int) {
+query OlderTasks($related: [String], $workflows: [String], $waiting: [String], $tasks: Int, $offset: Int) {
   started: InfrahubTask(related_node__ids: $related, workflow: $workflows, limit: $tasks, offset: $offset) {
-    edges { node { id workflow title state created_at start_time parameters } }
+    edges { node { id workflow title state created_at start_time updated_at parameters } }
+  }
+  never_started: InfrahubTask(
+    state: [FAILED, CRASHED, CANCELLED], workflow: $waiting, limit: $tasks, offset: $offset
+  ) {
+    edges { node { id workflow title state created_at start_time updated_at parameters } }
   }
 }
 """
@@ -167,10 +176,10 @@ query FailedChecks($branch: String, $workflows: [String], $tasks: Int) {
   of_branch: InfrahubTask(
     branch: $branch, workflow: $workflows, state: [FAILED, CRASHED, CANCELLED], limit: $tasks
   ) {
-    edges { node { id workflow title state created_at parameters } }
+    edges { node { id workflow title state created_at updated_at parameters } }
   }
   of_all_branches: InfrahubTask(workflow: $workflows, state: [FAILED, CRASHED, CANCELLED], limit: $tasks) {
-    edges { node { id workflow title state created_at parameters } }
+    edges { node { id workflow title state created_at updated_at parameters } }
   }
 }
 """
@@ -178,7 +187,7 @@ query FailedChecks($branch: String, $workflows: [String], $tasks: Int) {
 _GENERATOR_CHECK_TASKS_QUERY = """
 query GeneratorCheckTasks($related: [String], $workflows: [String], $tasks: Int) {
   InfrahubTask(related_node__ids: $related, workflow: $workflows, limit: $tasks) {
-    edges { node { id workflow title state created_at parameters } }
+    edges { node { id workflow title state created_at updated_at parameters } }
   }
 }
 """
@@ -212,6 +221,8 @@ class CheckTask:  # pylint: disable=too-many-instance-attributes
     title: str
     state: str
     created_at: datetime
+    # The end of the task when it has ended.
+    updated_at: datetime = field(compare=False)
     # Shared by most tasks of one run of the checks; some tasks do not have it.
     pipeline_id: str | None
     proposed_change_id: str | None
@@ -229,6 +240,7 @@ class CheckTask:  # pylint: disable=too-many-instance-attributes
             title=node["title"],
             state=node["state"],
             created_at=datetime.fromisoformat(node["created_at"]),
+            updated_at=datetime.fromisoformat(node["updated_at"]),
             pipeline_id=(model.get("branch_diff") or {}).get("pipeline_id"),
             proposed_change_id=model.get("proposed_change"),
             validator_id=model.get("validator_id"),
@@ -240,6 +252,11 @@ class CheckTask:  # pylint: disable=too-many-instance-attributes
     def is_final(self) -> bool:
         """Whether the task has ended."""
         return self.state in FINAL_STATES
+
+    @property
+    def creation_order(self) -> tuple[datetime, str]:
+        """Sort key: Infrahub can create two tasks at the same time and return them in any order."""
+        return self.created_at, self.id
 
 
 def _git_conflict_run(tasks: list[CheckTask]) -> list[CheckTask]:
@@ -274,16 +291,10 @@ class ChecksRun:
     earlier_active: tuple[CheckTask, ...] = ()
 
     @classmethod
-    def latest(cls, tasks: Iterable[CheckTask], previous_run_id: str | None = None) -> ChecksRun:
-        """Select the tasks of the most recent run, without those of ``previous_run_id`` and earlier runs."""
-        tasks = sorted(tasks, key=lambda task: (task.created_at, task.id))
-        run = tasks
-        if previous_run_id is not None:
-            last = next((index for index, task in enumerate(tasks) if task.id == previous_run_id), None)
-            # Infrahub returns the most recent tasks first, so an ID beyond the limit is older than all of them.
-            if last is None and len(tasks) < _MAX_TASKS:
-                raise UnknownRunError(previous_run_id)
-            run = tasks[last + 1 :] if last is not None else tasks
+    def latest(cls, tasks: Iterable[CheckTask], previous: CheckTask | None = None) -> ChecksRun:
+        """Select the tasks of the most recent run that started after ``previous``, the last task of another run."""
+        tasks = sorted(tasks, key=lambda task: task.creation_order)
+        run = [task for task in tasks if previous is None or task.creation_order > previous.creation_order]
         git_conflict_run = _git_conflict_run(run)
         first_tasks = {task.pipeline_id: task for task in reversed(run) if task.pipeline_id is not None}
         if first_tasks:
@@ -294,9 +305,9 @@ class ChecksRun:
                 if task.pipeline_id == newest.pipeline_id
                 or (task.pipeline_id is None and task.created_at >= newest.created_at)
             ]
-            # A repository-checks task that failed can have started the internal checks of a repository only.
-            has_stopped = any(task.workflow == _REPOSITORY_CHECKS and task.state in FAILED_STATES for task in run)
-            if has_stopped or (git_conflict_run and git_conflict_run[0].created_at < newest.created_at):
+            # A repository-checks task that failed can have started only the internal checks of a repository.
+            ends = [t.updated_at for t in run if t.workflow == _REPOSITORY_CHECKS and t.state in FAILED_STATES]
+            if git_conflict_run and git_conflict_run[0].created_at <= max([newest.created_at, *ends]):
                 git_conflict_run = []
         run = git_conflict_run or run
         selected = {task.id for task in run}
@@ -385,6 +396,8 @@ class ChecksProgress:
     proposed_change: ProposedChange
     run: ChecksRun
     finished: bool
+    # Infrahub has so many recent tasks that some of this run can be missing from ``run``.
+    can_miss_tasks: bool = False
 
 
 async def _expected_artifact_checks(wait: Wait, client: InfrahubClient, run: ChecksRun) -> int | None:
@@ -418,11 +431,19 @@ def _latest_run(data: dict[str, Any], proposed_change_id: str, previous_run_id: 
 
     A task is linked to its proposed change only when a worker starts it. Until then, or
     when it ended before, its parameters name the proposed change.
+
+    Raises:
+        UnknownRunError: When no task of the checks of the proposed change has the ID ``previous_run_id``.
     """
     not_linked = map(CheckTask.from_node, [*edges(data, "waiting"), *edges(data, "never_started")])
     tasks = {task.id: task for task in not_linked if task.proposed_change_id == proposed_change_id}
     tasks |= {task.id: task for task in map(CheckTask.from_node, edges(data, "started"))}
-    return ChecksRun.latest(tasks.values(), previous_run_id)
+    if previous_run_id is None:
+        return ChecksRun.latest(tasks.values())
+    for previous in map(CheckTask.from_node, edges(data, "previous")):
+        if previous.proposed_change_id == proposed_change_id:
+            return ChecksRun.latest(tasks.values(), previous)
+    raise UnknownRunError(previous_run_id)
 
 
 def _can_hide_tasks(nodes: list[dict[str, Any]], run: ChecksRun) -> bool:
@@ -451,33 +472,42 @@ async def _read_state(
 
     Returns ``None`` when Infrahub does not answer.
     """
-    tasks = {"related": [proposed_change_id], "workflows": _PIPELINE_WORKFLOWS, "tasks": _MAX_TASKS}
+    tasks = {
+        "related": [proposed_change_id],
+        "workflows": _PIPELINE_WORKFLOWS,
+        "waiting": _VISIBLE_WHILE_WAITING,
+        "tasks": _MAX_TASKS,
+    }
+    previous = {"previous": [previous_run_id], "has_previous": previous_run_id is not None}
     data = await wait.query(
-        client,
-        _CHECKS_STATE_QUERY,
-        {"pc": proposed_change_id, "waiting": _VISIBLE_WHILE_WAITING, "validators": _MAX_VALIDATORS, **tasks},
+        client, _CHECKS_STATE_QUERY, {"pc": proposed_change_id, "validators": _MAX_VALIDATORS, **tasks, **previous}
     )
     if data is None:
         return None
-    last_page = edges(data, "started")
+    if not edges(data, "CoreProposedChange"):
+        return data, False
+    last_page = data
     pages = 1
     while True:
         run = _latest_run(data, proposed_change_id, previous_run_id)
-        is_cut = len(last_page) == _MAX_TASKS and (
-            _can_hide_tasks(last_page, run) or not _knows_start(edges(data, "started"), run)
-        )
+        if not run.tasks:
+            return data, False
+        started, never_started = edges(last_page, "started"), edges(last_page, "never_started")
+        is_cut = _can_hide_tasks(started, run) or _can_hide_tasks(never_started, run)
+        if len(started) == _MAX_TASKS and not _knows_start(edges(data, "started"), run):
+            is_cut = True
         if not is_cut or pages == _MAX_TASK_PAGES:
-            break
+            return data, is_cut or _can_hide_tasks(edges(data, "waiting"), run)
         older = await wait.query(client, _OLDER_TASKS_QUERY, tasks | {"offset": pages * _MAX_TASKS})
         if older is None:
             return None
+        last_page = older
         pages += 1
-        last_page = edges(older, "started")
-        data["started"]["edges"].extend(older["started"]["edges"])
-    return data, is_cut or any(_can_hide_tasks(edges(data, name), run) for name in ("waiting", "never_started"))
+        for name in ("started", "never_started"):
+            data[name]["edges"].extend(last_page[name]["edges"])
 
 
-def _read_progress(data: dict[str, Any], previous_run_id: str | None) -> ChecksProgress | None:
+def _read_progress(data: dict[str, Any], previous_run_id: str | None, *, is_cut: bool) -> ChecksProgress | None:
     """Return the state of the checks, or ``None`` when the proposed change does not exist."""
     nodes = edges(data, "CoreProposedChange")
     if not nodes:
@@ -492,6 +522,7 @@ def _read_progress(data: dict[str, Any], previous_run_id: str | None) -> ChecksP
         ),
         run=_latest_run(data, node["id"], previous_run_id),
         finished=False,
+        can_miss_tasks=is_cut,
     )
 
 
@@ -527,7 +558,7 @@ async def follow_checks(
         state = await _read_state(wait, client, proposed_change_id, previous_run_id)
         if state is not None:
             data, is_cut = state
-            progress = _read_progress(data, previous_run_id)
+            progress = _read_progress(data, previous_run_id, is_cut=is_cut)
             if progress is None:
                 return None
             run = progress.run

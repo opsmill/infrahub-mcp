@@ -8,11 +8,12 @@ name neither their pipeline nor their proposed change. ``Clock`` replaces the ti
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
-from uuid import uuid4
+from uuid import NAMESPACE_OID, uuid4, uuid5
 
 import pytest
 from fastmcp.exceptions import ToolError
@@ -33,6 +34,8 @@ if TYPE_CHECKING:
 _PC = "18f477fc-44e1-f846-35c7-c518f74a67eb"
 _OTHER_PC = "18f47802-0828-c534-35c2-c51647d10b1d"
 _BRANCH = "add-widgets"
+# Ten times the time that the test needs, and a tenth of what a search that restarts at each space needs.
+_MAX_CPU_SECONDS = 2.0
 _START = datetime(2026, 12, 25, 10, 21, 12, tzinfo=UTC)
 
 _DATA_INTEGRITY = "proposed-changed-data-integrity"
@@ -60,7 +63,7 @@ _CREATED_AFTER = {
     _REPOSITORY_CHECKS: 2,
     _ARTIFACT_CHECK: 4,
     _INTERNAL_CHECKS: 4,
-    _USER_CHECKS: 4,
+    _USER_CHECKS: 4.1,
     _USER_CHECK_DEFINITION: 6,
 }
 _INVISIBLE_WHILE_WAITING = {_RUN_GENERATORS, _REFRESH_ARTIFACTS, _REPOSITORY_CHECKS, _ARTIFACT_CHECK}
@@ -132,6 +135,7 @@ type Tasks { edges: [TaskEdge!]! }
 type TaskEdge { node: Task }
 type Task {
   id: String! title: String! workflow: String state: StateType branch: String created_at: String! start_time: String
+  updated_at: String!
   parameters: GenericScalar logs: TaskLogs
 }
 type TaskLogs { edges: [TaskLogEdge!]! }
@@ -146,6 +150,10 @@ def _edges(nodes: Iterable[dict[str, Any]]) -> dict[str, Any]:
 
 def _page(nodes: list[dict[str, Any]], limit: int) -> dict[str, Any]:
     return {"count": len(nodes), **_edges(nodes[:limit])}
+
+
+def _task_id(workflow: str, title: str, pipeline_id: str = "pipeline-1") -> str:
+    return str(uuid5(NAMESPACE_OID, f"{pipeline_id}/{workflow}/{title}"))
 
 
 @dataclass(frozen=True)
@@ -165,10 +173,11 @@ class Task:
     proposed_change: str = _PC
     branch: str = _BRANCH
     has_started: bool = True
+    duration: float = 0
 
     @property
     def id(self) -> str:
-        return f"{self.pipeline_id}/{self.workflow}/{self.title}"
+        return _task_id(self.workflow, self.title, self.pipeline_id)
 
     def is_returned(self, filters: dict[str, Any]) -> bool:
         """Apply the filters as Infrahub does: a task has its links only once a worker started it."""
@@ -199,6 +208,7 @@ class Task:
             "branch": self.branch,
             "created_at": (created_at := (_START + timedelta(seconds=self.created)).isoformat()),
             "start_time": created_at if self.has_started and self.state not in _WAITING_STATES else None,
+            "updated_at": (_START + timedelta(seconds=self.created + self.duration)).isoformat(),
             "parameters": {"model": model},
             "logs": _edges(
                 [
@@ -569,7 +579,7 @@ async def test_checks_are_finished_when_a_second_read_confirms_it(infrahub: Fake
         "title": "Add widgets",
         "state": "open",
         "source_branch": _BRANCH,
-        "run_id": f"pipeline-1/{_USER_CHECK_DEFINITION}/Title of {_USER_CHECK_DEFINITION}",
+        "run_id": _task_id(_USER_CHECK_DEFINITION, f"Title of {_USER_CHECK_DEFINITION}"),
         "started_at": "2026-12-25T10:21:12+00:00",
         "finished": True,
         "result": "passed",
@@ -650,9 +660,10 @@ async def test_a_git_conflict_is_reported_after_the_repository_checks(infrahub: 
 
 
 # In a complete run, Infrahub starts both kinds of checks for each repository.
+_CHECKS_OF_ONE_REPOSITORY = ((_INTERNAL_CHECKS, 0), (_USER_CHECKS, 0.05))
 _SECOND_REPOSITORY = tuple(
-    Task(workflow, created=5, title="Second repository", repository="repository-2")
-    for workflow in (_INTERNAL_CHECKS, _USER_CHECKS)
+    Task(workflow, created=5 + delay, title="Second repository", repository="repository-2")
+    for workflow, delay in _CHECKS_OF_ONE_REPOSITORY
 )
 
 
@@ -671,20 +682,20 @@ async def test_the_repository_checks_of_a_complete_run_are_not_taken_for_a_git_c
         pytest.param(
             _run({_GENERATOR_CHECK: "RUNNING"}),
             f"Checks are still running: Title of {_GENERATOR_CHECK} "
-            f"(pipeline-1/{_GENERATOR_CHECK}/Title of {_GENERATOR_CHECK}).",
+            f"({_task_id(_GENERATOR_CHECK, f'Title of {_GENERATOR_CHECK}')}).",
             id="a check is running",
         ),
         pytest.param(
-            tuple(Task(_USER_CHECKS, "RUNNING", title=f"Repository {number}") for number in range(5)),
+            tuple(Task(_USER_CHECKS, "RUNNING", created=number, title=f"Repository {number}") for number in range(5)),
             "Checks are still running: "
-            f"Repository 0 (pipeline-1/{_USER_CHECKS}/Repository 0), "
-            f"Repository 1 (pipeline-1/{_USER_CHECKS}/Repository 1), "
-            f"Repository 2 (pipeline-1/{_USER_CHECKS}/Repository 2).",
+            f"Repository 0 ({_task_id(_USER_CHECKS, 'Repository 0')}), "
+            f"Repository 1 ({_task_id(_USER_CHECKS, 'Repository 1')}), "
+            f"Repository 2 ({_task_id(_USER_CHECKS, 'Repository 2')}).",
             id="many checks are running",
         ),
         pytest.param(
             (Task(_USER_TESTS, "SCHEDULED", title="victorious-squirrel"), Task(_USER_CHECKS, "RUNNING", title="gen")),
-            f"Checks are still running: gen (pipeline-1/{_USER_CHECKS}/gen).",
+            f"Checks are still running: gen ({_task_id(_USER_CHECKS, 'gen')}).",
             id="a check is running and another one waits",
         ),
         pytest.param(
@@ -870,10 +881,35 @@ def _cancelled(number: int, created: float) -> Task:
     )
 
 
-async def test_a_full_list_of_tasks_that_never_started_hides_the_result(infrahub: FakeInfrahub) -> None:
+async def test_200_later_tasks_that_never_started_do_not_hide_the_result(infrahub: FakeInfrahub) -> None:
     infrahub.shows(Snapshot((*_run(), *(_cancelled(number, created=60) for number in range(200))), _PASSED_VALIDATORS))
 
-    _assert_not_finished(await _wait(infrahub))
+    result = await _wait(infrahub)
+
+    assert result["result"] == "passed"
+    assert infrahub.clock.now == 5
+
+
+async def test_200_later_tasks_that_never_started_do_not_hide_a_cancelled_check(infrahub: FakeInfrahub) -> None:
+    cancelled = Task(_USER_CHECK_DEFINITION, "CANCELLED", created=7, title="logical-gecko", has_started=False)
+    others = (_cancelled(number, created=60) for number in range(200))
+    infrahub.shows(Snapshot((*_run(), cancelled, *others), _PASSED_VALIDATORS))
+
+    result = await _wait(infrahub)
+
+    assert result["result"] == "error"
+    assert [task["task_id"] for task in result["failed_tasks"]] == [cancelled.id]
+
+
+@pytest.mark.parametrize("state", ["open", "merged"])
+async def test_too_many_later_tasks_that_never_started_hide_the_result(infrahub: FakeInfrahub, state: str) -> None:
+    others = (_cancelled(number, created=60) for number in range(1_000))
+    infrahub.shows(Snapshot((*_run(), *others), _PASSED_VALIDATORS, state))
+
+    result = await _wait(infrahub)
+
+    _assert_not_finished(result)
+    assert "Infrahub has too many recent tasks" in result["message"]
 
 
 async def test_old_tasks_that_never_started_do_not_delay_the_result(infrahub: FakeInfrahub) -> None:
@@ -905,9 +941,19 @@ async def test_a_task_that_ended_before_it_started_is_an_error(
     assert [task["title"] for task in result["failed_tasks"]] == [f"Title of {workflow}"]
 
 
+def _crash_after(seconds: float, tasks: tuple[Task, ...]) -> tuple[Task, ...]:
+    """Return the tasks with repository checks that crashed ``seconds`` after they were created."""
+    return tuple(
+        replace(task, state="CRASHED", duration=seconds) if task.workflow == _REPOSITORY_CHECKS else task
+        for task in tasks
+    )
+
+
+_CRASHED_IN_REPOSITORY_CHECKS = _crash_after(3, _run({_USER_CHECKS: None, _USER_CHECK_DEFINITION: None}))
+
+
 async def test_repository_checks_that_failed_after_the_internal_checks_are_an_error(infrahub: FakeInfrahub) -> None:
-    states = {_REPOSITORY_CHECKS: "CRASHED", _USER_CHECKS: None, _USER_CHECK_DEFINITION: None}
-    infrahub.shows(Snapshot(_run(states), _PASSED_VALIDATORS))
+    infrahub.shows(Snapshot(_CRASHED_IN_REPOSITORY_CHECKS, _PASSED_VALIDATORS))
 
     result = await _wait(infrahub)
 
@@ -919,9 +965,9 @@ class TestRunOfMoreThan200Tasks:
     """Infrahub returns at most 200 tasks, the most recent ones, in one answer."""
 
     _repositories = tuple(
-        Task(workflow, created=5 + number / 10, title=f"Repository {number}", repository=f"repository-{number}")
+        Task(workflow, created=5 + number / 10 + delay, title=f"Repository {number}", repository=f"repository-{number}")
         for number in range(100)
-        for workflow in (_INTERNAL_CHECKS, _USER_CHECKS)
+        for workflow, delay in _CHECKS_OF_ONE_REPOSITORY
     )
 
     async def test_it_is_reported_with_the_start_of_the_run(self, infrahub: FakeInfrahub) -> None:
@@ -949,7 +995,7 @@ class TestRunOfMoreThan200Tasks:
 
     async def test_its_end_is_not_taken_for_a_git_conflict(self, infrahub: FakeInfrahub) -> None:
         """The repository checks failed after they started the internal checks of the last repository."""
-        first_tasks = _run({_REPOSITORY_CHECKS: "CRASHED"} | dict.fromkeys(_STARTED_BY_REPOSITORY_CHECKS))
+        first_tasks = _crash_after(20, _run(dict.fromkeys(_STARTED_BY_REPOSITORY_CHECKS)))
         definitions = tuple(
             Task(_USER_CHECK_DEFINITION, created=20, title=f"Definition {number}") for number in range(100)
         )
@@ -1030,6 +1076,24 @@ class TestChecksStartedAgain:
         with pytest.raises(ToolError, match="The proposed change has no run of the checks with the ID 'pipeline-1'"):
             await _wait(infrahub, previous_run_id="pipeline-1")
 
+    async def test_a_run_of_another_proposed_change_is_an_error(self, infrahub: FakeInfrahub) -> None:
+        other = Task(_USER_TESTS, pipeline_id="other-pipeline", proposed_change=_OTHER_PC)
+        infrahub.shows(Snapshot((*self._first_run, other), _PASSED_VALIDATORS))
+
+        with pytest.raises(ToolError, match=f"The proposed change has no run of the checks with the ID '{other.id}'"):
+            await _wait(infrahub, previous_run_id=other.id)
+
+    async def test_a_previous_run_is_found_when_its_last_task_never_started(self, infrahub: FakeInfrahub) -> None:
+        """Infrahub returns that task only after the 1,000 more recent ones."""
+        last = Task(_USER_CHECK_DEFINITION, "CANCELLED", created=7, title="logical-gecko", has_started=False)
+        others = (_cancelled(number, created=60) for number in range(1_000))
+        infrahub.shows(Snapshot((*self._first_run, last, *others, *self._second_run()), _PASSED_VALIDATORS))
+
+        result = await _wait(infrahub, previous_run_id=last.id)
+
+        assert result["started_at"] == self._second_run_started_at
+        assert result["result"] == "passed"
+
     async def test_a_previous_run_too_old_for_infrahub_to_return_is_not_an_error(self, infrahub: FakeInfrahub) -> None:
         """Infrahub returns at most 200 tasks, the most recent ones."""
         runs = [_run(pipeline_id=f"pipeline-{number}", created=600 * number) for number in range(20)]
@@ -1072,6 +1136,11 @@ class TestChecksStartedAgain:
                 id="run of only the repository checks",
             ),
             pytest.param((Task(_INTERNAL_CHECKS, "CRASHED"),), id="run that stopped on a Git conflict"),
+            pytest.param(_CRASHED_IN_REPOSITORY_CHECKS, id="complete run whose repository checks crashed"),
+            pytest.param(
+                _crash_after(3, (Task(_REPOSITORY_CHECKS), Task(_INTERNAL_CHECKS, created=2))),
+                id="run of only the repository checks, which crashed",
+            ),
         ],
     )
     async def test_the_run_before_one_that_stops_on_a_git_conflict_does_not_count(
@@ -1174,7 +1243,7 @@ class TestChecksStartedAgain:
         result = await _wait(infrahub)
 
         _assert_not_finished(result)
-        assert f"Checks are still running: Title of {_GENERATOR_CHECK} (pipeline-1/" in result["message"]
+        assert f"Checks are still running: Title of {_GENERATOR_CHECK} (" in result["message"]
 
     async def test_a_running_task_without_pipeline_id_of_the_second_run_is_waited_for(
         self, infrahub: FakeInfrahub
@@ -1238,9 +1307,9 @@ class TestOverlappingRuns:
     async def test_late_repository_checks_of_the_first_run_are_not_a_third_run(self, infrahub: FakeInfrahub) -> None:
         second_run = _run(pipeline_id="pipeline-2", created=10)
         late = tuple(
-            Task(workflow, created=100 + number, title=f"Late {number}", repository=f"repository-{number}")
+            Task(workflow, created=100 + number + delay, title=f"Late {number}", repository=f"repository-{number}")
             for number in range(2)
-            for workflow in (_INTERNAL_CHECKS, _USER_CHECKS)
+            for workflow, delay in _CHECKS_OF_ONE_REPOSITORY
         )
         infrahub.shows(Snapshot(_run(dict.fromkeys(_STARTED_BY_REPOSITORY_CHECKS)) + second_run + late))
 
@@ -1412,7 +1481,6 @@ class CheckWithOneError(WidgetCheck):
     [
         pytest.param("\nVLAN 10 is missing on:\n leaf1", "VLAN 10 is missing on:", id="first line is empty"),
         pytest.param("interface down\nLevel: 3", "Message: interface down", id="line that looks like the log"),
-        pytest.param(" " * 100_000 + "\nno VLAN", "no VLAN", id="many spaces, which must not block the server"),
     ],
 )
 async def test_the_reason_of_a_user_defined_check_is_never_a_separator_line(
@@ -1426,6 +1494,20 @@ async def test_the_reason_of_a_user_defined_check_is_never_a_separator_line(
     result = await _wait(infrahub)
 
     assert [failure["message"] for failure in result["failures"]] == [message]
+
+
+async def test_a_log_with_many_spaces_does_not_block_the_server(infrahub: FakeInfrahub) -> None:
+    widget_check = CheckWithOneError("alpha has no tag")
+    widget_check.log_info(" " * 50_000 + "\nend")
+    await widget_check.run(data={"widgets": []})
+    failed_check = _check("CoreStandardCheck", "Widget-Check", widget_check.log_entries)
+    infrahub.shows(Snapshot(_run(), (Validator("Check: widgets", conclusion="failure", checks=(failed_check,)),)))
+    start = time.process_time()
+
+    result = await _wait(infrahub)
+
+    assert [failure["message"] for failure in result["failures"]] == ["alpha has no tag"]
+    assert time.process_time() - start < _MAX_CPU_SECONDS
 
 
 async def test_a_user_defined_check_is_reported_with_the_first_line_of_each_error(infrahub: FakeInfrahub) -> None:
@@ -1696,7 +1778,7 @@ async def test_a_check_that_infrahub_could_not_run_is_an_error(infrahub: FakeInf
     assert result["result"] == "error"
     assert result["failed_tasks"] == [
         {
-            "task_id": f"pipeline-1/{_SCHEMA_INTEGRITY}/Title of {_SCHEMA_INTEGRITY}",
+            "task_id": _task_id(_SCHEMA_INTEGRITY, f"Title of {_SCHEMA_INTEGRITY}"),
             "title": f"Title of {_SCHEMA_INTEGRITY}",
             "workflow": _SCHEMA_INTEGRITY,
             "state": state,
@@ -1856,7 +1938,9 @@ async def test_the_number_of_failed_tasks_is_limited_and_the_total_is_given(infr
 
 
 def _repositories(count: int, state: str) -> tuple[Task, ...]:
-    return tuple(Task(_USER_CHECKS, state, title=f"Checks of repository {number}") for number in range(count))
+    return tuple(
+        Task(_USER_CHECKS, state, created=number, title=f"Checks of repository {number}") for number in range(count)
+    )
 
 
 @pytest.mark.parametrize(
@@ -1891,11 +1975,14 @@ async def test_the_progress_names_what_is_running(
     assert {call.kwargs["message"] for call in ctx.report_progress.await_args_list} == {message}
 
 
-async def test_an_unknown_proposed_change_is_an_error(infrahub: FakeInfrahub) -> None:
+@pytest.mark.parametrize("previous_run_id", [None, _run()[-1].id], ids=["no previous run", "previous run given"])
+async def test_an_unknown_proposed_change_is_an_error(infrahub: FakeInfrahub, previous_run_id: str | None) -> None:
     infrahub.shows(Snapshot(_run(), _PASSED_VALIDATORS))
 
     with pytest.raises(ToolError, match=f"Infrahub has no proposed change with the ID {_OTHER_PC}"):
-        await wait_for_proposed_change_checks(ctx=_ctx(infrahub), proposed_change_id=_OTHER_PC)
+        await wait_for_proposed_change_checks(
+            ctx=_ctx(infrahub), proposed_change_id=_OTHER_PC, previous_run_id=previous_run_id
+        )
 
 
 async def test_an_id_that_is_not_a_uuid_is_rejected_without_a_query(infrahub: FakeInfrahub) -> None:
