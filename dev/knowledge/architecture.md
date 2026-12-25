@@ -94,6 +94,9 @@ resources and middleware share:
   names that `get_nodes` accepts for a kind, in one place. Schema reads go
   through `schema_cache.py` so tools and resources share the same branch
   snapshot while passthrough callers are validated with their own client.
+- `node_data.py`: which entries of the `data` of `node_upsert` are attributes and
+  which are relationships, and the ID of each peer. See
+  [ADR 0013](../adr/0013-node-upsert-adds-peers.md).
 - `mcp_tasks.py`: everything about MCP tasks. `InfrahubTasksExtension` sets how
   long a result is kept and who can read a task, `infrahub_client()` yields the
   caller's client in a request and in a task, and `Wait` limits how long one

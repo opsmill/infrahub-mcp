@@ -136,13 +136,15 @@ Follow these steps in order:
 Read `infrahub://schema/{kind_ref}` to confirm:
 - Required vs optional attributes
 - Valid attribute names and types
-- Relationship structure
+- Relationship names, the kind of their peers, and their cardinality
 
 {catalog_hint}
 
 ### Step 2 — Apply the change
 - To **create or update** a node: call `node_upsert(kind="{kind_ref}", data={{...}})`.
   - Omit `id`/`hfid` to create; supply one to update an existing node.
+  - `data` contains attributes and relationships. Name a peer by its ID, or by its kind and human-friendly ID, \
+such as `LocationSite__atl1`.
 - To **delete** a node: call `node_delete(kind="{kind_ref}", id=... or hfid=...)`.
   - **Always confirm with the user before deleting.**
 - To create nodes with a **generator**: call `run_generator(generator=...)`, then `wait_for_task` with the returned \
@@ -168,8 +170,8 @@ the result.
 - **Never merge** the proposed change, even when its checks passed: a human reviews it and merges it in Infrahub.
 - You can continue making changes after calling `propose_changes`, but Infrahub does not run the checks again \
 until you start them: see `wait_for_proposed_change_checks`.
-- Only scalar attributes are supported in `node_upsert` data — \
-use `mutate_graphql` for relationship mutations."""
+- `node_upsert` adds peers to a relationship of cardinality many, and never removes one: \
+use `mutate_graphql` to remove a peer."""
 
     return [Message(body)]
 

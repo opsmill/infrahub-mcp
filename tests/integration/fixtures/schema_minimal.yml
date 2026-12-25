@@ -23,3 +23,16 @@ nodes:
       - name: quantity
         kind: Number
         optional: true
+    relationships:
+      - name: main_tag
+        peer: BuiltinTag
+        kind: Attribute
+        identifier: widget__main_tag
+        cardinality: one
+        optional: true
+      - name: tags
+        peer: BuiltinTag
+        kind: Attribute
+        identifier: widget__tags
+        cardinality: many
+        optional: true

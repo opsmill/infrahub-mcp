@@ -77,7 +77,8 @@ Approve and merge when ready. Until a human approves, the default branch is unto
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | `node_upsert` fails with "kind not found" | Schema name mismatch (case, namespace) | Ask the agent to read `infrahub://schema` first and copy the exact kind name. |
-| Agent tries to update a relationship and fails | `node_upsert` accepts scalar attributes only | Use `mutate_graphql` with a GraphQL mutation for relationship changes. |
+| `node_upsert` fails with "Peer not found" | The agent gave a name instead of a reference to the peer | Ask the agent to name the peer by its ID, or by its kind and human-friendly ID, such as `LocationSite__atl1`. |
+| Agent tries to remove a peer and fails | `node_upsert` adds peers and does not remove them | Ask the agent to use `mutate_graphql` with the `RelationshipRemove` mutation. |
 | `propose_changes` returns an error about no changes | Session branch is empty | Make at least one successful `node_upsert` / `node_delete` / `mutate_graphql` / `run_generator` call before proposing. |
 | Write tools are hidden from the agent | Server is in read-only mode, or user lacks the write scope | Check `INFRAHUB_MCP_READ_ONLY` and `INFRAHUB_MCP_AUTH_SCOPES_WRITE` on the server. |
 

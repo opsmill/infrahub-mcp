@@ -4,12 +4,15 @@ import logging
 from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
+from infrahub_sdk.client import InfrahubClient
 from infrahub_sdk.exceptions import GraphQLError, NodeNotFoundError
+from infrahub_sdk.node import InfrahubNode
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.connection import get_client
 from infrahub_mcp.errors import check_graphql_document, raise_tool_error, resolve_kind_schema
+from infrahub_mcp.node_data import InvalidFieldError, NodeData, read_node_data
 from infrahub_mcp.session_branch import (
     get_default_branch,
     get_session_branch,
@@ -25,11 +28,56 @@ logger = logging.getLogger(__name__)
 _NO_IDENTIFIER_MSG = "Provide either 'id' (UUID) or 'hfid' (human-friendly ID list) to identify the node."
 
 
+async def _create_node(client: InfrahubClient, kind: str, fields: NodeData, branch: str) -> InfrahubNode:
+    attributes = {name: {"value": value} for name, value in fields.attributes.items()}
+    node = await client.create(kind=kind, branch=branch, data={**attributes, **fields.peer, **fields.peers})
+    await node.save()
+    return node
+
+
+async def _update_node(node: InfrahubNode, fields: NodeData, saved: list[str]) -> None:
+    """Write ``fields`` on ``node``, and add the name of each field to ``saved`` once Infrahub has stored it."""
+    if fields.attributes or fields.peer:
+        for name, value in fields.attributes.items():
+            getattr(node, name).value = value
+        for name, peer_id in fields.peer.items():
+            setattr(node, name, peer_id)
+        await node.save()
+        saved += [*fields.attributes, *fields.peer]
+    for name, peer_ids in fields.peers.items():
+        # Saving the node with a list of peers would remove the peers that are not in the list.
+        await node.add_relationships(name, peer_ids)
+        saved.append(name)
+
+
+async def _find_node(
+    ctx: Context, client: InfrahubClient, kind: str, identifier: dict[str, Any], branch: str
+) -> InfrahubNode:
+    try:
+        return await client.get(kind=kind, branch=branch, **identifier)
+    except NodeNotFoundError as exc:
+        await raise_tool_error(ctx, exc, "Verify the id/hfid, or omit both to create the node.")
+    except GraphQLError as exc:
+        await raise_tool_error(ctx, exc, "Check that you can read this node on the session branch.")
+
+
+async def _refuse_to_create(ctx: Context, fields: NodeData, kind: str, names_hint: str) -> None:
+    """Raise when ``data`` describes no new node."""
+    if {"id", "hfid"} & set(fields.skipped):
+        await raise_tool_error(
+            ctx,
+            "`data` contains `id` or `hfid`. Nothing was saved.",
+            "To update a node, pass `id` or `hfid` as a parameter of node_upsert, next to `data`.",
+        )
+    if not (fields.attributes or fields.peer or fields.peers):
+        await raise_tool_error(ctx, f"`data` contains no attribute or relationship of {kind} to set.", names_hint)
+
+
 @mcp.tool(
     tags={"nodes", "write"},
     annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False, destructive_hint=False),
 )
-async def node_upsert(  # pylint: disable=too-many-locals
+async def node_upsert(
     ctx: Context,
     kind: Annotated[
         str,
@@ -39,8 +87,10 @@ async def node_upsert(  # pylint: disable=too-many-locals
         dict[str, Any],
         Field(
             description=(
-                "Flat {attribute: value} map. See infrahub://schema/{kind} for valid names. "
-                "Scalar attributes only; use mutate_graphql for relationships."
+                "Flat {name: value} map of attributes and relationships. See infrahub://schema/{kind} for valid "
+                "names. The value of a relationship is a peer, or a list of peers when its cardinality is many. "
+                "Name a peer by its ID, or by its kind and human-friendly ID, e.g. "
+                '{"name": "leaf-1", "site": "LocationSite__atl1", "tags": ["<id>", "BuiltinTag__blue"]}.'
             )
         ),
     ],
@@ -65,86 +115,72 @@ async def node_upsert(  # pylint: disable=too-many-locals
     (named after ``INFRAHUB_MCP_BRANCH_PATTERN``, ``mcp/session-YYYYMMDD-<hex>``
     by default). Use ``propose_changes`` to open a
     review once your changes are ready.
-    To discover available kinds and attributes, read the ``infrahub://schema``
-    resource. If your client does not support MCP resources, call the
-    ``get_schema`` tool instead.
+    To discover available kinds, attributes and relationships, read the
+    ``infrahub://schema`` resource. If your client does not support MCP resources,
+    call the ``get_schema`` tool instead.
 
     - **Create**: omit both ``id`` and ``hfid``.
     - **Update**: supply either ``id`` or ``hfid`` to identify the target node.
 
-    Only scalar attribute fields are accepted in ``data``. To set relationship
-    fields, use ``mutate_graphql`` with an appropriate GraphQL mutation.
+    On an update, a relationship of cardinality one gets the given peer in place of its
+    current one, and the peers of a relationship of cardinality many are **added**: the
+    tool never removes the other peers. To remove a peer, use ``mutate_graphql``, for example
+    ``mutation { RelationshipRemove(data: {id: "<node id>", name: "tags", nodes: [{id: "<peer id>"}]}) { ok } }``
 
     Parameters:
         kind: Node kind to create or update.
-        data: Flat attribute map ``{attribute_name: value}``.
+        data: Flat map of attributes and relationships ``{name: value}``.
         id: UUID of the node to update (update mode).
         hfid: Human-friendly ID segments of the node to update (update mode).
 
     Returns:
-        Dict with node id, display_label, and branch on success.
+        Dict with node id, display_label (as it was before the call, so null for a new node),
+        and branch on success. ``skipped_attributes`` and
+        ``warning`` are present when ``data`` contains read-only attributes, or names that
+        the kind does not have.
     """
     client = get_client(ctx)
     session_branch = await resolve_session_branch(ctx)
 
     # Validate kind exists
     schema = await resolve_kind_schema(ctx, client, kind, session_branch)
+    node = None
+    if id is not None or hfid is not None:
+        node = await _find_node(
+            ctx, client, schema.kind, {"id": id} if id is not None else {"hfid": hfid}, session_branch
+        )
+        # The caller can name a generic, which does not have all the fields of the node.
+        schema = await resolve_kind_schema(ctx, client, node.get_kind(), session_branch)
+    names_hint = f"Check attribute and relationship names against infrahub://schema/{schema.kind}."
 
-    sdk_data = {key: {"value": value} for key, value in data.items()}
-    unknown_attrs: list[str] = []
-
+    saved: list[str] = []
     try:
-        if id is not None or hfid is not None:
-            # Update path
-            get_kwargs: dict[str, Any] = {"kind": schema.kind, "branch": session_branch}
-            if id is not None:
-                get_kwargs["id"] = id
-            else:
-                get_kwargs["hfid"] = hfid
-
-            await ctx.info(f"Updating {kind} node on branch {session_branch}")
-            node = await client.get(**get_kwargs)
-            for attr_name, attr_payload in sdk_data.items():
-                attr = getattr(node, attr_name, None)
-                if attr is not None and hasattr(attr, "value"):
-                    attr.value = attr_payload["value"]
-                else:
-                    unknown_attrs.append(attr_name)
-            if unknown_attrs:
-                identifier = id or hfid
-                logger.warning(
-                    "Unknown attribute(s) %s on %s node %s; skipping",
-                    unknown_attrs,
-                    kind,
-                    identifier,
-                )
-            await node.save()
+        fields = await read_node_data(client, schema, data, session_branch)
+        if node is not None:
+            await ctx.info(f"Updating {schema.kind} node on branch {session_branch}")
+            await _update_node(node, fields, saved)
         else:
-            # Create path
-            await ctx.info(f"Creating {kind} node on branch {session_branch}")
-            node = await client.create(kind=schema.kind, branch=session_branch, **sdk_data)
-            await node.save()
-
-    except NodeNotFoundError as exc:
-        await raise_tool_error(ctx=ctx, error=exc, remediation=_NO_IDENTIFIER_MSG)
+            await _refuse_to_create(ctx, fields, schema.kind, names_hint)
+            await ctx.info(f"Creating {schema.kind} node on branch {session_branch}")
+            node = await _create_node(client, schema.kind, fields, session_branch)
+    except InvalidFieldError as exc:
+        await raise_tool_error(ctx, f"{exc} Nothing was saved.", names_hint)
     except GraphQLError as exc:
         await recover_after_write_error(ctx, exc)
-        await raise_tool_error(
-            ctx=ctx,
-            error=exc,
-            remediation=f"Check attribute names against infrahub://schema/{kind}.",
-        )
+        error = f"{exc} Already saved on the node: {', '.join(saved)}." if saved else exc
+        await raise_tool_error(ctx=ctx, error=error, remediation=names_hint)
 
     result: dict[str, Any] = {
         "id": node.id,
         "display_label": node.display_label,
         "branch": session_branch,
     }
-    if unknown_attrs:
-        result["skipped_attributes"] = unknown_attrs
+    if fields.skipped:
+        logger.warning("Field(s) %s of %s node %s cannot be set; skipping", fields.skipped, schema.kind, node.id)
+        result["skipped_attributes"] = fields.skipped
         result["warning"] = (
-            f"Attributes {unknown_attrs} are not defined on {kind}. "
-            f"Check infrahub://schema/{kind} for valid attribute names."
+            f"{fields.skipped} were not saved: they are read-only, or they are not attributes or relationships "
+            f"of {schema.kind}. Check infrahub://schema/{schema.kind}."
         )
     return result
 
@@ -308,10 +344,10 @@ async def mutate_graphql(
 ) -> dict[str, Any]:
     """Execute a GraphQL mutation against Infrahub — use only for complex writes that typed tools can't express.
 
-    Prefer ``node_upsert`` (create/update scalar attributes) or ``node_delete``
-    (remove a node) for straightforward changes; they validate against the
-    schema and produce clearer audit entries. Reach for ``mutate_graphql``
-    when you need relationship edits, bulk operations, or any mutation shape
+    Prefer ``node_upsert`` (create or update a node, with its relationships) or
+    ``node_delete`` (remove a node) for straightforward changes; they validate against
+    the schema and produce clearer audit entries. Reach for ``mutate_graphql``
+    when you need to remove peers, to change many nodes at once, or any mutation shape
     not covered by the typed tools. For reads, use ``query_graphql``.
 
     The mutation always runs on the **active session branch** (auto-created on the

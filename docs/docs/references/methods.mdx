@@ -360,16 +360,59 @@ Create or update a node on the active session branch.
 - **Create**: omit both `id` and `hfid`.
 - **Update**: supply either `id` or `hfid` to identify the target node.
 
-Only scalar attribute fields are accepted in `data`. To set relationship fields, use `mutate_graphql` with an appropriate GraphQL mutation.
+`data` contains the attributes and the relationships to set. Name each peer by its ID, or by its kind and human-friendly ID joined with `__`, such as `LocationSite__atl1`:
+
+```json
+{
+  "name": "atl1-leaf-01",
+  "site": "LocationSite__atl1",
+  "tags": ["18a4bf10-3c1d-4d0c-9f55-5b0f7a2e8c33", "BuiltinTag__fabric"]
+}
+```
+
+On an update, the cardinality of the relationship decides what happens to the current peers:
+
+- **Cardinality one**: the new peer replaces the current one.
+- **Cardinality many**: the tool adds the peers in the list and keeps the others.
+
+The tool cannot leave a relationship without a peer, and it removes no peer of a relationship of cardinality many. It is therefore not marked as destructive, and a client that asks for confirmation only before destructive tools does not ask for each change. To remove a peer, use `mutate_graphql`:
+
+```graphql
+mutation {
+  RelationshipRemove(data: {id: "<node ID>", name: "tags", nodes: [{id: "<peer ID>"}]}) {
+    ok
+  }
+}
+```
 
 #### Parameters
 
 <!-- vale off -->
 - **kind** (string, required): kind of the node to create or update
-- **data** (object, required): flat `{attribute: value}` map; scalar attributes only
+- **data** (object, required): `{name: value}` map of attributes and relationships. The value of a relationship is a peer, or a list of peers when its cardinality is many
 - **id** (string): UUID of an existing node to update (update mode)
 - **hfid** (array of string): human-friendly ID segments of an existing node (update mode)
 <!-- vale on -->
+
+#### Result
+
+<!-- vale off -->
+- **id**: the node
+- **display_label**: the label of the node before the update, or `null` for a new node
+- **branch**: the session branch on which the node was written
+- **skipped_attributes**, **warning**: present when `data` contains read-only attributes, or names that the kind does not have. The other fields were saved
+<!-- vale on -->
+
+#### Errors
+
+- No node has this `id` or `hfid`. The tool does not create it: call the tool again without `id` and `hfid`.
+- A peer does not exist, or its kind is not one that the relationship accepts. Nothing is saved.
+- The value does not fit the relationship: a list for a relationship of cardinality one, `null` or an empty list. Nothing is saved.
+- `data` contains `children`, the relationship from a node to the nodes below it in a hierarchy. Set `parent` on each child instead. Nothing is saved.
+- The value of a mandatory attribute is `null`. Nothing is saved.
+- The relationship is read-only. Nothing is saved.
+- `data` contains `id` or `hfid` for a new node. To update a node, pass them as parameters of the tool. Nothing is saved.
+- Infrahub refused a peer of a relationship of cardinality many, for example because this peer already belongs to another node. On an update, Infrahub can have saved the other fields: the error lists them.
 
 <!-- vale off -->
 ### node_delete
@@ -423,7 +466,7 @@ Open a proposed change (pull request) from the active session branch to the defa
 - non-idempotent
 - potentially destructive
 
-Execute a GraphQL mutation against Infrahub — use only for complex writes that the typed tools can't express (relationship edits, bulk operations, mutations not covered by `node_upsert` / `node_delete`). The mutation always runs on the active session branch; there is no branch override. To target a different branch deliberately, switch the session with `reset_session_branch` first. Branch-management mutations (`BranchMerge`, `BranchRebase`, `BranchDelete`, …) and schema mutations are rejected — they would bypass session isolation and the review gate.
+Execute a GraphQL mutation against Infrahub — use only for complex writes that the typed tools can't express (removal of peers, bulk operations, mutations not covered by `node_upsert` / `node_delete`). The mutation always runs on the active session branch; there is no branch override. To target a different branch deliberately, switch the session with `reset_session_branch` first. Branch-management mutations (`BranchMerge`, `BranchRebase`, `BranchDelete`, …) and schema mutations are rejected — they would bypass session isolation and the review gate.
 
 #### Parameters
 

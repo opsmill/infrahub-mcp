@@ -211,9 +211,11 @@ def infrahub_agent() -> str:
         prompt += """
 
 ### Write
-- **`node_upsert`** — create or update a node. Omit `id`/`hfid` to create; supply one to update.
+- **`node_upsert`** — create or update a node, with its attributes and relationships. Omit `id`/`hfid` to create; \
+supply one to update. An update replaces the peer of a relationship of cardinality one, and adds peers to a \
+relationship of cardinality many without removing the others.
 - **`node_delete`** — delete a node by `id` or `hfid`.
-- **`mutate_graphql`** — execute a GraphQL mutation.
+- **`mutate_graphql`** — execute a GraphQL mutation, for example to remove a peer.
 - **`run_generator`** — start a generator on your session branch, then call `wait_for_task` with the returned \
 `task_id`. A generator also deletes the nodes that it created earlier and no longer creates.
 - **`propose_changes`** — open a proposed change from your session branch to the default branch for human review.
@@ -241,7 +243,7 @@ and why any of them failed.
 
 - Never modify the default branch directly.
 - Never merge a proposed change, even when its checks passed: a human reviews it and merges it in Infrahub.
-- Prefer `node_upsert` over raw GraphQL mutations for simple attribute changes.
+- Prefer `node_upsert` over raw GraphQL mutations to set attributes and relationships.
 - Always confirm with the user before deleting nodes."""
     else:
         prompt += """

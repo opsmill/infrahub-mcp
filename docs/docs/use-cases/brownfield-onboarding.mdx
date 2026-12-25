@@ -40,13 +40,14 @@ node_upsert(
         "name": "spine-01",
         "role": "spine",
         "serial": "JPE12345",
+        "site": "LocationSite__atl1",
     },
 )
 ```
 
-If a `DcimDevice` with `name=spine-01` already exists on the session branch, `node_upsert` updates it. If not, it's created. Either way, running the same command twice has the same effect.
+If a `DcimDevice` with `name=spine-01` already exists on the session branch, `node_upsert` updates it. If not, the tool returns an error, and the agent creates the device by calling `node_upsert` again without `hfid`.
 
-`node_upsert` accepts **scalar attributes only**. For relationships (assigning a device to a site, wiring interfaces to circuits), use `mutate_graphql` with a targeted mutation.
+`node_upsert` sets **relationships** as well as attributes: name each peer by its ID, or by its kind and human-friendly ID, such as `LocationSite__atl1`. For a relationship of cardinality many, the tool adds the peers in the list and keeps the others, so running the import again does not remove a peer that someone else added.
 
 ## 3. Watch the session branch accumulate
 
@@ -56,7 +57,7 @@ All writes in the session go to the auto-created `mcp/session-YYYYMMDD-<hex>` br
 resource: infrahub://branches
 ```
 
-If the agent catches a mapping issue at row 200, it can course-correct — re-run the earlier writes with corrected data, and the HFID-keyed upserts deduplicate transparently.
+If the agent finds a mapping error at row 200, it can run the earlier writes again with corrected data: Infrahub updates the existing nodes and creates no duplicates. A wrong peer of a relationship of cardinality many stays on the node, so the agent must also remove it with `mutate_graphql` and the `RelationshipRemove` mutation.
 
 ## 4. Batch size and rate limiting
 
@@ -90,7 +91,7 @@ The session branch remains active after `propose_changes`. If review turns up is
 ## Patterns worth keeping
 
 - **HFID-keyed upserts** are the cornerstone of brownfield work: they let you re-run imports without duplicates.
-- **Scalar vs. relationship writes**: `node_upsert` for scalars, `mutate_graphql` for relationships.
+- **Setting vs. removing peers**: `node_upsert` sets attributes and adds peers, `mutate_graphql` removes peers.
 - **One proposed change per logical batch**: one for devices, another for interfaces, another for cabling — reviewers can reason about each independently.
 - **Dry-run with `INFRAHUB_MCP_READ_ONLY=true` first**: have the agent generate the *plan* as text, not writes, so you can sanity-check the mapping before enabling writes.
 

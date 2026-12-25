@@ -21,6 +21,7 @@ Connects AI assistants to Infrahub over the open MCP standard, so agents can rea
   - `config.py` — `ServerConfig` via pydantic-settings
   - `auth.py` — OIDC provider factory and identity helpers
   - `schema.py`, `traversal.py` — shared schema-fetching and graph-traversal logic used by the tools and resources
+  - `node_data.py` — reads the attributes and relationships that `node_upsert` receives, and finds the peers
   - `mcp_tasks.py` — MCP tasks: the FastMCP extension, who can read a task, and how long a tool call waits
   - `infrahub_tasks.py`, `proposed_change_checks.py`, `branch_diff.py` — follow an Infrahub task, the checks of a proposed change, and the diff of a branch
   - `utils.py`, `constants.py` — client and session-branch helpers, shared constants
