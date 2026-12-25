@@ -9,8 +9,9 @@
 An agent that prepares a change needs the result of work that Infrahub does in
 the background: a generator run, the checks of a proposed change, and the diff
 of a branch. This work takes from a few seconds to many minutes. Many MCP
-clients stop waiting for the answer to a request after 60 seconds, so a tool
-that waits for the end inside one request fails for a long run.
+clients stop waiting for the answer to a request after 60 seconds, which is
+[the default of the MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk/blob/v1.x/src/shared/protocol.ts).
+A tool that waits for the end inside one request then fails for a long run.
 
 The MCP extension `io.modelcontextprotocol/tasks` solves this for a client that
 declares it: the server answers a tool call with a task, and the client reads
@@ -88,10 +89,11 @@ Three facts limit the design:
   while it runs as a task. The waiting tools therefore limit the size of their
   results and translate connection errors themselves, and the audit log and
   `/metrics` record the call but not its result.
-- The server requires FastMCP 4.2.11 or later. Version 4.2.0 added the setting
-  that keeps a finished result for more than 15 minutes. Version 4.2.11
-  restarts a task worker that stops unexpectedly. Before it, the server kept
-  accepting tasks that never ended.
+- The server requires FastMCP 4.2.11 or later. [Version 4.2.0](https://gofastmcp.com/changelog#v4-2-0)
+  added the setting that keeps a finished result for more than 15 minutes.
+  [Version 4.2.11](https://gofastmcp.com/changelog#v4-2-11) contains security
+  fixes for tasks, and restarts a task worker that stops unexpectedly. Before
+  it, the server kept accepting tasks that never ended.
 - The code depends on details of Infrahub that are not a stable API. An Infrahub
   release that changes one of them needs a change here:
   - `proposed_change_checks.py`: the names and parameters of the workflows in
@@ -100,7 +102,11 @@ Three facts limit the design:
     message of the first run of a generator check or an artifact check.
   - `infrahub_tasks.py`: the last log line of a task.
 
-  The names of the workflows are the same in Infrahub 1.8.0 to 1.12.7.
+  The names of the workflows are the same in Infrahub 1.8.0 to 1.12.7, except
+  `git-repository-check-import-status`, which exists from 1.12.0.
+- Infrahub does not say to which run the internal checks of a repository belong.
+  When two runs start within a few seconds of each other and one of these checks
+  crashes, the tool can attribute it to the wrong run.
 
 ## Alternatives Considered
 

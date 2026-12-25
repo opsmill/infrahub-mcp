@@ -421,7 +421,7 @@ class TestWaitForTask:
     async def test_unknown_task_says_why_it_can_be_missing(self) -> None:
         client = _infrahub({"InfrahubTask": {"edges": []}})
 
-        with pytest.raises(ToolError, match=rf"(?s)no task with the ID {_TASK_ID}.*deletes old tasks"):
+        with pytest.raises(ToolError, match=rf"(?s)no task with the ID {_TASK_ID}.*may have been deleted"):
             await wait_for_task(ctx=_ctx(make_app_context(client)), task_id=_TASK_ID)
 
     @pytest.mark.parametrize("task_id", ["", "gen-ok"], ids=["empty", "name-of-a-generator"])

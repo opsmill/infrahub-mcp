@@ -158,15 +158,17 @@ With a client that supports [MCP tasks](https://modelcontextprotocol.io/extensio
 | Mode | Who can read the result of a task, or cancel it |
 | --- | --- |
 | `none` | Anyone who can reach the server and has the ID of the task. The server has no identity to compare. |
-| `oidc` | The user who started the task, from the same OAuth client. If the token has no `sub` claim, only a request with the same access token. |
+| `oidc` | The user who started the task, from any MCP client that is signed in as this user. If the token has no `sub` claim, only a request with the same access token. |
 | `token-passthrough` | A request with the same API token as the request that started the task. |
 | `basic-passthrough` | A request with the same username and password as the request that started the task. |
 
-For any other caller, the server answers that the task was not found, as it does for an ID that does not exist. This also happens to the user who started the task when they change their token or password while the task runs. The agent can then call the tool again with the same Infrahub ID, because the work continues in Infrahub.
+For any other caller, the server answers that the task was not found, as it does for an ID that does not exist. This also happens to the user who started the task when they change their token or password while the task runs. The agent can then call the tool again with the same Infrahub ID or, for `get_branch_diff`, with the name of the branch, because the work continues in Infrahub.
 
 ### Credentials in MCP tasks
 
-A task calls Infrahub after the request that started it has ended. In the `token-passthrough` and `basic-passthrough` modes, the task uses the credentials of that request, so each user still works in Infrahub with their own account. The server therefore keeps the headers of the request in memory, without encryption, with the task. It removes them when the task expires, not when the task ends: by default, 2 hours and 15 minutes after the client last read the task (the value of `INFRAHUB_MCP_TASK_TIMEOUT` plus 1 hour and 15 minutes). It does not write them to disk or to another service.
+A task calls Infrahub after the request that started it has ended. In the `token-passthrough` and `basic-passthrough` modes, the task uses the credentials of that request, so each user still works in Infrahub with their own account.
+
+In every authentication mode, the server keeps the headers of the request in memory, without encryption, with the task. In the `oidc` mode, it also keeps the access token of the user. It removes them when the task expires, not when the task ends: by default, 2 hours and 15 minutes after the client last read the task (the value of `INFRAHUB_MCP_TASK_TIMEOUT` plus 1 hour and 15 minutes). It does not write them to disk or to another service.
 
 ## Read-only mode
 

@@ -103,7 +103,7 @@ Find nodes by part of a value. The query is matched as a substring against every
 - idempotent
 - no destroy
 
-Return the current MCP session state: the active session branch, if any, and the address of the Infrahub instance. The server creates the session branch on the first call to `node_upsert`, `node_delete`, `mutate_graphql` or `run_generator`, and names it after `INFRAHUB_MCP_BRANCH_PATTERN`, `mcp/session-YYYYMMDD-<hex>` by default. You can also select a branch with `reset_session_branch(branch=...)`. Until then, `session_branch` is `null`. The read tools do not follow the session branch: they read the default branch unless you pass `branch`.
+Return the current MCP session state: the active session branch, if any, and the address of the Infrahub instance. The server creates the session branch on the first call to `node_upsert`, `node_delete`, `mutate_graphql` or `run_generator`, and names it after `INFRAHUB_MCP_BRANCH_PATTERN`, `mcp/session-YYYYMMDD-<hex>` by default. You can also select a branch with `reset_session_branch(branch=...)`. Until then, `session_branch` is `null`. The read tools read the default branch unless you pass `branch`. The exception is `get_branch_diff`, which compares the session branch with the default branch, and needs `branch` when there is no session branch.
 
 The response contains `session_branch` (string or `null`), `has_session_branch` (boolean) and `infrahub_address`, which is `unknown` when `INFRAHUB_ADDRESS` is not set.
 
@@ -271,7 +271,7 @@ A task that failed is a result, not a tool error: read `state`.
 #### Errors
 
 - `task_id` is not a UUID.
-- Infrahub has no task with this ID. Infrahub deletes old tasks, and the tasks of a deleted branch.
+- Infrahub has no task with this ID. An administrator can delete old tasks with `infrahub tasks flush flow-runs`, and recent versions of Infrahub delete the tasks of a deleted branch.
 
 <!-- vale off -->
 ### wait_for_proposed_change_checks
@@ -317,7 +317,7 @@ Requires Infrahub 1.8.0 or later. Before Infrahub 1.11.10, a check that raised a
   - `error`: a task that starts or groups the checks failed, or a validator did not complete, so some checks may not have run
 - **validators**: each validator with its `name`, `state` and `conclusion`
 - **failures**: up to 50 failed checks, and up to 20 for one validator, each with `validator`, `check` and `message`. `failure_count` is the number of failed checks. When an artifact check ran more than once, `message` does not contain the reason, because Infrahub keeps the message of the first run: view the log of the latest task of the check in Infrahub. For a Generator check that ran more than once, the reason comes from the log of its latest task, and the same limit applies when that log has no error or is not found
-- **failed_tasks**: up to 10 Infrahub tasks that failed, each with `task_id`, `title`, `state`, `validator` and `message`. It can contain entries when `result` is `failed` or `error`, and also when `finished` is `false`. For a task that ended before it started, `title` is a random name and `message` is `null`: use `state` and `validator`. `failed_task_count` is their total number, or a lower number when more than 200 tasks failed
+- **failed_tasks**: up to 10 Infrahub tasks that failed, each with `task_id`, `title`, `workflow`, `state`, `validator` and `message`. It can contain entries when `result` is `failed` or `error`, and also when `finished` is `false`. For a task that ended before it started, `title` is a random name and `message` is `null`: use `workflow`, `state` and `validator`. `failed_task_count` is their total number, or a lower number when more than 200 tasks failed
 - **message**: present when `finished` is `false`
 <!-- vale on -->
 
@@ -325,7 +325,7 @@ The tool stops waiting before its time limit in three cases, and returns `finish
 
 - The proposed change is no longer open and its checks have not finished.
 - The checks have started, but no check has run for 10 minutes and Infrahub has not reported all of them.
-- Infrahub has not started the checks for 30 minutes.
+- Infrahub has not started the checks, or the checks that remain have waited for a worker, for 30 minutes.
 
 #### Errors
 

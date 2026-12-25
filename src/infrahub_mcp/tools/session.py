@@ -21,8 +21,9 @@ async def get_session_info(ctx: Context) -> dict[str, Any]:
     explicitly by ``reset_session_branch(branch=...)``. Auto-created branch names follow
     ``INFRAHUB_MCP_BRANCH_PATTERN`` (``mcp/session-YYYYMMDD-<hex>`` by default); a branch
     selected with ``reset_session_branch(branch=...)`` can be any existing writable branch.
-    Until the first write or an explicit selection, ``session_branch`` is ``None`` and all
-    read tools target the default branch.
+    Until the first write or an explicit selection, ``session_branch`` is ``None``. The
+    read tools target the default branch unless you pass ``branch``, except
+    ``get_branch_diff``, which uses the session branch.
 
     Typical uses:
 

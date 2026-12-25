@@ -88,10 +88,11 @@ _GENERATOR_CHECK_KIND = "CoreGeneratorCheck"
 _CONFIRM_SECONDS = 5.0
 # Most tasks are not visible while they wait for a worker, which takes minutes when the workers are busy.
 _MAX_IDLE_SECONDS = 600.0
-# Before its first visible task, a run waits for a worker and computes the diff of the branch.
+# A run waits for a worker before its first visible task, and a task whose worker stopped can wait for good.
 _MAX_START_SECONDS = 1800.0
 # The most that Infrahub returns in one query.
 _MAX_TASKS = 200
+_MAX_TASK_PAGES = 5
 _MAX_VALIDATORS = 1000
 _MAX_CHECKS_PER_VALIDATOR = 20
 _MAX_FAILURES = 50
@@ -109,10 +110,21 @@ query ProposedChangeChecks(
     edges { node { id display_label state { value } } }
   }
   started: InfrahubTask(related_node__ids: $related, workflow: $workflows, limit: $tasks) {
-    edges { node { id workflow title state created_at parameters } }
+    edges { node { id workflow title state created_at start_time parameters } }
   }
   waiting: InfrahubTask(state: [SCHEDULED, PENDING, RUNNING], workflow: $waiting, limit: $tasks) {
-    edges { node { id workflow title state created_at parameters } }
+    edges { node { id workflow title state created_at start_time parameters } }
+  }
+  never_started: InfrahubTask(state: [FAILED, CRASHED, CANCELLED], workflow: $waiting, limit: $tasks) {
+    edges { node { id workflow title state created_at start_time parameters } }
+  }
+}
+"""
+
+_OLDER_TASKS_QUERY = """
+query OlderTasks($related: [String], $workflows: [String], $tasks: Int, $offset: Int) {
+  started: InfrahubTask(related_node__ids: $related, workflow: $workflows, limit: $tasks, offset: $offset) {
+    edges { node { id workflow title state created_at start_time parameters } }
   }
 }
 """
@@ -181,7 +193,7 @@ query TaskLogLines($ids: [String], $log_limit: Int) {
 _ARTIFACT_CHECK_LOG_LINE = re.compile(r"^Trigger processing of ")
 
 # A user-defined check stores each entry of its log as "Message: <text>" and "Level: <level>", after a separator line.
-_LOGGED_ERROR = re.compile(r"^Message:\s*(.*)(?:\n(?!Message: |Level: ).*)*\nLevel: ERROR$", re.MULTILINE)
+_LOGGED_ERROR = re.compile(r"^Message: (.*(?:\n(?!Message: |Level: ).*)*)\nLevel: ERROR$", re.MULTILINE)
 
 # When one of these checks runs again, Infrahub updates its conclusion but keeps the message of the first run.
 _KEEPS_FIRST_MESSAGE = frozenset({"CoreArtifactCheck", _GENERATOR_CHECK_KIND})
@@ -276,13 +288,16 @@ class ChecksRun:
         first_tasks = {task.pipeline_id: task for task in reversed(run) if task.pipeline_id is not None}
         if first_tasks:
             newest = max(first_tasks.values(), key=lambda task: task.created_at)
-            git_conflict_run = [task for task in git_conflict_run if task.created_at >= newest.created_at]
             run = [
                 task
                 for task in run
                 if task.pipeline_id == newest.pipeline_id
                 or (task.pipeline_id is None and task.created_at >= newest.created_at)
             ]
+            # A repository-checks task that failed can have started the internal checks of a repository only.
+            has_stopped = any(task.workflow == _REPOSITORY_CHECKS and task.state in FAILED_STATES for task in run)
+            if has_stopped or (git_conflict_run and git_conflict_run[0].created_at < newest.created_at):
+                git_conflict_run = []
         run = git_conflict_run or run
         selected = {task.id for task in run}
         return cls(
@@ -304,6 +319,11 @@ class ChecksRun:
     def started_at(self) -> datetime | None:
         """Creation time of the first task."""
         return self.tasks[0].created_at if self.tasks else None
+
+    @property
+    def stopped_on_git_conflict(self) -> bool:
+        """Whether Infrahub started only the internal checks of the repositories."""
+        return bool(self.tasks) and all(task.workflow == _INTERNAL_CHECKS for task in self.tasks)
 
     @property
     def active(self) -> list[CheckTask]:
@@ -333,10 +353,7 @@ class ChecksRun:
         if not self.tasks or self.active:
             return False
         if not self.with_workflow(_USER_TESTS):
-            # A Git conflict between the branches: Infrahub runs only the repository checks.
-            return bool(self.with_workflow(_INTERNAL_CHECKS)) and not (
-                self.with_workflow(_RUN_GENERATORS) or self.with_workflow(_REPOSITORY_CHECKS)
-            )
+            return self.stopped_on_git_conflict
         if not self.with_workflow(_RUN_GENERATORS):
             return False
         if self._completed(_RUN_GENERATORS) and not (
@@ -396,16 +413,76 @@ def _describe(validators: list[dict[str, Any]], run: ChecksRun) -> str:
     return f"{text}. Running: {', '.join(titles[:_MAX_TITLES])}{more}"
 
 
+def _latest_run(data: dict[str, Any], proposed_change_id: str, previous_run_id: str | None) -> ChecksRun:
+    """Return the most recent run from the lists of tasks.
+
+    A task is linked to its proposed change only when a worker starts it. Until then, or
+    when it ended before, its parameters name the proposed change.
+    """
+    not_linked = map(CheckTask.from_node, [*edges(data, "waiting"), *edges(data, "never_started")])
+    tasks = {task.id: task for task in not_linked if task.proposed_change_id == proposed_change_id}
+    tasks |= {task.id: task for task in map(CheckTask.from_node, edges(data, "started"))}
+    return ChecksRun.latest(tasks.values(), previous_run_id)
+
+
+def _can_hide_tasks(nodes: list[dict[str, Any]], run: ChecksRun) -> bool:
+    """Return whether a list, which has the most recent tasks first, can be too short for the tasks of ``run``."""
+    if len(nodes) < _MAX_TASKS:
+        return False
+    oldest = nodes[-1]["start_time"] or nodes[-1]["created_at"]
+    return run.started_at is None or datetime.fromisoformat(oldest) >= run.started_at
+
+
+def _knows_start(started: list[dict[str, Any]], run: ChecksRun) -> bool:
+    """Return whether the list of tasks goes back to the start of ``run``.
+
+    A complete run starts with the generators. When no complete run precedes a run that
+    stopped on a Git conflict, its tasks can also be the end of a longer run.
+    """
+    if not run.stopped_on_git_conflict:
+        return bool(run.with_workflow(_RUN_GENERATORS))
+    return any(task["workflow"] == _RUN_GENERATORS for task in started)
+
+
+async def _read_state(
+    wait: Wait, client: InfrahubClient, proposed_change_id: str, previous_run_id: str | None
+) -> tuple[dict[str, Any], bool] | None:
+    """Read the state of the checks, and whether tasks of the most recent run can be missing from it.
+
+    Returns ``None`` when Infrahub does not answer.
+    """
+    tasks = {"related": [proposed_change_id], "workflows": _PIPELINE_WORKFLOWS, "tasks": _MAX_TASKS}
+    data = await wait.query(
+        client,
+        _CHECKS_STATE_QUERY,
+        {"pc": proposed_change_id, "waiting": _VISIBLE_WHILE_WAITING, "validators": _MAX_VALIDATORS, **tasks},
+    )
+    if data is None:
+        return None
+    last_page = edges(data, "started")
+    pages = 1
+    while True:
+        run = _latest_run(data, proposed_change_id, previous_run_id)
+        is_cut = len(last_page) == _MAX_TASKS and (
+            _can_hide_tasks(last_page, run) or not _knows_start(edges(data, "started"), run)
+        )
+        if not is_cut or pages == _MAX_TASK_PAGES:
+            break
+        older = await wait.query(client, _OLDER_TASKS_QUERY, tasks | {"offset": pages * _MAX_TASKS})
+        if older is None:
+            return None
+        pages += 1
+        last_page = edges(older, "started")
+        data["started"]["edges"].extend(older["started"]["edges"])
+    return data, is_cut or any(_can_hide_tasks(edges(data, name), run) for name in ("waiting", "never_started"))
+
+
 def _read_progress(data: dict[str, Any], previous_run_id: str | None) -> ChecksProgress | None:
     """Return the state of the checks, or ``None`` when the proposed change does not exist."""
     nodes = edges(data, "CoreProposedChange")
     if not nodes:
         return None
     node = nodes[0]
-    started = [CheckTask.from_node(task) for task in edges(data, "started")]
-    waiting = [CheckTask.from_node(task) for task in edges(data, "waiting")]
-    tasks = {task.id: task for task in waiting if task.proposed_change_id == node["id"]}
-    tasks |= {task.id: task for task in started}
     return ChecksProgress(
         proposed_change=ProposedChange(
             id=node["id"],
@@ -413,9 +490,24 @@ def _read_progress(data: dict[str, Any], previous_run_id: str | None) -> ChecksP
             state=node["state"]["value"],
             source_branch=node["source_branch"]["value"],
         ),
-        run=ChecksRun.latest(tasks.values(), previous_run_id),
+        run=_latest_run(data, node["id"], previous_run_id),
         finished=False,
     )
+
+
+class _Activity:
+    """Remembers when the checks last ran or changed."""
+
+    def __init__(self, now: float) -> None:
+        self._last = now
+        self._run: ChecksRun | None = None
+
+    def is_too_old(self, run: ChecksRun, now: float) -> bool:
+        """Return whether nothing has happened for longer than the limit for the state of ``run``."""
+        if run != self._run or any(task.state == RUNNING for task in run.active):
+            self._last, self._run = now, run
+        waits_for_a_worker = run.active or not run.tasks
+        return now - self._last > (_MAX_START_SECONDS if waits_for_a_worker else _MAX_IDLE_SECONDS)
 
 
 async def follow_checks(
@@ -423,45 +515,33 @@ async def follow_checks(
 ) -> ChecksProgress | None:
     """Follow the most recent run of the checks until it is finished or ``wait`` is over.
 
-    It also stops when nothing changes for ``_MAX_IDLE_SECONDS`` while no task is active, or
-    for ``_MAX_START_SECONDS`` before the first task. Returns ``None`` when Infrahub has no
-    proposed change with this id.
+    It also stops when nothing changes: for ``_MAX_IDLE_SECONDS`` when no task is active, for
+    ``_MAX_START_SECONDS`` when there is no task yet or the active ones wait for a worker.
+    Returns ``None`` when Infrahub has no proposed change with this id.
     """
-    variables = {
-        "pc": proposed_change_id,
-        "related": [proposed_change_id],
-        "workflows": _PIPELINE_WORKFLOWS,
-        "waiting": _VISIBLE_WHILE_WAITING,
-        "tasks": _MAX_TASKS,
-        "validators": _MAX_VALIDATORS,
-    }
     progress: ChecksProgress | None = None
     complete_since: float | None = None
     complete_run: ChecksRun | None = None
-    last_run: ChecksRun | None = None
-    last_activity = wait.elapsed
+    activity = _Activity(wait.elapsed)
     while True:
-        data = await wait.query(client, _CHECKS_STATE_QUERY, variables)
-        if data is not None:
+        state = await _read_state(wait, client, proposed_change_id, previous_run_id)
+        if state is not None:
+            data, is_cut = state
             progress = _read_progress(data, previous_run_id)
             if progress is None:
                 return None
             run = progress.run
 
-            # Infrahub returns the most recent tasks first, so a full list can hide a waiting task of these checks.
-            waiting_is_cut = len(edges(data, "waiting")) >= _MAX_TASKS
             expected = await _expected_artifact_checks(wait, client, run) if not run.active else None
-            if expected is None or waiting_is_cut or not run.is_complete(expected):
+            if expected is None or is_cut or not run.is_complete(expected):
                 complete_since = None
             elif complete_since is None or complete_run != run:
                 complete_since, complete_run = wait.elapsed, run
             elif wait.elapsed - complete_since >= _CONFIRM_SECONDS:
                 return replace(progress, finished=True)
 
-            if run.active or complete_since is not None or run != last_run:
-                last_activity, last_run = wait.elapsed, run
-            is_idle = wait.elapsed - last_activity > (_MAX_IDLE_SECONDS if run.tasks else _MAX_START_SECONDS)
-            if complete_since is None and (is_idle or progress.proposed_change.state != _OPEN_STATE):
+            has_stopped = activity.is_too_old(run, wait.elapsed) or progress.proposed_change.state != _OPEN_STATE
+            if has_stopped and complete_since is None:
                 return progress
             await wait.report(_describe(edges(data, "CoreValidator"), run))
         if not await wait.pause(wait.poll_seconds if complete_since is None else _CONFIRM_SECONDS):
@@ -492,7 +572,7 @@ def _check_message(check: dict[str, Any]) -> str:
     if _has_old_message(check):
         return _OLD_MESSAGE
     if message := check["message"]["value"]:
-        errors = [error for error in _LOGGED_ERROR.findall(message) if error]
+        errors = [error for entry in _LOGGED_ERROR.findall(message) if (error := shorten(entry))]
         return shorten("; ".join(errors) or message.lstrip("-\n"))
     if conflicts := (check.get("conflicts") or {}).get("value"):
         # The label of a schema check is its violation; that of a data check only names the attribute.
@@ -642,6 +722,7 @@ async def read_result(wait: Wait, client: InfrahubClient, progress: ChecksProgre
             {
                 "task_id": task.id,
                 "title": task.title,
+                "workflow": task.workflow,
                 "state": task.state,
                 "validator": names.get(task.validator_id or ""),
                 "message": outcomes[task.id].message if task.id in outcomes else None,

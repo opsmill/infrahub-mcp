@@ -50,7 +50,7 @@ The agent should:
 
 4. **Wait for the result**, with `wait_for_task(task_id="18a4c1f0-5d1e-4c56-9a37-0c5b7f0e6d21")`.
 
-The `state` of the result is `COMPLETED` when the Generator succeeded for every node. When it is `FAILED`, `message` contains the number of nodes for which the Generator failed, then their names and errors, for example `beta has no rack`. The message is cut after 500 characters, so view the task in Infrahub when many nodes failed. Correct the data of those nodes, then ask the agent to run the Generator again.
+The `state` of the result is `COMPLETED` when the Generator succeeded for every node. When it is `FAILED`, `message` contains the number of nodes for which the Generator failed, then their names and errors, for example `beta has no rack`. The message is cut after 500 characters, so view the task in Infrahub when many nodes failed. Before Infrahub 1.11.3, the message does not name the nodes: view the tasks of the Generator in Infrahub. Correct the data of those nodes, then ask the agent to run the Generator again.
 
 :::warning
 
@@ -172,7 +172,7 @@ When the checks have passed, review the proposed change in Infrahub and merge it
 
 ## Limits of MCP tasks
 
-These limits apply when your client supports MCP tasks. In each case, the operation in Infrahub continues, and the agent can call the same tool again with the same Infrahub ID, such as the `task_id` that `run_generator` returned, to get the result.
+These limits apply when your client supports MCP tasks. In each case, the operation in Infrahub continues, and the agent can call the same tool again to get the result: with the same Infrahub ID, such as the `task_id` that `run_generator` returned, or, for `get_branch_diff`, with the name of the branch.
 
 - **A restart of the MCP server ends the tasks that are running.** The server keeps its tasks in the memory of one process, and the name of the session branch too. Before the agent continues to write, ask it to select the same branch again with `reset_session_branch`. Otherwise its next write creates a new session branch.
 - **Tasks fail when several replicas of the MCP server run behind a load balancer**, because a replica does not have the tasks of the other replicas. Run one replica, or configure the load balancer to always send a client to the same replica.
@@ -187,7 +187,8 @@ These limits apply when your client supports MCP tasks. In each case, the operat
 | `run_generator` is not in the list of tools | The server is in read-only mode, or your token does not contain the write scope | Check `INFRAHUB_MCP_READ_ONLY` and `INFRAHUB_MCP_AUTH_SCOPES_WRITE` on the server. |
 | `run_generator` fails with "has no target" | The group of targets of the Generator is empty on the session branch | Add the nodes to the group, then run the Generator again. |
 | `run_generator` fails with "may have started" | Infrahub did not answer, so it is not known whether the Generator started | Ask the agent to send the query in the error message. It finds the task when the Generator runs. |
-| The client reports that a task was not found | The MCP server restarted, another replica received the request, or the client now sends other credentials | Ask the agent to call the waiting tool again with the same Infrahub ID. |
+| The client reports that a task was not found | The MCP server restarted, another replica received the request, or the client now sends other credentials | Ask the agent to call the same tool again with the same Infrahub ID or, for `get_branch_diff`, with the name of the branch. |
+| `wait_for_proposed_change_checks` returns `finished: false` each time, and says that the checks are waiting for a worker | The workers of Infrahub are busy or have stopped | Check that the workers run, and view the tasks of the proposed change in Infrahub. When nothing has changed after 30 minutes, ask the agent to start all the checks again, as in [step 5](#5-fix-the-data-and-run-the-checks-again). |
 | `wait_for_proposed_change_checks` returns `finished: false` each time, and says that Infrahub shows no task of these checks | The checks have not started because the workers of Infrahub are busy or have stopped, or Infrahub has deleted the tasks of an old run | View the checks of the proposed change in Infrahub. When they have not started after 30 minutes, ask the agent to start all the checks again, as in [step 5](#5-fix-the-data-and-run-the-checks-again). |
 | `wait_for_proposed_change_checks` returns `finished: false` each time, and says that no check is running | The checks are waiting for a worker, they stopped before the end, or someone started only some of them again | When the answer stays the same for more than 10 minutes, ask the agent to start all the checks again, as in [step 5](#5-fix-the-data-and-run-the-checks-again), or view the tasks of the proposed change in Infrahub. |
 

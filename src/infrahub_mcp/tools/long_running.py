@@ -67,7 +67,7 @@ async def wait_for_task(
             await raise_tool_error(
                 ctx,
                 f"Infrahub has no task with the ID {task_id}.",
-                "Check the ID. Infrahub deletes old tasks, and the tasks of a deleted branch.",
+                "Check the ID. The task may have been deleted, for example with its branch.",
             )
         result: dict[str, Any] = {
             "task_id": task.id,
@@ -96,7 +96,11 @@ def _unfinished_message(progress: ChecksProgress) -> str:
         # Until a task runs, its title is a random name.
         running = [f"{task.title} ({task.id})" for task in progress.run.active if task.state == RUNNING]
         if not running:
-            return f"The checks are waiting for an Infrahub worker. {_CALL_AGAIN}"
+            return (
+                f"The checks are waiting for an Infrahub worker. {_CALL_AGAIN} If the answer stays the same for more "
+                "than 30 minutes, ask the user to check that Infrahub's workers run and to view the tasks of the "
+                "proposed change in Infrahub, and start all the checks again only if the user agrees."
+            )
         return f"Checks are still running: {', '.join(running[:_MAX_NAMED_TASKS])}. {_CALL_AGAIN}"
     if not progress.run.tasks:
         return (
