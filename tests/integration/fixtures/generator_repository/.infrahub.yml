@@ -1,0 +1,16 @@
+---
+queries:
+  - name: widget_by_name
+    file_path: queries/widget_by_name.gql
+
+generator_definitions:
+  - name: tag-from-widget
+    file_path: generators/tag_from_widget.py
+    class_name: TagFromWidget
+    query: widget_by_name
+    targets: widgets
+    parameters:
+      name: name__value
+    # The other tests open proposed changes, whose checks would also run the generator.
+    execute_in_proposed_change: false
+    execute_after_merge: false

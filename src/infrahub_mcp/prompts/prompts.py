@@ -147,8 +147,8 @@ Read `infrahub://schema/{kind_ref}` to confirm:
 such as `LocationSite__atl1`.
 - To **delete** a node: call `node_delete(kind="{kind_ref}", id=... or hfid=...)`.
   - **Always confirm with the user before deleting.**
-- To create nodes with a **generator**: call `run_generator(generator=...)`, then `wait_for_task` with the returned \
-`task_id`.
+- To create nodes with a **generator**: call `get_generators()` to find it, `run_generator(generator=...)` to start \
+it, then `wait_for_task` with the returned `task_id`.
 
 ### Step 3 — Verify the change
 Call `get_session_info` to get the session branch name, then read back the affected nodes with \

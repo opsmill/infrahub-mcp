@@ -32,6 +32,7 @@ from infrahub_mcp.resources.branches import mcp as branches_resources_mcp
 from infrahub_mcp.resources.schema import mcp as schema_resources_mcp
 from infrahub_mcp.session_branch import SessionBranches
 from infrahub_mcp.tools.generators import mcp as generators_mcp
+from infrahub_mcp.tools.generators import write_mcp as generators_write_mcp
 from infrahub_mcp.tools.gql import mcp as graphql_mcp
 from infrahub_mcp.tools.long_running import mcp as long_running_mcp
 from infrahub_mcp.tools.nodes import mcp as nodes_mcp
@@ -196,6 +197,7 @@ def infrahub_agent() -> str:
         "- **`find_reachable`** — nodes of given kinds reachable from a source "
         '("what\'s the blast radius?"). Requires Infrahub 1.10+.\n'
         "- **`get_session_info`** — get the name of your session branch, if you have one.\n"
+        "- **`get_generators`** — list the generators, or the nodes that one generator can run for.\n"
         "- **`get_branch_diff`** — list the nodes added, updated or removed on a branch, "
         "compared with the default branch.\n"
         "- **`wait_for_task`** — wait until an Infrahub task ends, and return its result.\n"
@@ -271,11 +273,12 @@ mcp.mount(session_mcp)
 mcp.mount(schema_tools_mcp)
 mcp.mount(traversal_mcp)
 mcp.mount(long_running_mcp)
+mcp.mount(generators_mcp)
 
 # Write tools — hidden in read-only mode
 if not _config.read_only:
     mcp.mount(write_mcp)
-    mcp.mount(generators_mcp)
+    mcp.mount(generators_write_mcp)
 else:
     # Also hides write prompts (make_infra_change) that would point at missing tools.
     mcp.disable(tags={"write"})

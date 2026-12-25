@@ -1,4 +1,4 @@
-"""Check how run_generator finds a generator, checks its targets, and starts it at most once.
+"""Check how the tools find a generator and its targets, and that run_generator starts it at most once.
 
 ``FakeInfrahub`` executes each GraphQL document against a part of Infrahub's schema, so a
 wrong field, argument or variable in a document fails the test.
@@ -26,13 +26,15 @@ from infrahub_sdk.exceptions import (
     JsonDecodeError,
     ServerNotReachableError,
     ServerNotResponsiveError,
+    URLNotFoundError,
 )
 
 from infrahub_mcp.config import ServerConfig
 from infrahub_mcp.middleware import WRITE_TAG
 from infrahub_mcp.session_branch import get_session_branch, resolve_session_branch
+from infrahub_mcp.tools.generators import get_generators, run_generator
 from infrahub_mcp.tools.generators import mcp as generators_mcp
-from infrahub_mcp.tools.generators import run_generator
+from infrahub_mcp.tools.generators import write_mcp as generators_write_mcp
 from infrahub_mcp.tools.gql import query_graphql
 from tests.unit.conftest import make_app_context
 
@@ -43,7 +45,9 @@ if TYPE_CHECKING:
 
 _SCHEMA = build_schema("""
 type Query {
-  CoreGeneratorDefinition(ids: [ID], name__value: String): PaginatedCoreGeneratorDefinition!
+  CoreGeneratorDefinition(
+    ids: [ID], name__value: String, limit: Int, offset: Int
+  ): PaginatedCoreGeneratorDefinition!
   InfrahubTask(related_node__ids: [String], limit: Int): Tasks!
 }
 type Mutation {
@@ -52,15 +56,31 @@ type Mutation {
   ): GeneratorDefinitionRequestRun
 }
 
-type PaginatedCoreGeneratorDefinition { edges: [EdgedCoreGeneratorDefinition!]! }
+type PaginatedCoreGeneratorDefinition { count: Int! edges: [EdgedCoreGeneratorDefinition!]! }
 type EdgedCoreGeneratorDefinition { node: CoreGeneratorDefinition }
-type CoreGeneratorDefinition { id: String! name: TextAttribute targets: NestedEdgedCoreGroup! }
+type CoreGeneratorDefinition {
+  id: String!
+  name: TextAttribute
+  description: TextAttribute
+  parameters: JSONAttribute
+  query: NestedEdgedCoreGraphQLQuery!
+  targets: NestedEdgedCoreGroup!
+}
+scalar GenericScalar
 type TextAttribute { value: String }
+type JSONAttribute { value: GenericScalar }
+type NestedEdgedCoreGraphQLQuery { node: CoreGraphQLQuery }
+type CoreGraphQLQuery { name: TextAttribute }
 type NestedEdgedCoreGroup { node: CoreGroup }
-type CoreGroup { display_label: String members(ids: [ID], limit: Int): NestedPaginatedCoreNode! }
+type CoreGroup {
+  id: String
+  display_label: String
+  members(ids: [ID], limit: Int, offset: Int): NestedPaginatedCoreNode!
+}
 type NestedPaginatedCoreNode { count: Int! edges: [NestedEdgedCoreNode!] }
 type NestedEdgedCoreNode { node: CoreNode }
-type CoreNode { id: String }
+interface CoreNode { id: String display_label: String }
+type DcimDevice implements CoreNode { id: String display_label: String }
 
 input GeneratorDefinitionRequestRunInput { id: String nodes: [String!] }
 type GeneratorDefinitionRequestRun { ok: Boolean task: TaskInfo }
@@ -73,19 +93,25 @@ type TaskNode { id: String! state: String branch: String created_at: String! }
 
 _FABRIC_ID = "18f477d5-bcbf-5a00-35ca-c51dc732138c"
 _RACK_ID = "18f477d6-464d-eaab-35ce-c51ddf0f4089"
+_GROUP_ID = "18f477d9-5e21-4c7b-8d10-3f9b2c6a1e55"
 _URL = "http://infrahub.invalid/graphql"
 
 
 class FakeInfrahub:
     """Stands in for ``InfrahubClient``, and records the runs that it was asked to start."""
 
-    def __init__(self, *definitions: dict[str, Any], run_error: Exception | None = None) -> None:
+    def __init__(
+        self, *definitions: dict[str, Any], run_error: Exception | None = None, returns_task: bool = True
+    ) -> None:
         self.branch = MagicMock()
         self.branch.create = AsyncMock()
+        self.branch.all = AsyncMock(return_value={"trunk": SimpleNamespace(name="trunk", is_default=True)})
         self.branch.get = AsyncMock(return_value=SimpleNamespace(status=BranchStatus.OPEN))
         self.runs: list[dict[str, Any]] = []
         self._definitions = definitions
         self._run_error = run_error
+        self._returns_task = returns_task
+        self.branches_read: list[str | None] = []
 
     async def execute_graphql(
         self, query: str, variables: dict[str, Any] | None = None, branch_name: str | None = None
@@ -101,20 +127,29 @@ class FakeInfrahub:
         assert result.data is not None
         return result.data
 
-    def _find(self, _info: Any, ids: list[str] | None = None, name__value: str | None = None) -> dict[str, Any]:
+    def _find(
+        self,
+        info: Any,
+        ids: list[str] | None = None,
+        name__value: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        self.branches_read.append(info.context)
         found = [
             definition
             for definition in self._definitions
             if (ids is None or definition["id"] in ids)
             and (name__value is None or definition["name"]["value"] == name__value)
         ]
-        return {"edges": [{"node": definition} for definition in found]}
+        page = found[offset:][:limit]
+        return {"count": len(found), "edges": [{"node": definition} for definition in page]}
 
     def _run(self, info: Any, data: dict[str, Any], *, wait_until_completion: bool = True) -> dict[str, Any]:
         self.runs.append({"branch": info.context, "data": data, "waits": wait_until_completion})
         if self._run_error is not None:
             raise self._run_error
-        return {"ok": True, "task": {"id": f"task-{len(self.runs)}"}}
+        return {"ok": True, "task": {"id": f"task-{len(self.runs)}"} if self._returns_task else None}
 
     def _tasks(self, _info: Any, related_node__ids: list[str], limit: int) -> dict[str, Any]:
         tasks = [
@@ -130,12 +165,24 @@ def _definition(
 ) -> dict[str, Any]:
     """Build a generator definition; ``members=None`` gives it no group of targets."""
 
-    def find_members(_info: Any, ids: list[str] | None = None, limit: int | None = None) -> dict[str, Any]:
+    def find_members(
+        _info: Any, ids: list[str] | None = None, limit: int | None = None, offset: int = 0
+    ) -> dict[str, Any]:
         found = [member for member in members or () if ids is None or member in ids]
-        return {"count": len(found), "edges": [{"node": {"id": member}} for member in found[:limit]]}
+        nodes = [{"__typename": "DcimDevice", "id": member, "display_label": f"label of {member}"} for member in found]
+        return {"count": len(found), "edges": [{"node": node} for node in nodes[offset:][:limit]]}
 
-    group = None if members is None else {"display_label": "fabric switches", "members": find_members}
-    return {"id": definition_id, "name": {"value": name}, "targets": {"node": group}}
+    group = None
+    if members is not None:
+        group = {"id": _GROUP_ID, "display_label": "fabric switches", "members": find_members}
+    return {
+        "id": definition_id,
+        "name": {"value": name},
+        "description": {"value": None},
+        "parameters": {"value": {"device": "name__value"}},
+        "query": {"node": {"name": {"value": f"{name}-query"}}},
+        "targets": {"node": group},
+    }
 
 
 def _app_ctx(client: FakeInfrahub) -> AppContext:
@@ -162,6 +209,7 @@ async def _mcp_client(client: FakeInfrahub) -> AsyncGenerator[Client]:
 
     server = FastMCP("test", lifespan=lifespan)
     server.mount(generators_mcp)
+    server.mount(generators_write_mcp)
     async with Client(server) as mcp_client:
         yield mcp_client
 
@@ -198,7 +246,7 @@ async def test_runs_once_for_each_requested_target() -> None:
 async def test_unknown_generator_says_how_to_list_the_generators(generator: str) -> None:
     client = FakeInfrahub(_definition())
 
-    with pytest.raises(ToolError, match=rf"(?s)No generator '{generator}'.*CoreGeneratorDefinition"):
+    with pytest.raises(ToolError, match=rf"(?s)No generator '{generator}'.*get_generators\(\)"):
         await run_generator(ctx=_ctx(client), generator=generator)
 
     assert client.runs == []
@@ -213,14 +261,20 @@ async def test_ambiguous_name_returns_the_ids_to_choose_from() -> None:
     assert client.runs == []
 
 
-@pytest.mark.parametrize("members", [(), None], ids=["empty-group", "no-group"])
+@pytest.mark.parametrize(
+    ("members", "reason"),
+    [
+        pytest.param((), f"'fabric switches' is empty.*node_upsert.*member_of_groups.*{_GROUP_ID}", id="empty-group"),
+        pytest.param(None, "no group of targets.*infrahub.yml", id="no-group"),
+    ],
+)
 @pytest.mark.parametrize("target_node_ids", [None, ["leaf-1"]], ids=["all-targets", "one-target"])
 async def test_generator_without_target_does_not_start(
-    members: tuple[str, ...] | None, target_node_ids: list[str] | None
+    members: tuple[str, ...] | None, reason: str, target_node_ids: list[str] | None
 ) -> None:
     client = FakeInfrahub(_definition(members=members))
 
-    with pytest.raises(ToolError, match="has no target"):
+    with pytest.raises(ToolError, match=f"(?s){reason}"):
         await run_generator(ctx=_ctx(client), generator="fabric", target_node_ids=target_node_ids)
 
     assert client.runs == []
@@ -230,7 +284,7 @@ async def test_names_the_nodes_outside_the_group_and_does_not_start() -> None:
     """Infrahub ignores such a node, and reports a run for no node as a success."""
     client = FakeInfrahub(_definition(members=("leaf-1", "leaf-2")))
 
-    with pytest.raises(ToolError, match=r"(?s): spine-1, spine-2\. The generator did not run.*'fabric switches'"):
+    with pytest.raises(ToolError, match=r"(?s): spine-1, spine-2\. The generator did not run.*generator='fabric'\)"):
         await run_generator(ctx=_ctx(client), generator="fabric", target_node_ids=["leaf-1", "spine-1", "spine-2"])
 
     assert client.runs == []
@@ -286,6 +340,129 @@ async def test_lost_answer_leads_to_the_run_that_may_have_started(error: Excepti
     assert [edge["node"]["id"] for edge in found["InfrahubTask"]["edges"]] == ["task-1"]
 
 
+async def test_missing_task_leads_to_the_run_that_may_have_started() -> None:
+    client = FakeInfrahub(_definition(), returns_task=False)
+
+    with pytest.raises(ToolError, match=r"(?s)did not return the ID of the task.*Do not run it again"):
+        await run_generator(ctx=_ctx(client), generator="fabric")
+
+    assert len(client.runs) == 1
+
+
+async def test_lists_the_generators_with_what_they_need() -> None:
+    client = FakeInfrahub(_definition(), _definition("rack", _RACK_ID, members=None))
+
+    result = await get_generators(ctx=_ctx(client), branch="b")
+
+    assert result == {
+        "branch": "b",
+        "generators": [
+            {
+                "id": _FABRIC_ID,
+                "name": "fabric",
+                "description": None,
+                "query": "fabric-query",
+                "parameters": {"device": "name__value"},
+                "target_group": "fabric switches",
+                "target_group_id": _GROUP_ID,
+                "target_count": 2,
+            },
+            {
+                "id": _RACK_ID,
+                "name": "rack",
+                "description": None,
+                "query": "rack-query",
+                "parameters": {"device": "name__value"},
+                "target_group": None,
+                "target_group_id": None,
+                "target_count": 0,
+            },
+        ],
+        "total_count": 2,
+        "has_more": False,
+    }
+
+
+@pytest.mark.parametrize("generator", ["fabric", _FABRIC_ID], ids=["name", "id"])
+async def test_lists_the_targets_of_one_generator_page_by_page(generator: str) -> None:
+    client = FakeInfrahub(_definition(members=("leaf-1", "leaf-2", "leaf-3")), _definition("rack", _RACK_ID))
+    ctx = _ctx(client)
+
+    first = await get_generators(ctx=ctx, generator=generator, limit=2)
+    second = await get_generators(ctx=ctx, generator=generator, limit=2, offset=2)
+
+    assert first["generator"]["name"] == "fabric"
+    assert first["targets"] == [
+        {"id": "leaf-1", "label": "label of leaf-1", "kind": "DcimDevice"},
+        {"id": "leaf-2", "label": "label of leaf-2", "kind": "DcimDevice"},
+    ]
+    assert (first["total_count"], first["has_more"]) == (3, True)
+    assert [target["id"] for target in second["targets"]] == ["leaf-3"]
+    assert (second["total_count"], second["has_more"]) == (3, False)
+
+
+async def test_generators_are_listed_page_by_page() -> None:
+    client = FakeInfrahub(_definition(), _definition("rack", _RACK_ID))
+
+    result = await get_generators(ctx=_ctx(client), limit=1, offset=1)
+
+    assert [generator["name"] for generator in result["generators"]] == ["rack"]
+    assert (result["total_count"], result["has_more"]) == (2, False)
+
+
+@pytest.mark.parametrize("members", [(), None], ids=["empty-group", "no-group"])
+async def test_generator_without_target_has_an_empty_list_of_targets(members: tuple[str, ...] | None) -> None:
+    result = await get_generators(ctx=_ctx(FakeInfrahub(_definition(members=members))), generator="fabric")
+
+    assert (result["targets"], result["total_count"], result["has_more"]) == ([], 0, False)
+
+
+async def test_reads_the_branch_on_which_run_generator_would_run() -> None:
+    client = FakeInfrahub(_definition())
+    ctx = _ctx(client)
+
+    before = await get_generators(ctx=ctx)
+    session_branch = await resolve_session_branch(ctx)
+    after = await get_generators(ctx=ctx, generator="fabric")
+    other = await get_generators(ctx=ctx, branch="other")
+
+    assert [before["branch"], after["branch"], other["branch"]] == ["trunk", session_branch, "other"]
+    assert client.branches_read == ["trunk", session_branch, "other"]
+
+
+async def test_targets_of_an_unknown_generator_are_an_error() -> None:
+    with pytest.raises(ToolError, match=r"(?s)No generator 'spine' exists on branch 'b'.*get_generators\(\)"):
+        await get_generators(ctx=_ctx(FakeInfrahub(_definition())), generator="spine", branch="b")
+
+
+async def test_unknown_branch_leads_to_the_list_of_branches() -> None:
+    client = MagicMock()
+    client.execute_graphql = AsyncMock(side_effect=URLNotFoundError(url="http://infrahub.invalid/graphql/gone"))
+
+    with pytest.raises(ToolError, match=r"(?s)The branch 'gone' does not exist.*infrahub://branches"):
+        await get_generators(ctx=_ctx(client), branch="gone")
+
+
+@pytest.mark.parametrize("page", [{"limit": 0}, {"limit": 201}, {"offset": -1}], ids=str)
+async def test_impossible_page_is_refused(page: dict[str, int]) -> None:
+    """A page without a generator would announce more generators for ever."""
+    client = FakeInfrahub(_definition())
+
+    async with _mcp_client(_ctx(client)) as mcp_client:
+        with pytest.raises(ToolError):
+            await mcp_client.call_tool("get_generators", page)
+
+    assert client.branches_read == []
+
+
+async def test_get_generators_is_declared_as_a_read() -> None:
+    (tool,) = await generators_mcp.list_tools()
+
+    assert WRITE_TAG not in tool.tags
+    assert tool.annotations is not None
+    assert tool.annotations.read_only_hint is True
+
+
 async def test_branch_merged_before_the_run_is_forgotten() -> None:
     error = GraphQLError(
         errors=[], message="Branch 'b' has been merged and is read-only. No modifications are allowed."
@@ -317,7 +494,7 @@ async def test_other_graphql_error_keeps_the_session_branch_and_the_reason() -> 
 
 
 async def test_is_declared_as_a_destructive_write_that_must_not_be_repeated() -> None:
-    (tool,) = await generators_mcp.list_tools()
+    (tool,) = await generators_write_mcp.list_tools()
 
     assert WRITE_TAG in tool.tags
     assert tool.annotations is not None
@@ -356,4 +533,4 @@ def test_offered_only_by_a_writable_server(read_only: bool) -> None:
 
     tools = json.loads(result.stdout.strip().splitlines()[-1])
     assert ("run_generator" in tools) is not read_only
-    assert {"wait_for_task", "wait_for_proposed_change_checks", "get_branch_diff"} <= set(tools)
+    assert {"get_generators", "wait_for_task", "wait_for_proposed_change_checks", "get_branch_diff"} <= set(tools)

@@ -237,6 +237,44 @@ An attribute value longer than 500 characters is shortened, and its length is ad
 - Infrahub could not compute the diff. The error contains the reason that Infrahub gives. Call the tool with `refresh=false` to read the last diff that Infrahub computed.
 
 <!-- vale off -->
+### get_generators
+<!-- vale on -->
+
+#### Capabilities
+
+- read-only
+- idempotent
+- no destroy
+
+List the [Generators](https://docs.infrahub.app/generators/overview) of Infrahub, or the nodes for which one Generator can run: its targets. Use it before `run_generator`, to find the name of the Generator and the IDs of its targets.
+
+The tool reads the session branch by default, because `run_generator` runs there. A node that the agent added to the group of targets during the session is therefore in the list.
+
+#### Parameters
+
+<!-- vale off -->
+- **generator** (string): name or ID of a Generator, to list its targets. Omit to list the Generators
+- **branch** (string): branch to read; defaults to the session branch, or to the default branch when there is no session branch
+- **limit** (integer, default: 50, range: 1–200): maximum number of Generators, or of targets, to return
+- **offset** (integer, default: 0, min: 0): number of Generators, or of targets, to skip
+<!-- vale on -->
+
+#### Result
+
+<!-- vale off -->
+- **branch**: the branch that was read
+- **generators**: without `generator`, the list of Generators. Each one has an `id`, a `name`, a `description`, the name of its GraphQL `query`, the `parameters` of that query, the label and the ID of its group of targets (`target_group`, `target_group_id`) and the number of its members (`target_count`). The `description` is `null` for a Generator that Infrahub imported from a repository, unless a user has set it in Infrahub
+- **generator**: with `generator`, the same fields for this Generator
+- **targets**: with `generator`, the members of its group of targets, each with `id`, `label` and `kind`
+- **total_count**, **has_more**: the number of Generators or targets, and whether there are more after this page
+<!-- vale on -->
+
+#### Errors
+
+- No Generator has this name or ID on the branch, or several Generators have this name.
+- The branch does not exist.
+
+<!-- vale off -->
 ### wait_for_task
 <!-- vale on -->
 
@@ -486,7 +524,7 @@ Start a [Generator](https://docs.infrahub.app/generators/overview) on the active
 
 A Generator also deletes the nodes that it created in an earlier run and no longer creates. View the changes on the session branch with `get_branch_diff`. A node of a branch-agnostic kind is created, updated or deleted on every branch at once, the default branch included, and `get_branch_diff` does not list it.
 
-List the Generators with `get_nodes(kind="CoreGeneratorDefinition")`.
+List the Generators and their targets with [`get_generators`](#get_generators).
 
 Requires Infrahub 1.2.0 or later, and 1.3.0 or later to wait for the result with `wait_for_task`. Before Infrahub 1.11.3, the task fails as soon as one target node fails, while Infrahub can still be running the Generator for the other target nodes.
 
@@ -511,7 +549,7 @@ Requires Infrahub 1.2.0 or later, and 1.3.0 or later to wait for the result with
 - No Generator has this name or ID on the session branch, or several Generators have this name. The Generator does not run.
 - The group of targets of the Generator is empty on the session branch. The Generator does not run.
 - A node in `target_node_ids` is not a member of the group of targets. The Generator does not run, for the other nodes either.
-- Infrahub did not answer, so the Generator may have started. The error contains the GraphQL query that finds its task. Send that query before you run the Generator again.
+- Infrahub did not return the ID of the task, so the Generator may have started. The error contains the GraphQL query that finds its task. Send that query before you run the Generator again.
 
 <!-- vale off -->
 ### reset_session_branch

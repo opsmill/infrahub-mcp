@@ -188,6 +188,7 @@ class ReadOnlyMiddleware(Middleware):
             "wait_for_task",
             "wait_for_proposed_change_checks",
             "get_branch_diff",
+            "get_generators",
         }
     )
 

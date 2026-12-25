@@ -205,7 +205,7 @@ Tools live in `src/infrahub_mcp/tools/`, each as a sub-application:
 
 | Module | Purpose |
 | -------- | --------- |
-| `generators.py` | Generator runs (`run_generator`) |
+| `generators.py` | Generators (`get_generators`, `run_generator`) |
 | `gql.py` | Read-only GraphQL queries (`query_graphql`) |
 | `long_running.py` | Waiting for Infrahub (`wait_for_task`, `wait_for_proposed_change_checks`, `get_branch_diff`) |
 | `nodes.py` | Node reads (`get_nodes`, `search_nodes`) |
