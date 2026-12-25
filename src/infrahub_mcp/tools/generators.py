@@ -135,12 +135,14 @@ async def run_generator(
 
     A generator is code in a Git repository that Infrahub runs to create nodes from other
     nodes, for example the devices and interfaces of a site from the design of that site.
-    The nodes it creates, updates and deletes are on the session branch (auto-created on the
-    first write of the session), so nothing changes on the default branch before a human
-    reviews and merges the proposed change.
+    It works on the session branch (auto-created on the first write of the session), so its
+    changes reach the default branch only after a human reviews and merges the proposed change.
 
     A generator also **deletes** the nodes that it created in an earlier run and that it no
-    longer creates. Review the result with ``get_branch_diff``.
+    longer creates. Review the changes on the session branch with ``get_branch_diff``. A node
+    of a kind that does not support branches (``branch: agnostic`` in the schema) is created,
+    changed or deleted on every branch at once, the default branch included, and
+    ``get_branch_diff`` does not list it.
 
     This tool starts the generator and returns at once. Call ``wait_for_task`` with the
     returned ``task_id`` to get the result. Do not call this tool again to check progress:

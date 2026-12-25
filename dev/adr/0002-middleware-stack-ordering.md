@@ -3,7 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-04-21
 **Author:** @bkohler
-**Updated:** 2026-11-09 — layer order, class names and activation brought in line with `configure_middleware()` in `src/infrahub_mcp/middleware.py`
+**Updated:** 2026-12-25 — layer order, class names and activation brought in line with `configure_middleware()` in `src/infrahub_mcp/middleware.py`
 
 ## Context
 
@@ -21,7 +21,7 @@ Compose a 17-layer middleware stack once at startup via a single `configure_midd
 4. `ToolResultErrorHandlingMiddleware` — exception translation
 5. `InfrahubConnectionMiddleware` — SDK error handling
 6. `SafeRetryMiddleware` — transient failure retry, skipping non-idempotent tool calls
-7. `RateLimitingMiddleware` — token-bucket throttling
+7. `TaskAwareRateLimitingMiddleware` — token-bucket throttling, except for the requests that read or cancel an MCP task
 8. `StructuredLoggingMiddleware` — JSON logs
 9. `DetailedTimingMiddleware` — timing breakdown
 10. `AuthMiddleware` — OIDC scope enforcement
@@ -46,7 +46,7 @@ Eight layers are always registered: request ID, metrics, error handling, Infrahu
 
 ### Negative
 
-- The stack is composed in one file (`middleware.py`, ~900 lines): 10 of the 17 classes are defined there and 7 are imported from FastMCP — large but intentionally centralized
+- The stack is composed in one file (`middleware.py`, ~1,000 lines): 11 of the 17 classes are defined there and 6 are imported from FastMCP — large but intentionally centralized
 - Ordering bugs are subtle — moving a layer can silently change behavior (for example, caching before auth would bypass auth)
 
 ### Neutral

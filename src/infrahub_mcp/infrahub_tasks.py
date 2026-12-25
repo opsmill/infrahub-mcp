@@ -24,12 +24,12 @@ FAILED_STATES = frozenset({"FAILED", "CRASHED", "CANCELLED"})
 FINAL_STATES = FAILED_STATES | {COMPLETED}
 
 MAX_MESSAGE_LENGTH = 500
-_MAX_LOG_LINES = 1000
+# The most that Infrahub returns in one query. It returns the oldest lines first, for all the tasks together.
+MAX_LOG_LINES = 10_000
 _MAX_ERROR_LINES = 10
 _ERROR_SEVERITIES = frozenset({"error", "critical"})
 
 _FIRST_POLL_SECONDS = 1.0
-_MAX_POLL_SECONDS = 5.0
 # Infrahub stores the last log line of a task about two seconds after its final state.
 _LOG_DELAY_SECONDS = 1.0
 _LOG_READS = 4
@@ -47,8 +47,11 @@ query TaskLogs($ids: [String], $limit: Int, $log_limit: Int) {
 }
 """
 
-# The task manager ends each log with "Finished in state Failed('<message>')".
-_FINAL_LOG_LINE = re.compile(r"Finished in state \w+\((?P<message>.*)\)\s*$", re.DOTALL)
+# The task manager ends each log with "Finished in state Failed('<message>')", or
+# "Finished in state TimedOut('<message>', type=FAILED)".
+_FINAL_LOG_LINE = re.compile(r"Finished in state (?P<name>\w+)\((?P<message>.*?)(?:, type=\w+)?\)\s*$", re.DOTALL)
+_COMPLETED_NAME = "Completed"
+_FAILED_STEP_MESSAGE = "Task run encountered an exception"
 
 
 @dataclass(frozen=True)
@@ -103,20 +106,7 @@ async def follow_task(wait: Wait, client: InfrahubClient, task_id: str) -> TaskS
             await wait.report(f"{task.title}: running" if task.state == RUNNING else "Waiting for an Infrahub worker")
         if not await wait.pause(poll_seconds):
             return task
-        poll_seconds = min(poll_seconds * 2, _MAX_POLL_SECONDS)
-
-
-def _final_message(lines: list[dict[str, Any]]) -> str | None:
-    """Return the message that ends the log of a task, or ``None`` when it is not there yet."""
-    for line in reversed(lines):
-        match = _FINAL_LOG_LINE.search(line["message"])
-        if match is None:
-            continue
-        message = match["message"]
-        with contextlib.suppress(SyntaxError, ValueError):
-            message = str(ast.literal_eval(message))
-        return shorten(message)
-    return None
+        poll_seconds = min(poll_seconds * 2, wait.poll_seconds)
 
 
 @dataclass(frozen=True)
@@ -127,27 +117,48 @@ class TaskOutcome:
     errors: list[str]
 
 
-def _outcome(lines: list[dict[str, Any]]) -> TaskOutcome:
-    errors = [
-        shorten(line["message"])
-        for line in lines
-        if line["severity"] in _ERROR_SEVERITIES and _FINAL_LOG_LINE.search(line["message"]) is None
-    ]
-    return TaskOutcome(message=_final_message(lines), errors=errors[-_MAX_ERROR_LINES:])
+def _own_message(line: str, state: str) -> str | None:
+    """Return the message of a task that ended in ``state``, or ``None`` when ``line`` is not its final line.
+
+    The steps of a task write the same kind of final line in its log. A step can fail and
+    be tried again, and its line can be stored before the one of the task.
+    """
+    final = _FINAL_LOG_LINE.search(line)
+    if final is None or (final["name"] == _COMPLETED_NAME) != (state == COMPLETED):
+        return None
+    message = final["message"]
+    with contextlib.suppress(SyntaxError, ValueError):
+        message = str(ast.literal_eval(message))
+    return None if message.startswith(_FAILED_STEP_MESSAGE) else shorten(message)
 
 
-async def read_outcomes(wait: Wait, client: InfrahubClient, task_ids: list[str]) -> dict[str, TaskOutcome]:
+def _outcome(lines: list[dict[str, Any]], state: str) -> TaskOutcome:
+    """Read the result of a task that ended in ``state`` from its log."""
+    message: str | None = None
+    errors: list[str] = []
+    for line in reversed(lines):
+        if message is None and (own_message := _own_message(line["message"], state)) is not None:
+            message = own_message
+        elif line["severity"] in _ERROR_SEVERITIES and len(errors) < _MAX_ERROR_LINES:
+            errors.append(shorten(line["message"]))
+    return TaskOutcome(message=message, errors=errors[::-1])
+
+
+async def read_outcomes(wait: Wait, client: InfrahubClient, states: dict[str, str]) -> dict[str, TaskOutcome]:
     """Read the logs of finished tasks, once Infrahub has stored their last line.
 
-    Infrahub does not store a last line for a task that completed without a message, so
-    the outcome is returned without a message after a few reads.
+    ``states`` maps the ID of each task to its final state. Infrahub does not store a last
+    line for a task that completed without a message, so the outcome is returned without a
+    message after a few reads.
     """
     outcomes: dict[str, TaskOutcome] = {}
-    variables = {"ids": task_ids, "limit": len(task_ids), "log_limit": _MAX_LOG_LINES}
+    variables = {"ids": list(states), "limit": len(states), "log_limit": MAX_LOG_LINES}
     for read in range(_LOG_READS):
         data = await wait.query(client, _TASK_LOGS_QUERY, variables)
         if data is not None:
-            outcomes = {node["id"]: _outcome(edges(node, "logs")) for node in edges(data, "InfrahubTask")}
+            outcomes = {
+                node["id"]: _outcome(edges(node, "logs"), states[node["id"]]) for node in edges(data, "InfrahubTask")
+            }
             if all(outcome.message is not None for outcome in outcomes.values()):
                 break
         if read == _LOG_READS - 1 or not await wait.pause(_LOG_DELAY_SECONDS):

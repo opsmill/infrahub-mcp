@@ -40,9 +40,21 @@ The [Docker image](../guides/docker.mdx) reads `MCP_HOST` (default `0.0.0.0`) an
 | `INFRAHUB_MCP_LOG_LEVEL` | Set to `debug` to log tool errors with their tracebacks. `info`, `warning` and `error` behave the same | `info` |
 | `INFRAHUB_MCP_SCHEMA_EXPAND_PEERS` | When `true`, `get_schema` returns one level of each relationship's peer schema inline. The `expand` argument of `get_schema` overrides it per call | `true` |
 
+## MCP tasks
+
+The tools `wait_for_task`, `wait_for_proposed_change_checks` and `get_branch_diff` wait for work that Infrahub does in the background. For a client that supports [MCP tasks](https://modelcontextprotocol.io/extensions/tasks/overview), they run as tasks: the agent continues to work, and the result arrives later. For any other client, one call waits up to 50 seconds, whatever the value of this variable.
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `INFRAHUB_MCP_TASK_TIMEOUT` | Longest time in seconds that a tool call running as an MCP task waits for Infrahub (60–86400) | `3600` |
+
+When this time has passed, the tool returns `finished: false` and the agent can call it again: the work continues in Infrahub. Increase the value when your Generators or the checks of your proposed changes take longer than one hour. The result of a task stays available for at least one hour after the task has finished.
+
+The server keeps its tasks in memory, so a restart ends the tasks that are running, and a server with several replicas needs a load balancer that always sends a client to the same replica. See [Limits of MCP tasks](../use-cases/generators-and-checks.mdx#limits-of-mcp-tasks).
+
 ## Rate limiting
 
-Token bucket rate limiter that protects the server from abuse. Disabled by default.
+Token bucket rate limiter that protects the server from abuse. Disabled by default. Requests that read or cancel an [MCP task](#mcp-tasks) are not counted.
 
 | Variable | Description | Default |
 | --- | --- | --- |
@@ -157,7 +169,7 @@ access token contains every scope in `INFRAHUB_MCP_AUTH_SCOPES_WRITE`. The check
 The server does not check scopes in the `none`, `token-passthrough` and `basic-passthrough` modes.
 
 ```bash
-# Require "infrahub:write" scope for node_upsert, node_delete, etc.
+# Require "infrahub:write" scope for node_upsert, node_delete, run_generator, etc.
 INFRAHUB_MCP_AUTH_SCOPES_WRITE=infrahub:write
 ```
 
@@ -194,6 +206,8 @@ Metrics exposed:
 - `infrahub_mcp_schema_cache_revalidate_failure_total` — transient revalidation/re-fetch failure. The stale entry is served unless the read fails closed (circuit broken, or a passthrough caller whose own credential check failed)
 - `infrahub_mcp_schema_cache_circuit_break_total` — schema cache entry newly marked unsafe (consecutive-failure or absolute-staleness threshold crossed). Counts breaker trips, not reads rejected while tripped
 
+For a tool call that runs as an [MCP task](#mcp-tasks), the metrics of `tools/call` cover only the start of the task: the latency does not include the wait, and an error of the tool is not counted in `infrahub_mcp_errors_total` or `error_stats`.
+
 Schema cache counters are aggregate (no per-branch labels) to avoid Prometheus cardinality blow-up from session-branch auto-creation. Per-branch detail appears in `WARN`/`ERROR` log lines for revalidation failures and circuit-break activations so operators can correlate metric movements with specific branches via log search.
 
 The JSON format also includes `error_stats` (per-exception-type counts from error handling) and `cache` statistics when caching is enabled.
@@ -219,7 +233,7 @@ The server applies middleware in registration order. The full stack when all fea
 | 4 | **ToolResultErrorHandlingMiddleware** — exception-to-MCP-error mapping with error tracking; an error raised while a tool runs, invalid arguments and an OIDC scope denial return a result with `isError: true`, and an unknown tool returns JSON-RPC `-32602` outside OIDC and read-only mode | yes |
 | 5 | **InfrahubConnectionMiddleware** — errors with a remediation hint when Infrahub is unreachable, not responding or rejects the credentials; on a tool call they return a result with `isError: true` | yes |
 | 6 | **SafeRetryMiddleware** — exponential backoff for transient failures; retries only tools annotated as idempotent or read-only | no |
-| 7 | **RateLimitingMiddleware** — token bucket rate limiting | no |
+| 7 | **TaskAwareRateLimitingMiddleware** — token bucket rate limiting; does not count the requests that read or cancel an MCP task | no |
 | 8 | **StructuredLoggingMiddleware** — JSON logs with token estimates | yes |
 | 9 | **DetailedTimingMiddleware** — per-operation timing breakdown | yes |
 | 10 | **AuthMiddleware** — scope-based write tool authorization (HTTP only) | no |

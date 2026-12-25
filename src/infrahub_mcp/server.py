@@ -194,7 +194,15 @@ def infrahub_agent() -> str:
         '- **`find_paths`** — shortest path(s) between two nodes ("how are these connected?"). '
         "Requires Infrahub 1.10+.\n"
         "- **`find_reachable`** — nodes of given kinds reachable from a source "
-        '("what\'s the blast radius?"). Requires Infrahub 1.10+.\n\n'
+        '("what\'s the blast radius?"). Requires Infrahub 1.10+.\n'
+        "- **`get_session_info`** — get the name of your session branch, if you have one.\n"
+        "- **`get_branch_diff`** — list the nodes added, updated or removed on a branch, "
+        "compared with the default branch.\n"
+        "- **`wait_for_task`** — wait until an Infrahub task ends, and return its result.\n"
+        "- **`wait_for_proposed_change_checks`** — wait until Infrahub has run the checks of a proposed change, "
+        "and return their result.\n\n"
+        "When one of the last three tools returns `finished: false`, its result is not known yet: "
+        "follow its `message`. Start the operation again only when the `message` says so.\n\n"
         'For "what is connected to X" or impact analysis, prefer `find_paths`/`find_reachable` '
         "over hand-built deep GraphQL queries."
     )
@@ -206,6 +214,8 @@ def infrahub_agent() -> str:
 - **`node_upsert`** — create or update a node. Omit `id`/`hfid` to create; supply one to update.
 - **`node_delete`** — delete a node by `id` or `hfid`.
 - **`mutate_graphql`** — execute a GraphQL mutation.
+- **`run_generator`** — start a generator on your session branch, then call `wait_for_task` with the returned \
+`task_id`. A generator also deletes the nodes that it created earlier and no longer creates.
 - **`propose_changes`** — open a proposed change from your session branch to the default branch for human review.
 - **`reset_session_branch`** — reset or switch your session branch: call with no arguments to start \
 fresh (the next write creates a new branch), or pass a branch name to switch to it (created if it \
@@ -220,11 +230,17 @@ If your session branch is merged or deleted, the next write automatically recove
 onto a fresh branch — you do not need to restart. Use `reset_session_branch` to
 switch branches deliberately.
 
-When changes are ready: call `propose_changes(title, description)` to open a proposed change for human review.
+When changes are ready:
+
+1. Call `get_branch_diff` to review them.
+2. Call `propose_changes(title, description)` to open a proposed change for human review.
+3. Call `wait_for_proposed_change_checks` with the returned `id`, then tell the user whether the checks passed \
+and why any of them failed.
 
 ## Safety rules
 
 - Never modify the default branch directly.
+- Never merge a proposed change, even when its checks passed: a human reviews it and merges it in Infrahub.
 - Prefer `node_upsert` over raw GraphQL mutations for simple attribute changes.
 - Always confirm with the user before deleting nodes."""
     else:
@@ -233,8 +249,8 @@ When changes are ready: call `propose_changes(title, description)` to open a pro
 ## Read-only mode
 
 This server is running in **read-only mode**. Write operations (node creation,
-updates, deletions, and GraphQL mutations) are disabled. Only queries and
-schema discovery are available."""
+updates, deletions, generator runs, and GraphQL mutations) are disabled. Only the
+read tools are available."""
 
     return prompt
 

@@ -93,7 +93,7 @@ In `token-passthrough` mode the MCP server never reads this token. Leave it unse
 
 ## Block write operations
 
-Set `mcp.readOnly: true` to make the MCP server hide its write tools (`node_upsert`, `node_delete`, `propose_changes`, `mutate_graphql` and `reset_session_branch`) and refuse calls to them:
+Set `mcp.readOnly: true` to make the MCP server hide its write tools (`node_upsert`, `node_delete`, `propose_changes`, `mutate_graphql`, `run_generator` and `reset_session_branch`) and refuse calls to them:
 
 ```yaml
 mcp:
@@ -251,6 +251,14 @@ For the `infrahub-enterprise` chart, nest the same block under `infrahub:` so th
 
 Pass `--version` on every install and upgrade. Without it, Helm installs the newest chart in the registry. The container image tag defaults to the chart's application version, so choosing the chart version also chooses the MCP server version.
 
+## Run one replica, or send each client to the same replica
+
+The MCP server keeps its [MCP tasks](../use-cases/generators-and-checks.mdx#what-you-experience-while-infrahub-works) and the session branch of each caller in the memory of one pod, and pods do not share them. With several replicas, a request that reaches another replica does not find the task that the client is waiting for, and a write can create a second session branch.
+
+Run one replica. If you need several, configure your ingress controller or Gateway to always send a client to the same replica, for example with session affinity based on a cookie or on the client's IP address.
+
+When a pod restarts, for example during an upgrade, the tasks that are running end. The work continues in Infrahub, and the agent can call the same tool again to get the result, with the same Infrahub ID or, for `get_branch_diff`, with the name of the branch.
+
 ## Check the deployment
 
 List the MCP server pod:
@@ -320,6 +328,7 @@ To read the server logs, run `kubectl logs --namespace infrahub deploy/<fullname
 | Tool calls fail with `401 Unauthorized` from Infrahub. | The client's token is not a valid Infrahub API token. | Create a new API token in Infrahub and update the client configuration. |
 | The client receives HTTP 307 or 404. | The client URL is not `https://<hostname>/mcp`, for example it ends in `/mcp/` or `/mcp/mcp`. | Set the URL to the hostname followed by `/mcp`. |
 | The client lists no write tools. | `mcp.readOnly` is `true`. | Set `mcp.readOnly: false` if clients need to make changes. |
+| A client reports that a task was not found. | The pod restarted, or the request reached another replica. | [Run one replica, or send each client to the same replica](#run-one-replica-or-send-each-client-to-the-same-replica). The agent can call the same tool again to get the result. |
 | The MCP server pod restarts repeatedly in `none` or `oidc` mode. | `/health` returns 503 because Infrahub cannot be reached or rejects the shared token. | Check `infrahub.address` and the token in the Secret, and look for `Health check failed` in the pod logs. |
 | In `none` or `oidc` mode, the MCP server stops at startup with an error about `INFRAHUB_API_TOKEN` or `INFRAHUB_USERNAME`. | The server needs exactly one set of shared credentials, and none or both are set. | Set either `infrahub.apiToken`, or `infrahub.username` with `infrahub.password`. |
 

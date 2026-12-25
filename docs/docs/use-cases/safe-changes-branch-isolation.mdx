@@ -71,9 +71,9 @@ See [Authentication architecture — Branch placeholder](../references/authentic
 
 There's no explicit dry-run flag — the session branch *is* the dry run. Review it before calling `propose_changes`:
 
-1. Agent makes writes via `node_upsert` / `node_delete` / `mutate_graphql`.
-2. Open the Infrahub UI and navigate to the session branch (listed under `infrahub://branches`).
-3. Review the diff. If something is wrong, just discard the branch — the default branch never saw it.
+1. Agent makes writes via `node_upsert` / `node_delete` / `mutate_graphql` / `run_generator`.
+2. Ask the agent what changed: it calls `get_branch_diff` and lists the nodes that were added, updated or removed. Or open the Infrahub UI and navigate to the session branch (listed under `infrahub://branches`). Nodes of branch-agnostic kinds are not in this list, because they change on every branch at once.
+3. Review the diff. If something is wrong, delete the branch. The default branch does not contain its changes, except the changes to nodes of branch-agnostic kinds.
 4. Re-run the agent on a fresh session.
 
 For a hard read-only posture (compliance analysis, monitoring agents), set `INFRAHUB_MCP_READ_ONLY=true` — writes are hidden from discovery and rejected if hardcoded.
@@ -101,5 +101,6 @@ Users whose token doesn't include `infrahub:write` cannot see or call write tool
 ## Related reading
 
 - [Make a change through an agent](../getting-started/make-a-change.mdx) — the first-time walkthrough.
+- [Run a Generator and wait for the checks](./generators-and-checks.mdx) — run a Generator on the session branch and report the checks of the proposed change.
 - [Brownfield network onboarding](./brownfield-onboarding.mdx) — branch isolation applied to bulk imports.
 - [Authentication architecture](../references/authentication.mdx) — how identity flows into branch naming and audit logs.

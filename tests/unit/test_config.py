@@ -45,6 +45,7 @@ class TestServerConfig:
         assert not config.oidc_audience
         assert config.oidc_user_claim == "email"
         assert config.token_passthrough_header == "Authorization"  # noqa: S105
+        assert config.task_timeout == 3600
 
     def test_frozen(self) -> None:
         with patch.dict(os.environ, {}, clear=True):
@@ -248,6 +249,22 @@ class TestLoadConfig:  # noqa: PLR0904
         with patch.dict(os.environ, {"INFRAHUB_MCP_PING_INTERVAL_MS": "-1"}, clear=True):
             with pytest.raises(ValidationError, match="greater than or equal to 0"):
                 load_config()
+
+    # --- MCP tasks ---
+
+    @pytest.mark.parametrize("seconds", [60, 7200, 86_400])
+    def test_task_timeout(self, seconds: int) -> None:
+        with patch.dict(os.environ, {"INFRAHUB_MCP_TASK_TIMEOUT": str(seconds)}, clear=True):
+            config = load_config()
+        assert config.task_timeout == seconds
+
+    @pytest.mark.parametrize("value", ["59", "86401", "one hour"])
+    def test_task_timeout_invalid(self, value: str) -> None:
+        with (
+            patch.dict(os.environ, {"INFRAHUB_MCP_TASK_TIMEOUT": value}, clear=True),
+            pytest.raises(ValueError, match="task_timeout"),
+        ):
+            load_config()
 
     # --- Auth ---
 

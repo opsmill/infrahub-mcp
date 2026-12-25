@@ -18,7 +18,7 @@ Compliance checks are read-only by definition. Run the MCP server with writes di
 export INFRAHUB_MCP_READ_ONLY=true
 ```
 
-Under read-only mode, the write tools (`node_upsert`, `node_delete`, `propose_changes`, `mutate_graphql`) are hidden from discovery and rejected if hard-coded — the agent literally cannot write.
+Under read-only mode, the write tools (`node_upsert`, `node_delete`, `propose_changes`, `mutate_graphql`, `run_generator`, `reset_session_branch`) are hidden from discovery and rejected if hard-coded — the agent literally cannot write.
 
 If you want compliance checks to run as a specific identity (for audit logs), also enable [OIDC](../references/authentication.mdx#oidc--identity--scopes-via-external-idp) and give the compliance user read-only scopes.
 

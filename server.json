@@ -218,6 +218,13 @@
           "isRequired": false,
           "format": "string",
           "isSecret": false
+        },
+        {
+          "name": "INFRAHUB_MCP_TASK_TIMEOUT",
+          "description": "Longest time in seconds that a tool call running as an MCP task waits for Infrahub, 60 to 86400 (default: 3600).",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
         }
       ]
     }

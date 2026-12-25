@@ -103,7 +103,7 @@ Find nodes by part of a value. The query is matched as a substring against every
 - idempotent
 - no destroy
 
-Return the current MCP session state: the active session branch, if any, and the address of the Infrahub instance. The server creates the session branch on the first call to `node_upsert`, `node_delete` or `mutate_graphql`, and names it after `INFRAHUB_MCP_BRANCH_PATTERN`, `mcp/session-YYYYMMDD-<hex>` by default. You can also select a branch with `reset_session_branch(branch=...)`. Until then, `session_branch` is `null`. The read tools do not follow the session branch: they read the default branch unless you pass `branch`.
+Return the current MCP session state: the active session branch, if any, and the address of the Infrahub instance. The server creates the session branch on the first call to `node_upsert`, `node_delete`, `mutate_graphql` or `run_generator`, and names it after `INFRAHUB_MCP_BRANCH_PATTERN`, `mcp/session-YYYYMMDD-<hex>` by default. You can also select a branch with `reset_session_branch(branch=...)`. Until then, `session_branch` is `null`. The read tools do not follow the session branch: they read the default branch unless you pass `branch`.
 
 The response contains `session_branch` (string or `null`), `has_session_branch` (boolean) and `infrahub_address`, which is `unknown` when `INFRAHUB_ADDRESS` is not set.
 
@@ -175,6 +175,163 @@ Find nodes of the given kinds reachable from a source node — impact and depend
 - **max_results** (integer, default: 20): maximum distinct reachable nodes returned
 - **shortest_paths_only** (boolean, default: true): return only the shortest path to each target
 <!-- vale on -->
+
+## Diffs, tasks and checks
+
+Infrahub computes a diff, runs a Generator and runs the checks of a proposed change in the background, which can take from a few seconds to many minutes. The three tools in this section wait for that work and return its result. How long one call waits depends on the client:
+
+- **A client that supports [MCP tasks](https://modelcontextprotocol.io/extensions/tasks/overview)** receives a task as soon as it calls the tool, and the result when Infrahub has finished. The tool waits up to [`INFRAHUB_MCP_TASK_TIMEOUT`](./configuration.mdx#mcp-tasks) seconds, one hour by default.
+- **Any other client** waits for the answer to its call. The tool waits up to 50 seconds.
+
+When this time has passed and Infrahub has not finished, the result contains `finished: false` and a `message` that says what to call next. The work continues in Infrahub, so follow the `message`, and do not start the operation again unless it says so. When a call was cancelled or its result was lost, call the waiting tool again. A tool that has started to wait continues when Infrahub is unavailable for up to two minutes, for example during a restart of Infrahub.
+
+[Run a Generator and wait for the checks](../use-cases/generators-and-checks.mdx) shows how an agent combines these tools, and lists the [limits of MCP tasks](../use-cases/generators-and-checks.mdx#limits-of-mcp-tasks), for example when the server restarts.
+
+<!-- vale off -->
+### get_branch_diff
+<!-- vale on -->
+
+#### Capabilities
+
+- read-only
+- idempotent
+- no destroy
+
+List the nodes that were added, updated or removed on a branch, compared with the default branch. The diff includes the changes made by Generators and by other people on that branch. It does not contain the nodes of branch-agnostic kinds, because they change on every branch at once. Use it before `propose_changes` to review and describe what the session changed.
+
+The tool changes no node. It asks Infrahub to compute the diff before it reads the first page. When the server runs in read-only mode, it returns the last diff that Infrahub computed instead.
+
+Requires Infrahub 1.3.0 or later.
+
+#### Parameters
+
+<!-- vale off -->
+- **branch** (string): branch to compare with the default branch; defaults to the session branch
+- **limit** (integer, default: 50, range: 1–200): maximum number of changed nodes to return. A page is shorter when the changes are longer than 40,000 characters
+- **offset** (integer, default: 0, min: 0): number of changed nodes to skip; pass the `next_offset` of the previous page
+- **refresh** (boolean, default: true): compute the latest changes before reading the first page. Set to `false` to read the last diff that Infrahub computed. It has no effect when `offset` is greater than 0
+<!-- vale on -->
+
+#### Result
+
+<!-- vale off -->
+- **branch**: the branch that was compared
+- **finished**: `false` when Infrahub has not returned the diff in time. The result then contains only `branch`, `finished` and `message`, and a `task_id` when Infrahub is still computing the diff: call `wait_for_task` with that `task_id`, then `get_branch_diff` with `refresh=false`
+- **summary**: the number of nodes `added`, `updated` and `removed`, the number of `conflicts`, `computed_at`, and `up_to_date`, which is `false` when the branch changed after the diff was computed. `null` when there is no diff to read
+- **nodes**: the changed nodes, each with `id`, `kind`, `label` and `action`:
+  - `attributes`: the `old` and `new` value of each changed attribute. When only a property such as the source or the owner changed, `changed_properties` contains the names of the properties instead
+  - `relationships`: the peers that were added, removed or updated, each with `peer_id`, `peer` and `action`. When the peer of a relationship to one node was replaced, the action is `updated` and the entry names the new peer
+  - `omitted_peers`: for each relationship with more than 50 changed peers, the number of peers that are not listed
+  - `conflict: true` marks a node, an attribute or a peer that also changed on the default branch
+- **next_offset**: the `offset` of the next page, or `null` on the last page
+- **message**: present when the diff is missing, incomplete or not finished
+<!-- vale on -->
+
+An attribute value longer than 500 characters is shortened, and its length is added.
+
+#### Errors
+
+- No `branch` was passed and the session has no session branch: nothing has been written yet, or the MCP server restarted. After a restart, pass the name of the branch.
+- The branch is the default branch.
+- The branch does not exist.
+- Infrahub could not compute the diff. The error contains the reason that Infrahub gives. Call the tool with `refresh=false` to read the last diff that Infrahub computed.
+
+<!-- vale off -->
+### wait_for_task
+<!-- vale on -->
+
+#### Capabilities
+
+- read-only
+- idempotent
+- no destroy
+
+Wait until a task of Infrahub's task manager ends, and return its result. Use it after `run_generator`, or with the ID of any other Infrahub task. Stopping this tool does not stop the task in Infrahub.
+
+Requires Infrahub 1.3.0 or later.
+
+#### Parameters
+
+<!-- vale off -->
+- **task_id** (string, required): ID of the Infrahub task, for example the `task_id` that `run_generator` returned
+<!-- vale on -->
+
+#### Result
+
+<!-- vale off -->
+- **task_id**, **title**, **workflow**, **branch**: the task, as Infrahub describes it
+- **finished**: `false` when the task has not ended. Call `wait_for_task` again with the same `task_id`
+- **state**: the state of the task in Infrahub. A finished task is `COMPLETED`, `FAILED`, `CRASHED` or `CANCELLED`
+- **message**: the last message of the task, up to 500 characters. For a Generator that failed, it contains the number of target nodes that failed, then their names and errors (Infrahub 1.11.3 or later). `null` when the task ended without a message
+- **errors**: up to 10 error lines from the log of the task. Present once the task has finished
+<!-- vale on -->
+
+A task that failed is a result, not a tool error: read `state`.
+
+#### Errors
+
+- `task_id` is not a UUID.
+- Infrahub has no task with this ID. Infrahub deletes old tasks, and the tasks of a deleted branch.
+
+<!-- vale off -->
+### wait_for_proposed_change_checks
+<!-- vale on -->
+
+#### Capabilities
+
+- read-only
+- idempotent
+- no destroy
+
+Wait until Infrahub has run the checks of a proposed change, and return the result with the reason of each failure. Infrahub starts the checks when the proposed change is created: data integrity, schema integrity, Generators, artifacts, repository checks and user-defined checks. The Generators can change nodes on the source branch, so call `get_branch_diff` again after the checks to view the final changes.
+
+Infrahub does not run the checks again when nodes change on the source branch. After a fix, start them with `mutate_graphql`, then call this tool with `previous_run_id`:
+
+```graphql
+mutation {
+  CoreProposedChangeRunCheck(data: {id: "<proposed change ID>", check_type: ALL}) {
+    ok
+  }
+}
+```
+
+Requires Infrahub 1.8.0 or later. Before Infrahub 1.11.10, a check that raised an error could leave its validator unfinished, which the tool reports as `error`.
+
+#### Parameters
+
+<!-- vale off -->
+- **proposed_change_id** (string, required): ID of the proposed change, for example the `id` that `propose_changes` returned
+- **previous_run_id** (string): the `run_id` of a result you already have. The tool then waits for a more recent run instead of returning the same result again
+<!-- vale on -->
+
+#### Result
+
+<!-- vale off -->
+- **proposed_change_id**, **title**, **state**, **source_branch**: the proposed change
+- **run_id**: ID of the run of the checks that the result is about, for `previous_run_id`. `null` until the checks have finished
+- **started_at**: when Infrahub started that run. `null` when Infrahub has not started it yet, or has deleted its tasks
+- **finished**: `false` when the result of the checks is not known yet. This is not a success: read `message` for what to do
+- **result**: `null` until the checks have finished, then one of:
+  - `passed`: no check found a problem
+  - `failed`: at least one check failed. A data conflict for which someone chose the branch to keep does not count as a failure
+  - `error`: a task that starts or groups the checks failed, or a validator did not complete, so some checks may not have run
+- **validators**: each validator with its `name`, `state` and `conclusion`
+- **failures**: up to 50 failed checks, and up to 20 for one validator, each with `validator`, `check` and `message`. `failure_count` is the number of failed checks. When an artifact check ran more than once, `message` does not contain the reason, because Infrahub keeps the message of the first run: view the log of the latest task of the check in Infrahub. For a Generator check that ran more than once, the reason comes from the log of its latest task, and the same limit applies when that log has no error or is not found
+- **failed_tasks**: up to 10 Infrahub tasks that failed, each with `task_id`, `title`, `state`, `validator` and `message`. It can contain entries when `result` is `failed` or `error`, and also when `finished` is `false`. For a task that ended before it started, `title` is a random name and `message` is `null`: use `state` and `validator`. `failed_task_count` is their total number, or a lower number when more than 200 tasks failed
+- **message**: present when `finished` is `false`
+<!-- vale on -->
+
+The tool stops waiting before its time limit in three cases, and returns `finished: false`:
+
+- The proposed change is no longer open and its checks have not finished.
+- The checks have started, but no check has run for 10 minutes and Infrahub has not reported all of them.
+- Infrahub has not started the checks for 30 minutes.
+
+#### Errors
+
+- `proposed_change_id` is not a UUID.
+- Infrahub has no proposed change with this ID.
+- The proposed change has no run of the checks with the ID in `previous_run_id`.
 
 ## Write operations
 
@@ -265,6 +422,47 @@ Execute a GraphQL mutation against Infrahub — use only for complex writes that
 #### Parameters
 
 - **query** (string, required): GraphQL mutation to execute on the session branch
+
+<!-- vale off -->
+### run_generator
+<!-- vale on -->
+
+#### Capabilities
+
+- write
+- non-idempotent
+- destructive
+
+Start a [Generator](https://docs.infrahub.app/generators/overview) on the active session branch, and return the ID of its Infrahub task. The tool does not wait for the Generator: call `wait_for_task` with the returned `task_id` to get the result. Each call starts a new run, and a run that has started cannot be stopped from the MCP server.
+
+A Generator also deletes the nodes that it created in an earlier run and no longer creates. View the changes on the session branch with `get_branch_diff`. A node of a branch-agnostic kind is created, updated or deleted on every branch at once, the default branch included, and `get_branch_diff` does not list it.
+
+List the Generators with `get_nodes(kind="CoreGeneratorDefinition")`.
+
+Requires Infrahub 1.2.0 or later, and 1.3.0 or later to wait for the result with `wait_for_task`. Before Infrahub 1.11.3, the task fails as soon as one target node fails, while Infrahub can still be running the Generator for the other target nodes.
+
+#### Parameters
+
+<!-- vale off -->
+- **generator** (string, required): name or ID of the Generator
+- **target_node_ids** (array of string): IDs of the nodes to run the Generator for. They must be members of the Generator's group of targets. Omit to run it for every member of the group
+<!-- vale on -->
+
+#### Result
+
+<!-- vale off -->
+- **task_id**: ID of the Infrahub task, for `wait_for_task`
+- **generator**, **generator_id**: name and ID of the Generator
+- **branch**: the session branch on which the Generator runs
+- **target_count**: number of nodes for which the Generator runs
+<!-- vale on -->
+
+#### Errors
+
+- No Generator has this name or ID on the session branch, or several Generators have this name. The Generator does not run.
+- The group of targets of the Generator is empty on the session branch. The Generator does not run.
+- A node in `target_node_ids` is not a member of the group of targets. The Generator does not run, for the other nodes either.
+- Infrahub did not answer, so the Generator may have started. The error contains the GraphQL query that finds its task. Send that query before you run the Generator again.
 
 <!-- vale off -->
 ### reset_session_branch

@@ -177,8 +177,6 @@ class TestCreateAuthProvider:
 
         assert isinstance(result, OIDCProxy)
         # Check the client that sends the token request, not only the constructor value.
-        # FastMCP before 4.1.3 falls back to client_secret_basic here and sends a Basic
-        # header with no secret to the identity provider's token endpoint.
         upstream = result._create_upstream_oauth_client()  # noqa: SLF001
         try:
             assert upstream.token_endpoint_auth_method == "none"  # noqa: S105

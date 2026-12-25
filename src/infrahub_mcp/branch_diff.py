@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from operator import itemgetter
 from typing import TYPE_CHECKING, Any
 
+from infrahub_sdk.exceptions import ServerNotResponsiveError
+
 from infrahub_mcp.infrahub_tasks import COMPLETED, TaskState, follow_task
 
 if TYPE_CHECKING:
@@ -22,6 +24,8 @@ if TYPE_CHECKING:
 # Claude Code saves a longer result to a file instead of reading it.
 _MAX_PAGE_CHARACTERS = 40_000
 _MAX_VALUE_LENGTH = 500
+# A page cannot be shorter than one node, and a group can have thousands of changed members.
+_MAX_PEERS = 50
 # Changes made while Infrahub computes the diff are missing from it.
 _MAX_UPDATES = 3
 
@@ -54,13 +58,17 @@ query BranchDiffPage($branch: String, $limit: Int, $offset: Int, $filters: DiffT
         properties { property_type status previous_value new_value }
       }
       relationships {
-        name status contains_conflict
-        elements { status peer_id peer_label }
+        name status
+        elements { status peer_id peer_label contains_conflict }
       }
     }
   }
 }
 """
+
+
+class DiffNotReadError(Exception):
+    """Infrahub did not return the diff in time."""
 
 
 @dataclass(frozen=True)
@@ -80,7 +88,9 @@ async def update_diff(wait: Wait, client: InfrahubClient, branch: str) -> TaskSt
     """
     task: TaskState | None = None
     for _ in range(_MAX_UPDATES):
-        data = await client.execute_graphql(query=_DIFF_UPDATE_MUTATION, variables={"branch": branch})
+        data = await wait.query(client, _DIFF_UPDATE_MUTATION, {"branch": branch})
+        if data is None:
+            break
         task = await follow_task(wait, client, data["DiffUpdate"]["task"]["id"])
         if task is None or task.state != COMPLETED:
             break
@@ -110,6 +120,17 @@ def _attribute_change(attribute: dict[str, Any]) -> dict[str, Any]:
     return change
 
 
+def _peer_change(element: dict[str, Any]) -> dict[str, Any]:
+    change = {"peer_id": element["peer_id"], "peer": element["peer_label"], "action": element["status"].lower()}
+    return change | {"conflict": True} if element["contains_conflict"] else change
+
+
+def _peer_changes(elements: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the changed peers of a relationship, with the peers in conflict first."""
+    peers = [_peer_change(element) for element in elements if element["status"] != _UNCHANGED]
+    return sorted(peers, key=lambda peer: "conflict" not in peer)
+
+
 def _node_change(node: dict[str, Any]) -> dict[str, Any]:
     """Return the changes of one node, in a shorter form than the GraphQL one."""
     change: dict[str, Any] = {
@@ -128,23 +149,24 @@ def _node_change(node: dict[str, Any]) -> dict[str, Any]:
     if attributes:
         change["attributes"] = attributes
     relationships = {
-        relationship["name"]: [
-            {"peer_id": element["peer_id"], "peer": element["peer_label"], "action": element["status"].lower()}
-            for element in relationship["elements"]
-            if element["status"] != _UNCHANGED
-        ]
+        relationship["name"]: _peer_changes(relationship["elements"])
         for relationship in node["relationships"]
         if relationship["status"] != _UNCHANGED
     }
     if relationships:
-        change["relationships"] = relationships
+        change["relationships"] = {name: peers[:_MAX_PEERS] for name, peers in relationships.items()}
+    if omitted := {name: len(peers) - _MAX_PEERS for name, peers in relationships.items() if len(peers) > _MAX_PEERS}:
+        change["omitted_peers"] = omitted
     return change
 
 
-async def read_page(client: InfrahubClient, branch: str, limit: int, offset: int) -> DiffPage | None:
+async def read_page(wait: Wait, client: InfrahubClient, branch: str, limit: int, offset: int) -> DiffPage | None:
     """Return the changed nodes of one page, which is shorter than ``limit`` when the changes are long.
 
     Returns ``None`` when Infrahub has no diff for the branch, or no node after ``offset``.
+
+    Raises:
+        DiffNotReadError: When Infrahub does not answer in time.
     """
     variables = {
         "branch": branch,
@@ -152,7 +174,13 @@ async def read_page(client: InfrahubClient, branch: str, limit: int, offset: int
         "offset": offset,
         "filters": {"status": {"excludes": [_UNCHANGED]}},
     }
-    data = await client.execute_graphql(query=_DIFF_PAGE_QUERY, variables=variables)
+    try:
+        data = await wait.query_until_answer(client, _DIFF_PAGE_QUERY, variables)
+    except ServerNotResponsiveError as exc:
+        # Infrahub does not answer this query while it computes the same diff for another caller.
+        raise DiffNotReadError from exc
+    if data is None:
+        raise DiffNotReadError
     tree = data["DiffTree"]
     if tree is None:
         return None

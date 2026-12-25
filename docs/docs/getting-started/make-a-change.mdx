@@ -52,6 +52,8 @@ Follow up with:
 
 The agent calls `propose_changes(title=..., description=..., destination_branch=...)`. The response includes the `CoreProposedChange` ID and the source/destination branches. The session branch stays active, so you can keep making related changes and they'll all show up in the same proposed change.
 
+Infrahub then runs the checks of the proposed change. Ask "Did the checks pass?", and the agent calls `wait_for_proposed_change_checks` and reports the result, with the reason of each failure.
+
 ## 3. Review in Infrahub
 
 Open the Infrahub UI and navigate to **Proposed Changes**. The change you just opened will show:
@@ -76,11 +78,12 @@ Approve and merge when ready. Until a human approves, the default branch is unto
 | --- | --- | --- |
 | `node_upsert` fails with "kind not found" | Schema name mismatch (case, namespace) | Ask the agent to read `infrahub://schema` first and copy the exact kind name. |
 | Agent tries to update a relationship and fails | `node_upsert` accepts scalar attributes only | Use `mutate_graphql` with a GraphQL mutation for relationship changes. |
-| `propose_changes` returns an error about no changes | Session branch is empty | Make at least one successful `node_upsert` / `node_delete` / `mutate_graphql` call before proposing. |
+| `propose_changes` returns an error about no changes | Session branch is empty | Make at least one successful `node_upsert` / `node_delete` / `mutate_graphql` / `run_generator` call before proposing. |
 | Write tools are hidden from the agent | Server is in read-only mode, or user lacks the write scope | Check `INFRAHUB_MCP_READ_ONLY` and `INFRAHUB_MCP_AUTH_SCOPES_WRITE` on the server. |
 
 ## Next steps
 
+- [Run a Generator and wait for the checks](../use-cases/generators-and-checks.mdx) — let the agent run a Generator, review its changes, and fix a failed check.
 - [Safe changes via branch isolation](../use-cases/safe-changes-branch-isolation.mdx) — deeper look at the branch-per-session model.
 - [Brownfield network onboarding](../use-cases/brownfield-onboarding.mdx) — use the write path to bulk-import existing state.
 - [Methods reference](../references/methods.mdx) — every tool, resource, and prompt the server exposes.

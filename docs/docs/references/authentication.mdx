@@ -91,7 +91,7 @@ sequenceDiagram
 Each MCP client provides their own Infrahub API token in the HTTP request header. The server extracts it and creates a per-request `InfrahubClient` using that token — no shared server-side credentials needed. This is the right choice when:
 
 - Each user already has their own Infrahub API token.
-- You want **end-to-end credential isolation** — the server never stores or shares tokens between users.
+- You want **end-to-end credential isolation** — the server never shares tokens between users, and keeps a token after the request only for an [MCP task](#credentials-in-mcp-tasks).
 - You need a simpler setup than OIDC but still want multi-user support.
 - You want Infrahub's native RBAC to control what each user can do.
 
@@ -119,7 +119,7 @@ sequenceDiagram
     end
 ```
 
-Same fail-closed per-request model as `token-passthrough`, but clients authenticate with their Infrahub username and password via the standard HTTP `Basic` scheme. Each request constructs a fresh `InfrahubClient` — credentials are never cached or shared between requests. Use this mode when clients hold Infrahub user accounts rather than API tokens.
+Same fail-closed per-request model as `token-passthrough`, but clients authenticate with their Infrahub username and password via the standard HTTP `Basic` scheme. Each request constructs a fresh `InfrahubClient` — credentials are never shared between users, and are kept after the request only for an [MCP task](#credentials-in-mcp-tasks). Use this mode when clients hold Infrahub user accounts rather than API tokens.
 
 Like `token-passthrough`, this mode requires the **Streamable HTTP transport**.
 
@@ -148,6 +148,25 @@ INFRAHUB_MCP_BRANCH_PATTERN=mcp/{user}/{date}-{hex}
 ```
 
 The sanitization follows `git check-ref-format` rules: characters in the set `[a-zA-Z0-9._/-]` (letters, digits, dot, underscore, slash, and dash) are preserved — all others are replaced with hyphens. For example, `alice@example.com` becomes `alice-example.com` because the `@` is replaced while the dot is preserved. Additionally, `..` sequences are collapsed to a single dot, `//` to a single slash, `/.` components are stripped (no component may start with a dot), and a trailing `.lock` suffix is removed. Leading/trailing dots, slashes, and hyphens are trimmed. If no user is available, `anonymous` is used.
+
+## MCP tasks
+
+With a client that supports [MCP tasks](https://modelcontextprotocol.io/extensions/tasks/overview), the tools that wait for Infrahub return a task, and the client reads the result later with the ID of that task. See [Run a Generator and wait for the checks](../use-cases/generators-and-checks.mdx) for the tools and the workflow.
+
+### Who can read a task
+
+| Mode | Who can read the result of a task, or cancel it |
+| --- | --- |
+| `none` | Anyone who can reach the server and has the ID of the task. The server has no identity to compare. |
+| `oidc` | The user who started the task, from the same OAuth client. If the token has no `sub` claim, only a request with the same access token. |
+| `token-passthrough` | A request with the same API token as the request that started the task. |
+| `basic-passthrough` | A request with the same username and password as the request that started the task. |
+
+For any other caller, the server answers that the task was not found, as it does for an ID that does not exist. This also happens to the user who started the task when they change their token or password while the task runs. The agent can then call the tool again with the same Infrahub ID, because the work continues in Infrahub.
+
+### Credentials in MCP tasks
+
+A task calls Infrahub after the request that started it has ended. In the `token-passthrough` and `basic-passthrough` modes, the task uses the credentials of that request, so each user still works in Infrahub with their own account. The server therefore keeps the headers of the request in memory, without encryption, with the task. It removes them when the task expires, not when the task ends: by default, 2 hours and 15 minutes after the client last read the task (the value of `INFRAHUB_MCP_TASK_TIMEOUT` plus 1 hour and 15 minutes). It does not write them to disk or to another service.
 
 ## Read-only mode
 

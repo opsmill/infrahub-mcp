@@ -1,4 +1,11 @@
-from infrahub_mcp.server import infrahub_agent
+import re
+from unittest.mock import patch
+
+import pytest
+
+from infrahub_mcp.config import ServerConfig
+from infrahub_mcp.middleware import WRITE_TAG
+from infrahub_mcp.server import infrahub_agent, mcp
 
 
 def test_infrahub_agent_prompt_returns_content() -> None:
@@ -9,3 +16,14 @@ def test_infrahub_agent_prompt_returns_content() -> None:
     assert "get_nodes" in result
     assert "node_upsert" in result
     assert "session branch" in result
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+async def test_infrahub_agent_prompt_names_exactly_the_tools_of_the_server(read_only: bool) -> None:
+    tools = {tool.name: WRITE_TAG in tool.tags for tool in await mcp.list_tools()}
+    offered = {name for name, writes in tools.items() if not (read_only and writes)}
+
+    with patch("infrahub_mcp.server._config", ServerConfig(read_only=read_only)):
+        prompt = infrahub_agent()
+
+    assert tools.keys() & set(re.findall(r"\w+", prompt)) == offered

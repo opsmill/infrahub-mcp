@@ -817,6 +817,19 @@ def get_caching_middleware() -> Any | None:
     return _caching_middleware
 
 
+class TaskAwareRateLimitingMiddleware(RateLimitingMiddleware):
+    """Rate limiting that does not count the ``tasks/*`` requests.
+
+    A refused read ends the wait in the client while the task continues, and these requests do not call Infrahub.
+    """
+
+    @override
+    async def on_request(self, context: MiddlewareContext[Any], call_next: CallNext[Any, Any]) -> Any:
+        if (context.method or "").startswith("tasks/"):
+            return await call_next(context)
+        return await super().on_request(context, call_next)
+
+
 def configure_middleware(mcp: Any, config: ServerConfig) -> None:  # pylint: disable=too-many-statements
     """Register the full middleware stack on the FastMCP server.
 
@@ -832,7 +845,8 @@ def configure_middleware(mcp: Any, config: ServerConfig) -> None:  # pylint: dis
     - **InfrahubConnectionMiddleware** — friendly Infrahub SDK error messages
     - **SafeRetryMiddleware** — exponential backoff for transient failures,
       retrying only idempotent or read-only tools (conditional)
-    - **RateLimitingMiddleware** — token bucket rate limiting (conditional)
+    - **TaskAwareRateLimitingMiddleware** — token bucket rate limiting,
+      except for the requests that read or cancel an MCP task (conditional)
     - **StructuredLoggingMiddleware** — JSON logs with token estimates
     - **DetailedTimingMiddleware** — per-operation timing breakdown
     - **AuthMiddleware** — scope-based authorization for HTTP transport (conditional)
@@ -894,7 +908,7 @@ def configure_middleware(mcp: Any, config: ServerConfig) -> None:  # pylint: dis
     if config.rate_limit_rps > 0:
         burst = config.rate_limit_burst if config.rate_limit_burst > 0 else int(config.rate_limit_rps * 2)
         mcp.add_middleware(
-            RateLimitingMiddleware(
+            TaskAwareRateLimitingMiddleware(
                 max_requests_per_second=config.rate_limit_rps,
                 burst_capacity=burst,
                 global_limit=True,

@@ -20,6 +20,7 @@ from infrahub_mcp.infrahub_tasks import (
     COMPLETED,
     FAILED_STATES,
     FINAL_STATES,
+    MAX_LOG_LINES,
     RUNNING,
     edges,
     read_outcomes,
@@ -66,24 +67,32 @@ _PIPELINE_WORKFLOWS = [
     _ARTIFACT_CHECK,
 ]
 # The tasks of single checks. A failed one can leave its validator without any failed check.
+_GENERATOR_AS_CHECK = "run-generator-as-check"
 _SINGLE_CHECK_WORKFLOWS = [
     "git-repository-check-artifact-create",
     "git-repository-check-import-status",
     "git-repository-check-merge-conflict",
     "git-repository-run-user-check",
-    "run-generator-as-check",
+    _GENERATOR_AS_CHECK,
 ]
 
+_PENDING = "PENDING"
 _OPEN_STATE = "open"
 _SUCCESS = "success"
 _VALIDATOR_COMPLETED = "completed"
+_DATA_VALIDATOR = "CoreDataValidator"
+_GENERATOR_CHECK_KIND = "CoreGeneratorCheck"
 
-_POLL_SECONDS = 5.0
 # A task is visible a moment after the one that started it ended, and a log line two seconds
 # after it was written: the checks are finished when two reads this far apart say so.
 _CONFIRM_SECONDS = 5.0
+# Most tasks are not visible while they wait for a worker, which takes minutes when the workers are busy.
+_MAX_IDLE_SECONDS = 600.0
+# Before its first visible task, a run waits for a worker and computes the diff of the branch.
+_MAX_START_SECONDS = 1800.0
+# The most that Infrahub returns in one query.
 _MAX_TASKS = 200
-_MAX_VALIDATORS = 100
+_MAX_VALIDATORS = 1000
 _MAX_CHECKS_PER_VALIDATOR = 20
 _MAX_FAILURES = 50
 _MAX_FAILED_TASKS = 10
@@ -112,12 +121,13 @@ _CHECKS_RESULT_QUERY = """
 query ProposedChangeResult($pc: ID!, $validators: Int, $checks: Int) {
   CoreValidator(proposed_change__ids: [$pc], limit: $validators) {
     edges { node {
-      id display_label state { value } conclusion { value }
+      __typename id display_label state { value } conclusion { value }
       failed: checks(conclusion__value: "failure", limit: $checks) {
         count
         edges { node {
-          __typename display_label message { value }
-          ... on CoreDataCheck { conflicts { value } keep_branch { value } }
+          __typename id display_label
+          message { value updated_at } created_at { updated_at }
+          ... on CoreGeneratorCheck { instance { value } }
           ... on CoreSchemaCheck { conflicts { value } }
           ... on CoreFileCheck { files { value } }
         } }
@@ -127,9 +137,35 @@ query ProposedChangeResult($pc: ID!, $validators: Int, $checks: Int) {
 }
 """
 
+# Someone can resolve a data conflict by choosing the branch to keep; the check still counts as failed.
+_UNRESOLVED_CONFLICTS_QUERY = """
+query UnresolvedConflicts($validators: [ID], $checks: Int) {
+  CoreDataCheck(
+    validator__ids: $validators, conclusion__value: "failure", keep_branch__isnull: true, limit: $checks
+  ) {
+    count
+    edges { node { __typename id display_label message { value } conflicts { value } } }
+  }
+}
+"""
+
+# Infrahub links a task to its branch when the task starts, so a task that failed before has no branch.
 _FAILED_TASKS_QUERY = """
 query FailedChecks($branch: String, $workflows: [String], $tasks: Int) {
-  InfrahubTask(branch: $branch, workflow: $workflows, state: [FAILED, CRASHED, CANCELLED], limit: $tasks) {
+  of_branch: InfrahubTask(
+    branch: $branch, workflow: $workflows, state: [FAILED, CRASHED, CANCELLED], limit: $tasks
+  ) {
+    edges { node { id workflow title state created_at parameters } }
+  }
+  of_all_branches: InfrahubTask(workflow: $workflows, state: [FAILED, CRASHED, CANCELLED], limit: $tasks) {
+    edges { node { id workflow title state created_at parameters } }
+  }
+}
+"""
+
+_GENERATOR_CHECK_TASKS_QUERY = """
+query GeneratorCheckTasks($related: [String], $workflows: [String], $tasks: Int) {
+  InfrahubTask(related_node__ids: $related, workflow: $workflows, limit: $tasks) {
     edges { node { id workflow title state created_at parameters } }
   }
 }
@@ -142,8 +178,17 @@ query TaskLogLines($ids: [String], $log_limit: Int) {
   }
 }
 """
-_MAX_LOG_LINES = 1000
 _ARTIFACT_CHECK_LOG_LINE = re.compile(r"^Trigger processing of ")
+
+# A user-defined check stores each entry of its log as "Message: <text>" and "Level: <level>", after a separator line.
+_LOGGED_ERROR = re.compile(r"^Message:\s*(.*)(?:\n(?!Message: |Level: ).*)*\nLevel: ERROR$", re.MULTILINE)
+
+# When one of these checks runs again, Infrahub updates its conclusion but keeps the message of the first run.
+_KEEPS_FIRST_MESSAGE = frozenset({"CoreArtifactCheck", _GENERATOR_CHECK_KIND})
+_OLD_MESSAGE = (
+    "Infrahub kept the message of an earlier run. "
+    "View the log of the latest task of this check in Infrahub for the reason."
+)
 
 
 @dataclass(frozen=True)
@@ -156,9 +201,11 @@ class CheckTask:  # pylint: disable=too-many-instance-attributes
     state: str
     created_at: datetime
     # Shared by most tasks of one run of the checks; some tasks do not have it.
-    run_id: str | None
+    pipeline_id: str | None
     proposed_change_id: str | None
     validator_id: str | None
+    repository_id: str | None
+    generator_instance: str | None
 
     @classmethod
     def from_node(cls, node: dict[str, Any]) -> CheckTask:
@@ -170,9 +217,11 @@ class CheckTask:  # pylint: disable=too-many-instance-attributes
             title=node["title"],
             state=node["state"],
             created_at=datetime.fromisoformat(node["created_at"]),
-            run_id=(model.get("branch_diff") or {}).get("pipeline_id"),
+            pipeline_id=(model.get("branch_diff") or {}).get("pipeline_id"),
             proposed_change_id=model.get("proposed_change"),
             validator_id=model.get("validator_id"),
+            repository_id=model.get("repository") or model.get("repository_id"),
+            generator_instance=model.get("generator_instance"),
         )
 
     @property
@@ -181,31 +230,75 @@ class CheckTask:  # pylint: disable=too-many-instance-attributes
         return self.state in FINAL_STATES
 
 
+def _git_conflict_run(tasks: list[CheckTask]) -> list[CheckTask]:
+    """Return the tasks of the most recent run if it stopped on a Git conflict.
+
+    ``tasks`` are in the order of their creation. A run that finds a Git conflict between
+    the branches starts only the internal checks of each repository. A complete run also
+    starts the user checks of each repository, right after its internal checks.
+    """
+    run: list[CheckTask] = []
+    repositories: set[str | None] = set()
+    for task in reversed(tasks):
+        if task.workflow == _INTERNAL_CHECKS:
+            if task.repository_id in repositories:
+                break
+            run.append(task)
+        if task.workflow in {_INTERNAL_CHECKS, _USER_CHECKS}:
+            repositories.add(task.repository_id)
+    return run[::-1]
+
+
+class UnknownRunError(ValueError):
+    """The proposed change has no run of the checks with the given ID."""
+
+
 @dataclass(frozen=True)
 class ChecksRun:
-    """The tasks of the most recent run of the checks."""
+    """The most recent run of the checks."""
 
-    id: str | None
     tasks: tuple[CheckTask, ...]
+    # Tasks of earlier runs that have not ended: they can still change the same validators.
+    earlier_active: tuple[CheckTask, ...] = ()
 
     @classmethod
     def latest(cls, tasks: Iterable[CheckTask], previous_run_id: str | None = None) -> ChecksRun:
-        """Select the tasks of the most recent run, or none when that run is ``previous_run_id``."""
-        tasks = sorted(tasks, key=lambda task: task.created_at)
-        first_tasks = {task.run_id: task for task in reversed(tasks) if task.run_id is not None}
-        if not first_tasks:
-            return cls(id=None, tasks=tuple(tasks))
-        newest = max(first_tasks.values(), key=lambda task: task.created_at)
-        if newest.run_id == previous_run_id:
-            return cls(id=None, tasks=())
+        """Select the tasks of the most recent run, without those of ``previous_run_id`` and earlier runs."""
+        tasks = sorted(tasks, key=lambda task: (task.created_at, task.id))
+        run = tasks
+        if previous_run_id is not None:
+            last = next((index for index, task in enumerate(tasks) if task.id == previous_run_id), None)
+            # Infrahub returns the most recent tasks first, so an ID beyond the limit is older than all of them.
+            if last is None and len(tasks) < _MAX_TASKS:
+                raise UnknownRunError(previous_run_id)
+            run = tasks[last + 1 :] if last is not None else tasks
+        git_conflict_run = _git_conflict_run(run)
+        first_tasks = {task.pipeline_id: task for task in reversed(run) if task.pipeline_id is not None}
+        if first_tasks:
+            newest = max(first_tasks.values(), key=lambda task: task.created_at)
+            git_conflict_run = [task for task in git_conflict_run if task.created_at >= newest.created_at]
+            run = [
+                task
+                for task in run
+                if task.pipeline_id == newest.pipeline_id
+                or (task.pipeline_id is None and task.created_at >= newest.created_at)
+            ]
+        run = git_conflict_run or run
+        selected = {task.id for task in run}
         return cls(
-            id=newest.run_id,
-            tasks=tuple(
+            tasks=tuple(run),
+            earlier_active=tuple(
                 task
                 for task in tasks
-                if task.run_id == newest.run_id or (task.run_id is None and task.created_at >= newest.created_at)
+                # A worker that stops before it starts a task leaves the task pending for good.
+                if not task.is_final and task.state != _PENDING and task.id not in selected
             ),
         )
+
+    @property
+    def id(self) -> str | None:
+        """ID of the run: that of its last task, because no ID of Infrahub exists for every run."""
+        return self.tasks[-1].id if self.tasks else None
 
     @property
     def started_at(self) -> datetime | None:
@@ -214,8 +307,8 @@ class ChecksRun:
 
     @property
     def active(self) -> list[CheckTask]:
-        """Tasks that have not ended."""
-        return [task for task in self.tasks if not task.is_final]
+        """Tasks that have not ended and can still change the result."""
+        return [*(task for task in self.tasks if not task.is_final), *self.earlier_active]
 
     @property
     def failed(self) -> list[CheckTask]:
@@ -281,7 +374,7 @@ async def _expected_artifact_checks(wait: Wait, client: InfrahubClient, run: Che
     """Count the artifact checks that Infrahub announced in the log of the artifact refresh."""
     if not run.refresh_task_ids:
         return 0
-    data = await wait.query(client, _TASK_LOG_LINES_QUERY, {"ids": run.refresh_task_ids, "log_limit": _MAX_LOG_LINES})
+    data = await wait.query(client, _TASK_LOG_LINES_QUERY, {"ids": run.refresh_task_ids, "log_limit": MAX_LOG_LINES})
     if data is None:
         return None
     return sum(
@@ -330,7 +423,9 @@ async def follow_checks(
 ) -> ChecksProgress | None:
     """Follow the most recent run of the checks until it is finished or ``wait`` is over.
 
-    Returns ``None`` when Infrahub has no proposed change with this id.
+    It also stops when nothing changes for ``_MAX_IDLE_SECONDS`` while no task is active, or
+    for ``_MAX_START_SECONDS`` before the first task. Returns ``None`` when Infrahub has no
+    proposed change with this id.
     """
     variables = {
         "pc": proposed_change_id,
@@ -343,6 +438,8 @@ async def follow_checks(
     progress: ChecksProgress | None = None
     complete_since: float | None = None
     complete_run: ChecksRun | None = None
+    last_run: ChecksRun | None = None
+    last_activity = wait.elapsed
     while True:
         data = await wait.query(client, _CHECKS_STATE_QUERY, variables)
         if data is not None:
@@ -351,18 +448,23 @@ async def follow_checks(
                 return None
             run = progress.run
 
+            # Infrahub returns the most recent tasks first, so a full list can hide a waiting task of these checks.
+            waiting_is_cut = len(edges(data, "waiting")) >= _MAX_TASKS
             expected = await _expected_artifact_checks(wait, client, run) if not run.active else None
-            if expected is None or not run.is_complete(expected):
+            if expected is None or waiting_is_cut or not run.is_complete(expected):
                 complete_since = None
             elif complete_since is None or complete_run != run:
                 complete_since, complete_run = wait.elapsed, run
             elif wait.elapsed - complete_since >= _CONFIRM_SECONDS:
                 return replace(progress, finished=True)
 
-            if progress.proposed_change.state != _OPEN_STATE and complete_since is None:
+            if run.active or complete_since is not None or run != last_run:
+                last_activity, last_run = wait.elapsed, run
+            is_idle = wait.elapsed - last_activity > (_MAX_IDLE_SECONDS if run.tasks else _MAX_START_SECONDS)
+            if complete_since is None and (is_idle or progress.proposed_change.state != _OPEN_STATE):
                 return progress
             await wait.report(_describe(edges(data, "CoreValidator"), run))
-        if not await wait.pause(_POLL_SECONDS):
+        if not await wait.pause(wait.poll_seconds if complete_since is None else _CONFIRM_SECONDS):
             return progress
 
 
@@ -370,15 +472,28 @@ def _conflict_text(conflict: dict[str, Any]) -> str:
     """Describe one data or schema conflict, with the value on each branch."""
     subject = " ".join(str(conflict[key]) for key in ("kind", "id", "name") if conflict.get(key))
     values = ", ".join(
-        f"{change.get('new')!r} on {change['branch']}" for change in conflict.get("changes") or [] if "branch" in change
+        f"{change['action'] if change.get('new') is None else repr(change['new'])} on {change['branch']}"
+        for change in conflict.get("changes") or []
+        if "branch" in change
     )
     return f"Conflict on {subject or conflict.get('path')}{f': {values}' if values else ''}"
 
 
+def _has_old_message(check: dict[str, Any]) -> bool:
+    """Return whether the check ran again after Infrahub wrote its message."""
+    return (
+        check["__typename"] in _KEEPS_FIRST_MESSAGE
+        and check["message"]["updated_at"] != check["created_at"]["updated_at"]
+    )
+
+
 def _check_message(check: dict[str, Any]) -> str:
     """Return the reason of a failed check. The attribute that holds it depends on the kind of check."""
+    if _has_old_message(check):
+        return _OLD_MESSAGE
     if message := check["message"]["value"]:
-        return shorten(message)
+        errors = [error for error in _LOGGED_ERROR.findall(message) if error]
+        return shorten("; ".join(errors) or message.lstrip("-\n"))
     if conflicts := (check.get("conflicts") or {}).get("value"):
         # The label of a schema check is its violation; that of a data check only names the attribute.
         texts = [_conflict_text(conflict) for conflict in conflicts]
@@ -390,17 +505,9 @@ def _check_message(check: dict[str, Any]) -> str:
     return shorten(check["display_label"] or check["__typename"])
 
 
-def _unresolved_checks(validator: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the failed checks, without the data conflicts for which someone chose the branch to keep."""
-    return [check for check in edges(validator, "failed") if (check.get("keep_branch") or {}).get("value") is None]
-
-
 def _has_failed(validator: dict[str, Any]) -> bool:
     """Return whether a validator found a problem that nobody has resolved."""
-    if validator["conclusion"]["value"] == _SUCCESS:
-        return False
-    # Without any failed check, the failed task of the validator has the reason.
-    return not validator["failed"]["count"] or bool(_unresolved_checks(validator))
+    return validator["conclusion"]["value"] != _SUCCESS and not validator.get("is_resolved")
 
 
 def _judge(validators: list[dict[str, Any]], run: ChecksRun) -> ChecksResult:
@@ -410,13 +517,38 @@ def _judge(validators: list[dict[str, Any]], run: ChecksRun) -> ChecksResult:
     return "failed" if any(_has_failed(validator) for validator in validators) else "passed"
 
 
+async def _read_validators(wait: Wait, client: InfrahubClient, proposed_change_id: str) -> list[dict[str, Any]] | None:
+    """Return the validators with their failed checks, without the data conflicts that someone resolved."""
+    data = await wait.query_until_answer(
+        client,
+        _CHECKS_RESULT_QUERY,
+        {"pc": proposed_change_id, "validators": _MAX_VALIDATORS, "checks": _MAX_CHECKS_PER_VALIDATOR},
+    )
+    if data is None:
+        return None
+    validators = edges(data, "CoreValidator")
+    for validator in validators:
+        if validator["__typename"] != _DATA_VALIDATOR or not validator["failed"]["count"]:
+            continue
+        data = await wait.query_until_answer(
+            client,
+            _UNRESOLVED_CONFLICTS_QUERY,
+            {"validators": [validator["id"]], "checks": _MAX_CHECKS_PER_VALIDATOR},
+        )
+        if data is None:
+            return None
+        validator["failed"] = data["CoreDataCheck"]
+        validator["is_resolved"] = not data["CoreDataCheck"]["count"]
+    return validators
+
+
 async def _failed_single_checks(
     wait: Wait, client: InfrahubClient, progress: ChecksProgress, validator_ids: set[str]
 ) -> list[CheckTask]:
     """Return the failed tasks behind validators that report a failure but no failed check."""
     if not validator_ids:
         return []
-    data = await wait.query(
+    data = await wait.query_until_answer(
         client,
         _FAILED_TASKS_QUERY,
         {
@@ -428,39 +560,64 @@ async def _failed_single_checks(
     started_at = progress.run.started_at
     if data is None or started_at is None:
         return []
-    tasks = [CheckTask.from_node(node) for node in edges(data, "InfrahubTask")]
+    nodes = {node["id"]: node for node in [*edges(data, "of_branch"), *edges(data, "of_all_branches")]}
+    tasks = [CheckTask.from_node(node) for node in nodes.values()]
     return [task for task in tasks if task.validator_id in validator_ids and task.created_at >= started_at]
 
 
-async def read_result(wait: Wait, client: InfrahubClient, progress: ChecksProgress) -> dict[str, Any] | None:
-    """Return the result of the checks and the reasons of the failures, or ``None`` during an outage."""
-    data = await wait.query(
+async def _read_generator_errors(
+    wait: Wait, client: InfrahubClient, proposed_change_id: str, checks: list[dict[str, Any]]
+) -> dict[str, str]:
+    """Return the reasons of generator checks that ran again, by check ID, from the logs of their last tasks."""
+    # Not the name of the target: two targets of a generator can have the same one.
+    repeated = {
+        check["instance"]["value"]: check["id"]
+        for check in checks
+        if check["__typename"] == _GENERATOR_CHECK_KIND and _has_old_message(check)
+    }
+    if not repeated:
+        return {}
+    data = await wait.query_until_answer(
         client,
-        _CHECKS_RESULT_QUERY,
-        {
-            "pc": progress.proposed_change.id,
-            "validators": _MAX_VALIDATORS,
-            "checks": _MAX_CHECKS_PER_VALIDATOR,
-        },
+        _GENERATOR_CHECK_TASKS_QUERY,
+        {"related": [proposed_change_id], "workflows": [_GENERATOR_AS_CHECK], "tasks": _MAX_TASKS},
     )
     if data is None:
+        return {}
+    last_tasks: dict[str, CheckTask] = {}
+    for task in sorted(map(CheckTask.from_node, edges(data, "InfrahubTask")), key=lambda task: task.created_at):
+        if task.generator_instance and (check_id := repeated.get(task.generator_instance)):
+            last_tasks[check_id] = task
+    if not last_tasks:
+        return {}
+    outcomes = await read_outcomes(wait, client, {task.id: task.state for task in last_tasks.values()})
+    return {
+        check_id: outcomes[task.id].errors[-1]
+        for check_id, task in last_tasks.items()
+        if task.id in outcomes and outcomes[task.id].errors
+    }
+
+
+async def read_result(wait: Wait, client: InfrahubClient, progress: ChecksProgress) -> dict[str, Any] | None:
+    """Return the result of the checks and the reasons of the failures, or ``None`` when ``wait`` is over first."""
+    validators = await _read_validators(wait, client, progress.proposed_change.id)
+    if validators is None:
         return None
-    validators = edges(data, "CoreValidator")
     names = {validator["id"]: validator["display_label"] for validator in validators}
     failing = [validator for validator in validators if _has_failed(validator)] if progress.finished else []
 
-    failures = [
-        {"validator": validator["display_label"], "check": check["display_label"], "message": _check_message(check)}
-        for validator in failing
-        for check in _unresolved_checks(validator)
-    ]
+    failed_checks = [(validator["id"], check) for validator in failing for check in edges(validator, "failed")]
+    failed_checks = failed_checks[:_MAX_FAILURES]
+    generator_errors = await _read_generator_errors(
+        wait, client, progress.proposed_change.id, [check for _, check in failed_checks]
+    )
     failure_count = sum(validator["failed"]["count"] for validator in failing)
 
     unexplained = {validator["id"] for validator in failing if not validator["failed"]["count"]}
     failed_tasks = progress.run.failed + await _failed_single_checks(wait, client, progress, unexplained)
     outcomes = {}
     if failed_tasks:
-        outcomes = await read_outcomes(wait, client, [task.id for task in failed_tasks[:_MAX_FAILED_TASKS]])
+        outcomes = await read_outcomes(wait, client, {task.id: task.state for task in failed_tasks[:_MAX_FAILED_TASKS]})
 
     return {
         "result": _judge(validators, progress.run) if progress.finished else None,
@@ -472,12 +629,20 @@ async def read_result(wait: Wait, client: InfrahubClient, progress: ChecksProgre
             }
             for validator in validators
         ],
-        "failures": failures[:_MAX_FAILURES],
+        "failures": [
+            {
+                "validator": names[validator_id],
+                "check": check["display_label"],
+                "message": generator_errors.get(check["id"]) or _check_message(check),
+            }
+            for validator_id, check in failed_checks
+        ],
         "failure_count": failure_count,
         "failed_tasks": [
             {
                 "task_id": task.id,
                 "title": task.title,
+                "state": task.state,
                 "validator": names.get(task.validator_id or ""),
                 "message": outcomes[task.id].message if task.id in outcomes else None,
             }

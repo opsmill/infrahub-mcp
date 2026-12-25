@@ -10,6 +10,7 @@ import signal
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -17,6 +18,7 @@ import toon
 from anyio import Path as AsyncPath
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport, StreamableHttpTransport
+from fastmcp_tasks import ToolTask, call_tool_task
 from mcp import MCPError
 
 if TYPE_CHECKING:
@@ -73,9 +75,14 @@ async def connected(
     """Start a fresh read-only server for each scenario, then verify it exits.
 
     ``request.param`` is a ``(transport, client mode)`` pair; a test can parametrize this
-    fixture indirectly to pin the protocol era with ``mode="legacy"``.
+    fixture indirectly to pin the protocol era with ``mode="legacy"``, or to connect with
+    ``"auto-without-tasks"``: the import of ``fastmcp_tasks`` in this module makes every
+    other client declare the tasks extension, which a legacy connection then ignores.
     """
     transport_name, mode = request.param
+    if mode == "auto-without-tasks":
+        mode = "auto"
+        monkeypatch.setattr("fastmcp.client.client.build_internal_client_extensions", lambda _callback: [])
     events = tmp_path / "events.txt"
     logs = tmp_path / "server.log"
     # A developer's credentials, proxies and .env must never influence these tests.
@@ -342,3 +349,77 @@ async def test_concurrent_trace_contexts_stay_separate(connected: Connection) ->
         {"trace_id": trace_id, "span_id": "1234567890abcdef", "tracestate": f"vendor={trace_id}"}
         for trace_id in trace_ids
     ]
+
+
+def _end_infrahub_task(events: Path, task_id: str) -> None:
+    """Make the SDK double report that this Infrahub task has completed."""
+    events.with_name(task_id).touch()
+
+
+async def test_waiting_tool_returns_a_task_handle_before_its_result(connected: Connection) -> None:
+    """A client that declares MCP tasks is not blocked, and reads the result once Infrahub has finished."""
+    client, events = connected
+    task_id = str(uuid4())
+    handle = await call_tool_task(client, "wait_for_task", {"task_id": task_id})
+    await _wait_for_event(events, "infrahub-task-read")
+    assert (await handle.status()).status == "working"
+
+    _end_infrahub_task(events, task_id)
+    result = await handle.result()
+    assert result.data["finished"] is True
+    assert result.data["message"] == "Ran on 3 nodes"
+
+
+@pytest.mark.parametrize(
+    "connected",
+    [
+        ("stdio", "legacy"),
+        ("streamable-http", "legacy"),
+        ("stdio", "auto-without-tasks"),
+        ("streamable-http", "auto-without-tasks"),
+    ],
+    ids=["stdio-legacy", "streamable-http-legacy", "stdio-without-tasks", "streamable-http-without-tasks"],
+    indirect=True,
+)
+async def test_waiting_tool_answers_in_the_request_without_mcp_tasks(connected: Connection) -> None:
+    """A client that does not support MCP tasks gets the result as the answer to its request."""
+    client, events = connected
+    task_id = str(uuid4())
+    # The session raises when the answer is a task handle, which the client would follow silently.
+    call = asyncio.create_task(client.session.call_tool("wait_for_task", {"task_id": task_id}))
+    await _wait_for_event(events, "infrahub-task-read")
+    assert not call.done()
+
+    _end_infrahub_task(events, task_id)
+    result = (await call).structured_content
+    assert result is not None
+    assert result["finished"] is True
+    assert result["message"] == "Ran on 3 nodes"
+
+
+@pytest.mark.parametrize("infrahub_answers", [True, False], ids=["endless-infrahub-task", "unanswered-query"])
+async def test_server_exits_while_a_task_waits(connected: Connection, infrahub_answers: bool) -> None:
+    """A task that waits for Infrahub does not delay the exit, which the fixture verifies."""
+    client, events = connected
+    task_id = str(uuid4())
+    if not infrahub_answers:
+        events.with_name(f"{task_id}-unanswered").touch()
+    handle = await call_tool_task(client, "wait_for_task", {"task_id": task_id})
+    await _wait_for_event(events, "infrahub-task-read")
+    assert (await handle.status()).status == "working"
+
+
+@pytest.mark.parametrize("connected", [("streamable-http", "auto")], ids=["streamable-http"], indirect=True)
+async def test_task_result_is_readable_from_a_new_connection(connected: Connection) -> None:
+    """A client that lost its connection during the wait still gets the result of its task."""
+    client, events = connected
+    assert isinstance(client.transport, StreamableHttpTransport)
+    task_id = str(uuid4())
+    async with Client(client.transport.url, timeout=5) as lost_client:
+        lost_handle = await call_tool_task(lost_client, "wait_for_task", {"task_id": task_id})
+        await _wait_for_event(events, "infrahub-task-read")
+
+    _end_infrahub_task(events, task_id)
+    result = await ToolTask(client, "wait_for_task", lost_handle.create_result).result()
+    assert result.data["finished"] is True
+    assert result.data["message"] == "Ran on 3 nodes"

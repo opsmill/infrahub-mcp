@@ -20,7 +20,8 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any, override
+from http import HTTPStatus
+from typing import TYPE_CHECKING, Any, NoReturn, override
 
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
@@ -29,6 +30,7 @@ from fastmcp_tasks import TasksExtension
 from fastmcp_tasks.models import CreateTaskResult
 from httpx import TransportError
 from infrahub_sdk.exceptions import (
+    GraphQLError,
     JsonDecodeError,
     RateLimitError,
     ServerNotReachableError,
@@ -42,7 +44,7 @@ from infrahub_mcp.connection import connection_error_message, get_client, is_pas
 from infrahub_mcp.context import get_app_context, get_published_app_context, runs_as_task
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
 
     from fastmcp import Context
     from fastmcp.server.extensions import MethodBinding, ToolCallContinuation, ToolCallOutcome
@@ -56,7 +58,7 @@ if TYPE_CHECKING:
 REQUEST_WAIT_SECONDS = 50.0
 RESULT_RETENTION = timedelta(hours=1)
 # A task that waits for Infrahub uses almost no CPU but holds a slot until it ends.
-_TASK_SLOTS = 50
+_TASK_SLOTS = 200
 # Limits the memory used. A caller whose task is no longer listed calls the tool again.
 _MAX_TASK_OWNERS = 10_000
 # An Infrahub upgrade or restart must not end a wait that has already started.
@@ -70,6 +72,15 @@ _OUTAGE_ERRORS = (
     ServerNotResponsiveError,
     TransportError,
 )
+
+# Many tool calls can wait at the same time, so a long wait reads less often.
+_POLL_SECONDS = 5.0
+_SLOW_POLL_SECONDS = 15.0
+_SLOW_POLL_AFTER_SECONDS = 60.0
+
+_SERVER_ERROR = HTTPStatus.INTERNAL_SERVER_ERROR
+_RETRY_SECONDS = 5.0
+_STOPPING_MSG = "The MCP server is stopping. Call the tool again when it is back: the operation in Infrahub continues."
 
 # ``optional``: a client that does not declare the extension runs the tool inside the request.
 RUNS_AS_TASK = TaskConfig(mode="optional", poll_interval=timedelta(seconds=10))
@@ -168,6 +179,23 @@ async def infrahub_client(ctx: Context) -> AsyncGenerator[InfrahubClient]:
             raise ToolError(found[1]) from exc
 
 
+def _is_server_error(exc: GraphQLError) -> bool:
+    """Return whether every error of the answer is a failure of Infrahub, not of the request."""
+    statuses = [(error.get("extensions") or {}).get("http_status") for error in exc.errors]
+    return bool(statuses) and all(isinstance(status, int) and status >= _SERVER_ERROR for status in statuses)
+
+
+def _raise_readable(exc: Exception) -> NoReturn:
+    """Raise ``exc``, or an error that explains it when its own text does not."""
+    if connection_error_message(exc) is not None:
+        raise exc
+    msg = (
+        f"Infrahub gave no usable answer ({type(exc).__name__}). "
+        "Check that INFRAHUB_ADDRESS is correct and that the instance is running."
+    )
+    raise ToolError(msg) from exc
+
+
 class Wait:
     """Limits how long one tool call waits for Infrahub, and reports its progress."""
 
@@ -178,11 +206,17 @@ class Wait:
         self._limit = float(app_ctx.config.task_timeout) if runs_as_task(ctx) else REQUEST_WAIT_SECONDS
         self._started = time.monotonic()
         self._last_answer: float | None = None
+        self._answered: set[str] = set()
 
     @property
     def elapsed(self) -> float:
         """Seconds since the tool call started to wait."""
         return time.monotonic() - self._started
+
+    @property
+    def poll_seconds(self) -> float:
+        """Seconds between two reads of the same state."""
+        return _POLL_SECONDS if self.elapsed < _SLOW_POLL_AFTER_SECONDS else _SLOW_POLL_SECONDS
 
     async def pause(self, seconds: float) -> bool:
         """Sleep, then return ``True``; return ``False`` when the tool must stop waiting."""
@@ -203,16 +237,60 @@ class Wait:
     async def query(
         self, client: InfrahubClient, query: str, variables: dict[str, Any], branch: str | None = None
     ) -> dict[str, Any] | None:
-        """Run a read query, or return ``None`` while Infrahub is temporarily unavailable.
+        """Run a query that is safe to send again, or return ``None`` while Infrahub is temporarily unavailable.
 
-        The error is raised when Infrahub has never answered during this wait, or
-        has not answered for ``_MAX_OUTAGE_SECONDS``.
+        The error is raised when Infrahub has never answered during this wait, or has not
+        answered for ``_MAX_OUTAGE_SECONDS``. A GraphQL error is an outage only for a query
+        that already worked: Infrahub uses the status 500 for an invalid query too.
         """
         try:
-            data = await client.execute_graphql(query=query, variables=variables, branch_name=branch)
-        except _OUTAGE_ERRORS:
-            if self._last_answer is None or time.monotonic() - self._last_answer > _MAX_OUTAGE_SECONDS:
+            data = await self._until_stopping(
+                client.execute_graphql(query=query, variables=variables, branch_name=branch)
+            )
+        except GraphQLError as exc:
+            if query not in self._answered or not _is_server_error(exc) or self._outage_is_too_long():
                 raise
             return None
+        except _OUTAGE_ERRORS as exc:
+            if not self._outage_is_too_long():
+                return None
+            _raise_readable(exc)
+        self._answered.add(query)
         self._last_answer = time.monotonic()
         return data
+
+    async def query_until_answer(
+        self, client: InfrahubClient, query: str, variables: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Run a query again until Infrahub answers, or return ``None`` when the wait is over."""
+        while (data := await self.query(client, query, variables)) is None:
+            if not await self.pause(_RETRY_SECONDS):
+                return None
+        return data
+
+    def _outage_is_too_long(self) -> bool:
+        return self._last_answer is None or time.monotonic() - self._last_answer > _MAX_OUTAGE_SECONDS
+
+    async def until_stopping[T](self, request: Coroutine[Any, Any, T]) -> T:
+        """Return the answer to ``request``, or drop it when the server stops: it can take a minute.
+
+        Raises:
+            ToolError: When the server stops, or when Infrahub does not give a usable answer.
+        """
+        try:
+            return await self._until_stopping(request)
+        except _OUTAGE_ERRORS as exc:
+            _raise_readable(exc)
+
+    async def _until_stopping[T](self, request: Coroutine[Any, Any, T]) -> T:
+        answer = asyncio.ensure_future(request)
+        stopping = asyncio.ensure_future(self._stopping.wait())
+        try:
+            await asyncio.wait({answer, stopping}, return_when=asyncio.FIRST_COMPLETED)
+            if not answer.done():
+                raise ToolError(_STOPPING_MSG)
+            return answer.result()
+        finally:
+            answer.cancel()
+            stopping.cancel()
+            await asyncio.gather(answer, stopping, return_exceptions=True)

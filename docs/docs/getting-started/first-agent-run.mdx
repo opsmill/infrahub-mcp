@@ -44,7 +44,7 @@ If you're connecting to a remote server over HTTP instead, replace the `command`
 In a new Claude Desktop conversation, attach the built-in `infrahub_agent` prompt from the MCP server. The prompt teaches the model:
 
 - How to discover your schema via the `infrahub://schema` resource.
-- Which tools are read-only (`get_nodes`, `search_nodes`, `query_graphql`, `get_schema`) versus write (`node_upsert`, `node_delete`, `propose_changes`, `mutate_graphql`).
+- Which tools are read-only (such as `get_nodes`, `search_nodes`, `query_graphql`, `get_schema` and `get_branch_diff`) versus write (such as `node_upsert`, `node_delete`, `propose_changes`, `mutate_graphql` and `run_generator`).
 - The session-branch workflow for any mutation.
 
 The prompt dynamically adjusts to read-only mode (`INFRAHUB_MCP_READ_ONLY=true`) and hides the write path when writes are disabled.

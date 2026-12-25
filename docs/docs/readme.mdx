@@ -12,6 +12,7 @@ All writes are branch-isolated and require human approval before merging — age
 - **Explore your schema without leaving the conversation** — the server exposes your full schema catalog, per-kind attribute and filter maps, and the GraphQL SDL as MCP resources that agents read automatically.
 - **Make changes on isolated branches** — all writes happen on an auto-created session branch (`mcp/session-YYYYMMDD-<hex>`), so the default branch is never modified directly.
 - **Submit changes for human review** — when edits are ready, call `propose_changes` to open a Proposed Change (the Infrahub equivalent of a pull request) for approval before merging.
+- **Run Generators and follow the checks** — the agent runs a Generator on the session branch, lists what changed, and tells you whether the checks of the proposed change passed. With a client that supports MCP tasks, the agent continues to work while it waits for Infrahub.
 - **Run arbitrary GraphQL queries** — for advanced use cases, execute any GraphQL query or mutation directly against the Infrahub API.
 
 ## Who this is for
@@ -29,7 +30,9 @@ All writes are branch-isolated and require human approval before merging — age
   - `query_graphql` runs a read-only GraphQL query.
   - `find_paths` returns the relationship paths between two nodes, and `find_reachable` returns the nodes of given kinds that a node reaches through its relationships.
   - `get_session_info` returns the current session branch.
-- **Tools (write)**: `node_upsert` creates or updates nodes, `node_delete` deletes nodes, `mutate_graphql` runs GraphQL mutations, `propose_changes` opens a Proposed Change for human review, and `reset_session_branch` starts a new session branch or switches to another one. `node_upsert`, `node_delete` and `mutate_graphql` write to the session branch, which the server creates on the first such write unless one was selected with `reset_session_branch`. `propose_changes` opens a proposed change from that branch.
+  - `get_branch_diff` lists the nodes that were added, updated or removed on a branch.
+  - `wait_for_task` waits until an Infrahub task ends, and `wait_for_proposed_change_checks` waits until Infrahub has run the checks of a proposed change. Both return the result.
+- **Tools (write)**: `node_upsert` creates or updates nodes, `node_delete` deletes nodes, `mutate_graphql` runs GraphQL mutations, `run_generator` starts a Generator, `propose_changes` opens a Proposed Change for human review, and `reset_session_branch` starts a new session branch or switches to another one. `node_upsert`, `node_delete`, `mutate_graphql` and `run_generator` write to the session branch, which the server creates on the first such write unless one was selected with `reset_session_branch`. `propose_changes` opens a proposed change from that branch.
 - **Resources** — `infrahub://schema` lists all available kinds, `infrahub://schema/{kind}` returns full attribute/filter details, `infrahub://graphql-schema` exposes the GraphQL SDL, `infrahub://branches` lists all branches.
 - **Prompts**:
   - `infrahub_agent` is a system prompt that describes the branch-per-session workflow and the available tools.
@@ -51,7 +54,7 @@ See the [Methods reference](./references/methods.mdx) for the parameters and beh
 ## Go deeper
 
 - **Deployment** — [Docker Compose](./guides/docker-compose.mdx) sidecar next to Infrahub, or [Kubernetes with Helm](./guides/kubernetes.mdx).
-- **Use cases** — [Troubleshooting queries](./use-cases/troubleshooting-queries.mdx), [natural language to GraphQL](./use-cases/natural-language-graphql.mdx), [cross-system correlation](./use-cases/cross-system-correlation.mdx), [compliance analysis](./use-cases/compliance-analysis.mdx), [brownfield onboarding](./use-cases/brownfield-onboarding.mdx), and [safe changes via branch isolation](./use-cases/safe-changes-branch-isolation.mdx).
+- **Use cases** — [Troubleshooting queries](./use-cases/troubleshooting-queries.mdx), [natural language to GraphQL](./use-cases/natural-language-graphql.mdx), [cross-system correlation](./use-cases/cross-system-correlation.mdx), [compliance analysis](./use-cases/compliance-analysis.mdx), [brownfield onboarding](./use-cases/brownfield-onboarding.mdx), [safe changes via branch isolation](./use-cases/safe-changes-branch-isolation.mdx), and [running a Generator and waiting for the checks](./use-cases/generators-and-checks.mdx).
 - **Integrations** — [Claude Desktop](./integrations/claude-desktop.mdx), [Claude Code](./integrations/claude-code.mdx), [Cursor](./integrations/cursor.mdx), [VS Code](./integrations/vscode.mdx), [OpenAI Agents SDK](./integrations/openai-agents-sdk.mdx), [Claude Agent SDK](./integrations/claude-agent-sdk.mdx).
 - **Reference** — [Authentication architecture](./references/authentication.mdx), [configuration](./references/configuration.mdx), [methods](./references/methods.mdx).
 

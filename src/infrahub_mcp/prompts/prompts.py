@@ -145,19 +145,29 @@ Read `infrahub://schema/{kind_ref}` to confirm:
   - Omit `id`/`hfid` to create; supply one to update an existing node.
 - To **delete** a node: call `node_delete(kind="{kind_ref}", id=... or hfid=...)`.
   - **Always confirm with the user before deleting.**
+- To create nodes with a **generator**: call `run_generator(generator=...)`, then `wait_for_task` with the returned \
+`task_id`.
 
 ### Step 3 — Verify the change
 Call `get_session_info` to get the session branch name, then read back the affected nodes with \
 `get_nodes(kind="{kind_ref}", branch=<session branch>)` to confirm the change was applied correctly. \
-Without `branch`, `get_nodes` reads the default branch, which does not contain the change yet.
+Without `branch`, `get_nodes` reads the default branch, which does not contain the change yet. \
+To list every node that changed on the session branch, call `get_branch_diff`.
 
 ### Step 4 — Propose for review
 Call `propose_changes(title=..., description=...)` to open a proposed change for human review.
 
+### Step 5 — Wait for the checks
+Call `wait_for_proposed_change_checks(proposed_change_id=<id returned by propose_changes>)`, then tell the user \
+whether the checks passed and why any of them failed. `finished: false` is not a success: follow the `message` of \
+the result.
+
 ### Safety reminders
 {branch_reminder}
 - The default branch is **never modified directly**.
-- You can continue making changes after calling `propose_changes`.
+- **Never merge** the proposed change, even when its checks passed: a human reviews it and merges it in Infrahub.
+- You can continue making changes after calling `propose_changes`, but Infrahub does not run the checks again \
+until you start them: see `wait_for_proposed_change_checks`.
 - Only scalar attributes are supported in `node_upsert` data — \
 use `mutate_graphql` for relationship mutations."""
 

@@ -13,7 +13,7 @@ Connects AI assistants to Infrahub over the open MCP standard, so agents can rea
 ## File Structure
 
 - `src/infrahub_mcp/` — Library source code
-  - `tools/` — MCP tool implementations (gql, nodes, schema, session, traversal, write)
+  - `tools/` — MCP tool implementations (generators, gql, long_running, nodes, schema, session, traversal, write)
   - `resources/` — MCP resources (branches, schema)
   - `prompts/` — MCP prompt templates (the `infrahub_agent` system prompt is in `server.py`)
   - `middleware.py` — Full middleware stack (logging, caching, auth, rate limiting, audit)
@@ -21,6 +21,8 @@ Connects AI assistants to Infrahub over the open MCP standard, so agents can rea
   - `config.py` — `ServerConfig` via pydantic-settings
   - `auth.py` — OIDC provider factory and identity helpers
   - `schema.py`, `traversal.py` — shared schema-fetching and graph-traversal logic used by the tools and resources
+  - `mcp_tasks.py` — MCP tasks: the FastMCP extension, who can read a task, and how long a tool call waits
+  - `infrahub_tasks.py`, `proposed_change_checks.py`, `branch_diff.py` — follow an Infrahub task, the checks of a proposed change, and the diff of a branch
   - `utils.py`, `constants.py` — client and session-branch helpers, shared constants
   - `_cli.py` — `infrahub-mcp` command-line entry point (`--transport`, `--host`, `--port`)
 - `tests/` — Test suite: `unit/`, `integration/` (opt-in, uses infrahub-testcontainers), `transport/`

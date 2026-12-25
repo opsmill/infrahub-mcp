@@ -1,0 +1,198 @@
+---
+title: Run a Generator and wait for the checks
+---
+
+An agent can run a [Generator](https://docs.infrahub.app/generators/overview) on its session branch, list what the Generator changed, open a proposed change, and tell you whether the [checks](https://docs.infrahub.app/checks/overview) of that proposed change passed. When a check fails, the agent can fix the data and run the checks again before you review.
+
+Follow this guide when a Generator creates devices, interfaces or addresses from a design node, such as a site or a service, and you want to receive a proposed change whose checks have already run.
+
+## Prerequisites
+
+- You have completed [Make a change through an agent](../getting-started/make-a-change.mdx).
+- The agent can use the write tools: `INFRAHUB_MCP_READ_ONLY` is not `true`, and in the `oidc` mode your token contains the write scope.
+- Infrahub has a Generator, and its group of targets has at least one member. To create one, follow [Build a Generator](https://docs.infrahub.app/generators/build).
+- Infrahub is version 1.8.0 or later. Version 1.11.10 or later is recommended: in earlier versions, a check that raised an error could stay unfinished. Before 1.11.3, the task of a Generator could end while the Generator was still running for some nodes.
+
+## What you experience while Infrahub works
+
+Infrahub runs the Generator and the checks in the background. The agent starts them with one tool, and waits for the result with another one: `wait_for_task`, `wait_for_proposed_change_checks` or `get_branch_diff`. What happens during the wait depends on your MCP client.
+
+- **Your client supports [MCP tasks](https://modelcontextprotocol.io/extensions/tasks/overview).** The agent continues to work, and the result arrives when Infrahub has finished. Until then, the task has a status message such as `3 of 6 validators completed so far`. The server waits up to one hour, or for the time set in [`INFRAHUB_MCP_TASK_TIMEOUT`](../references/configuration.mdx#mcp-tasks). The wait for the checks can [end earlier](../references/methods.mdx#wait_for_proposed_change_checks), for example when no check has run for 10 minutes.
+- **Your client does not support MCP tasks.** The agent waits for the tool, for up to 50 seconds. When Infrahub needs more time, the tool returns `finished: false`, and the agent calls it again. A Generator that runs for five minutes takes about six calls.
+
+Both kinds of client get the same tools and the same results. The MCP project lists the clients that support tasks in its [client matrix](https://modelcontextprotocol.io/extensions/client-matrix).
+
+<!-- vale Infrahub.sentence-case = NO -->
+
+## 1. Run the Generator
+
+<!-- vale Infrahub.sentence-case = YES -->
+
+Ask the agent to run the Generator, for one node or for every member of its group of targets:
+
+> Run the Generator `generate-site` for the site `atl1`, and tell me when it has finished.
+
+The agent should:
+
+1. **Find the Generator**, with `get_nodes(kind="CoreGeneratorDefinition")`.
+2. **Find the site**, with `search_nodes`, to get its ID.
+3. **Start the Generator**, with `run_generator(generator="generate-site", target_node_ids=["<site ID>"])`. The tool returns at once:
+
+   ```json
+   {
+     "task_id": "18a4c1f0-5d1e-4c56-9a37-0c5b7f0e6d21",
+     "generator": "generate-site",
+     "generator_id": "18a4bfe2-77aa-4f0b-8f0e-2f1d5a9c3b10",
+     "branch": "mcp/session-20261225-a1b2c3d4",
+     "target_count": 1
+   }
+   ```
+
+4. **Wait for the result**, with `wait_for_task(task_id="18a4c1f0-5d1e-4c56-9a37-0c5b7f0e6d21")`.
+
+The `state` of the result is `COMPLETED` when the Generator succeeded for every node. When it is `FAILED`, `message` contains the number of nodes for which the Generator failed, then their names and errors, for example `beta has no rack`. The message is cut after 500 characters, so view the task in Infrahub when many nodes failed. Correct the data of those nodes, then ask the agent to run the Generator again.
+
+:::warning
+
+A Generator deletes the nodes that it created in an earlier run and no longer creates. The deletion applies to the session branch only, so you can review it before the merge. The exception is a node of a branch-agnostic kind, which exists once for all branches: the Generator creates it, updates it or [deletes it](https://docs.infrahub.app/generators/overview#deletes-on-a-branch) on every branch at the time of the run, the default branch included. The list of changes in the next step does not contain these nodes.
+
+:::
+
+## 2. View the changes
+
+Ask for the changes before you open the proposed change:
+
+> List what changed on the session branch.
+
+The agent calls `get_branch_diff`, which lists each node that was added, updated or removed on the session branch, with the old and new values:
+
+```json
+{
+  "branch": "mcp/session-20261225-a1b2c3d4",
+  "finished": true,
+  "summary": {
+    "added": 1,
+    "updated": 1,
+    "removed": 0,
+    "conflicts": 0,
+    "computed_at": "2026-12-25T10:12:41.108000+00:00",
+    "up_to_date": true
+  },
+  "nodes": [
+    {
+      "id": "18a4c201-0a3f-4a58-b8a2-6c1c5a1d7e42",
+      "kind": "DcimDevice",
+      "label": "atl1-leaf-01",
+      "action": "added",
+      "attributes": {"name": {"old": null, "new": "atl1-leaf-01"}},
+      "relationships": {"site": [{"peer_id": "18a4bf10-3c1d-4d0c-9f55-5b0f7a2e8c33", "peer": "atl1", "action": "added"}]}
+    },
+    {
+      "id": "18a4bf10-3c1d-4d0c-9f55-5b0f7a2e8c33",
+      "kind": "LocationSite",
+      "label": "atl1",
+      "action": "updated",
+      "relationships": {"devices": [{"peer_id": "18a4c201-0a3f-4a58-b8a2-6c1c5a1d7e42", "peer": "atl1-leaf-01", "action": "added"}]}
+    }
+  ],
+  "next_offset": null
+}
+```
+
+Infrahub recalculates the [computed attributes](https://docs.infrahub.app/computed-attributes/overview) that depend on a peer in separate tasks, which can end after the Generator. When a computed value is missing from the diff, ask for the changes again.
+
+## 3. Open the proposed change
+
+> Open a proposed change titled "Build site atl1", and summarize the changes in the description.
+
+The agent calls `propose_changes`, which returns the `id` of the proposed change. Infrahub starts the checks at that moment.
+
+## 4. Wait for the checks
+
+> Tell me whether the checks passed.
+
+The agent calls `wait_for_proposed_change_checks(proposed_change_id="<id>")`. When a check has failed, the result contains the reason:
+
+```json
+{
+  "proposed_change_id": "18a4c2b7-6f0a-4d7e-a1f4-9d3b6c8e1f05",
+  "title": "Build site atl1",
+  "state": "open",
+  "source_branch": "mcp/session-20261225-a1b2c3d4",
+  "run_id": "5f0c9a3e-2b7d-4e61-8c14-7a9e0d2f6b38",
+  "started_at": "2026-12-25T10:15:02.514000+00:00",
+  "finished": true,
+  "result": "failed",
+  "validators": [
+    {"name": "Data Integrity", "state": "completed", "conclusion": "success"},
+    {"name": "Check: device-has-rack", "state": "completed", "conclusion": "failure"}
+  ],
+  "failures": [
+    {
+      "validator": "Check: device-has-rack",
+      "check": "Device-Has-Rack",
+      "message": "atl1-leaf-01 has no rack"
+    }
+  ],
+  "failure_count": 1,
+  "failed_tasks": [],
+  "failed_task_count": 0
+}
+```
+
+Read `result` as follows:
+
+- `passed`: every check succeeded.
+- `failed`: at least one check failed. `failures` gives the reason of each one, including an exception in the code of a check. When a check stopped before its end, for example after its time limit, the reason is in `failed_tasks`. When a check ran more than once, the reason can be missing: view the log of its latest task in Infrahub.
+- `error`: Infrahub could not run all the checks, so the list of failures can be incomplete. `failed_tasks` gives the reason when a task failed. When it is empty, a validator did not complete: view the checks of the proposed change in Infrahub.
+- `null`, with `finished: false`: the result is not known yet. This is not a success.
+
+The checks include the Generators whose definition has `execute_in_proposed_change: true`, and those Generators can change nodes on the source branch. Ask for the changes again when the checks have finished.
+
+## 5. Fix the data and run the checks again
+
+> Assign `atl1-leaf-01` to the rack `atl1-r01`, then run the checks again.
+
+Infrahub does not run the checks again when nodes change on the source branch, so the agent starts them after the fix:
+
+1. **Change the data.** The session branch is still the source branch of the proposed change, so the fix becomes part of the same proposed change.
+2. **Start the checks**, with `mutate_graphql`:
+
+   ```graphql
+   mutation {
+     CoreProposedChangeRunCheck(data: {id: "<proposed change ID>", check_type: ALL}) {
+       ok
+     }
+   }
+   ```
+
+3. **Wait for the new run**, with `wait_for_proposed_change_checks`. The agent passes the `run_id` of the previous result as `previous_run_id`. Without it, the tool can return the result of the previous run, because Infrahub needs a moment to start the new one.
+
+When the checks have passed, review the proposed change in Infrahub and merge it there.
+
+## Limits of MCP tasks
+
+These limits apply when your client supports MCP tasks. In each case, the operation in Infrahub continues, and the agent can call the same tool again with the same Infrahub ID, such as the `task_id` that `run_generator` returned, to get the result.
+
+- **A restart of the MCP server ends the tasks that are running.** The server keeps its tasks in the memory of one process, and the name of the session branch too. Before the agent continues to write, ask it to select the same branch again with `reset_session_branch`. Otherwise its next write creates a new session branch.
+- **Tasks fail when several replicas of the MCP server run behind a load balancer**, because a replica does not have the tasks of the other replicas. Run one replica, or configure the load balancer to always send a client to the same replica.
+- **The server runs at most 200 tasks at the same time, for all callers together.** Another task waits until one of them ends. Until then, its status is `working` and it has no status message. Cancel the tasks whose result you no longer need.
+- **When you cancel a task, only the waiting stops.** The Generator or the checks continue in Infrahub. The MCP server has no tool that stops a Generator.
+- **A task belongs to the caller that started it, except in the `none` authentication mode.** In that mode, anyone who can reach the server and has the ID of a task can read its result and cancel it. See [who can read a task](../references/authentication.mdx#who-can-read-a-task).
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+| --- | --- | --- |
+| `run_generator` is not in the list of tools | The server is in read-only mode, or your token does not contain the write scope | Check `INFRAHUB_MCP_READ_ONLY` and `INFRAHUB_MCP_AUTH_SCOPES_WRITE` on the server. |
+| `run_generator` fails with "has no target" | The group of targets of the Generator is empty on the session branch | Add the nodes to the group, then run the Generator again. |
+| `run_generator` fails with "may have started" | Infrahub did not answer, so it is not known whether the Generator started | Ask the agent to send the query in the error message. It finds the task when the Generator runs. |
+| The client reports that a task was not found | The MCP server restarted, another replica received the request, or the client now sends other credentials | Ask the agent to call the waiting tool again with the same Infrahub ID. |
+| `wait_for_proposed_change_checks` returns `finished: false` each time, and says that Infrahub shows no task of these checks | The checks have not started because the workers of Infrahub are busy or have stopped, or Infrahub has deleted the tasks of an old run | View the checks of the proposed change in Infrahub. When they have not started after 30 minutes, ask the agent to start all the checks again, as in [step 5](#5-fix-the-data-and-run-the-checks-again). |
+| `wait_for_proposed_change_checks` returns `finished: false` each time, and says that no check is running | The checks are waiting for a worker, they stopped before the end, or someone started only some of them again | When the answer stays the same for more than 10 minutes, ask the agent to start all the checks again, as in [step 5](#5-fix-the-data-and-run-the-checks-again), or view the tasks of the proposed change in Infrahub. |
+
+## Next steps
+
+- [Safe changes via branch isolation](./safe-changes-branch-isolation.mdx) describes which writes share a session branch.
+- [Methods reference](../references/methods.mdx#diffs-tasks-and-checks) lists the parameters, results and errors of the tools in this guide.
+- [Resolve a conflict](https://docs.infrahub.app/proposed-changes/resolve-conflict) explains what to do when the Data Integrity check of a proposed change fails.

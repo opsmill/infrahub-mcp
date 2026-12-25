@@ -7,11 +7,12 @@ import importlib
 import json
 import logging
 import pkgutil
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import AsyncGenerator, Generator, Sequence
 
 import httpx
 import mcp.types as mt
@@ -22,7 +23,9 @@ from fastmcp.server.auth import AccessToken
 from fastmcp.server.middleware.caching import ResponseCachingMiddleware
 from fastmcp.server.middleware.error_handling import RetryMiddleware
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
 from fastmcp.tools.base import ToolResult
+from fastmcp_tasks import ToolTask, call_tool_task
 from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError, ServerNotResponsiveError
 from mcp import MCPError
 from mcp.types import INVALID_PARAMS, TextContent
@@ -32,6 +35,7 @@ import infrahub_mcp.middleware as middleware_module
 import infrahub_mcp.tools
 from infrahub_mcp.auth import _passthrough_token, set_passthrough_token
 from infrahub_mcp.config import ServerConfig
+from infrahub_mcp.mcp_tasks import RUNS_AS_TASK, InfrahubTasksExtension
 from infrahub_mcp.middleware import (
     WRITE_TAG,
     AuditMiddleware,
@@ -42,6 +46,7 @@ from infrahub_mcp.middleware import (
     RequestIdMiddleware,
     SafeRetryMiddleware,
     StrictResponseLimitingMiddleware,
+    TaskAwareRateLimitingMiddleware,
     TokenPassthroughMiddleware,
     ToolResultErrorHandlingMiddleware,
     configure_middleware,
@@ -582,8 +587,7 @@ class TestConfigureMiddleware:
         config = ServerConfig(rate_limit_rps=10.0, rate_limit_burst=20)
         configure_middleware(mock_mcp, config)
 
-        types = [type(m).__name__ for m in mock_mcp.middleware]
-        assert "RateLimitingMiddleware" in types
+        assert any(isinstance(m, TaskAwareRateLimitingMiddleware) for m in mock_mcp.middleware)
 
     def test_rate_limiting_disabled_by_default(self) -> None:
         mock_mcp = MagicMock()
@@ -597,8 +601,7 @@ class TestConfigureMiddleware:
         config = ServerConfig()
         configure_middleware(mock_mcp, config)
 
-        types = [type(m).__name__ for m in mock_mcp.middleware]
-        assert "RateLimitingMiddleware" not in types
+        assert not any(isinstance(m, RateLimitingMiddleware) for m in mock_mcp.middleware)
 
     def test_retry_middleware_enabled(self) -> None:
         mock_mcp = MagicMock()
@@ -823,7 +826,7 @@ class TestConfigureMiddleware:
         configure_middleware(mock_mcp, config)
 
         types = [type(m).__name__ for m in mock_mcp.middleware]
-        assert "RateLimitingMiddleware" in types
+        assert "TaskAwareRateLimitingMiddleware" in types
         assert "SafeRetryMiddleware" in types
         # The schema cache subclass _SchemaAwareResponseCachingMiddleware IS-A
         # ResponseCachingMiddleware; check by isinstance rather than name string.
@@ -847,8 +850,73 @@ class TestConfigureMiddleware:
         config = ServerConfig(rate_limit_rps=10.0, rate_limit_burst=0)
         configure_middleware(mock_mcp, config)
 
-        rate_limiter = next(m for m in mock_mcp.middleware if type(m).__name__ == "RateLimitingMiddleware")
-        assert rate_limiter.burst_capacity == 20  # type: ignore[attr-defined]
+        rate_limiter = next(m for m in mock_mcp.middleware if isinstance(m, RateLimitingMiddleware))
+        assert rate_limiter.burst_capacity == 20
+
+
+# ---------------------------------------------------------------------------
+# TaskAwareRateLimitingMiddleware
+# ---------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def _task_at_the_rate_limit(released: asyncio.Event) -> AsyncGenerator[tuple[Client, ToolTask]]:
+    """Yield a client whose task runs until ``released`` is set, once the server refuses its next request."""
+    # The limit allows a new request only after 1000 seconds, so it stays reached during the test.
+    config = ServerConfig(rate_limit_rps=0.001, rate_limit_burst=10)
+    server = FastMCP("rate-limit")
+    server.add_extension(InfrahubTasksExtension(config))
+    configure_middleware(server, config)
+
+    @server.tool(task=RUNS_AS_TASK)
+    async def wait_for_release() -> str:
+        await released.wait()
+        return "done"
+
+    @server.tool
+    def get_schema() -> str:
+        return "schema"
+
+    async def use_up_the_limit(client: Client) -> None:
+        for _ in range(config.rate_limit_burst + 1):
+            await client.call_tool("get_schema")
+
+    async with asyncio.timeout(10), Client(server) as client:
+        task = await call_tool_task(client, "wait_for_release")
+        with pytest.raises(MCPError, match="rate limit exceeded"):
+            await use_up_the_limit(client)
+        try:
+            yield client, task
+        finally:
+            released.set()
+
+
+@pytest.mark.usefixtures("_reset_middleware_globals")
+class TestTaskAwareRateLimitingMiddleware:
+    async def test_task_is_read_to_its_end_while_other_requests_are_refused(self) -> None:
+        released = asyncio.Event()
+
+        async with _task_at_the_rate_limit(released) as (client, task):
+            status = await task.status()
+            with pytest.raises(MCPError, match="rate limit exceeded"):
+                await client.call_tool("get_schema")
+            released.set()
+            result = await task.result()
+
+        assert status.status == "working"
+        assert result.data == "done"
+
+    async def test_task_is_cancelled_while_other_requests_are_refused(self) -> None:
+        async with _task_at_the_rate_limit(asyncio.Event()) as (_, task):
+            await task.cancel()
+            status = await task.wait()
+
+        assert status.status == "cancelled"
+
+    async def test_start_of_a_task_is_refused_at_the_limit(self) -> None:
+        async with _task_at_the_rate_limit(asyncio.Event()) as (client, _):
+            with pytest.raises(MCPError, match="rate limit exceeded"):
+                await call_tool_task(client, "wait_for_release")
 
 
 # ---------------------------------------------------------------------------

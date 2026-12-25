@@ -1,9 +1,9 @@
 ## Infrahub MCP Server 1.3.0
 
-| ✔ Tools (12) | ✔ Prompts (4) | ✔ Resources (3) | ✔ Logging | ~~<span style="opacity:0.6" class="error">✘ Completions</span>~~ | ~~<span style="opacity:0.6" class="error">✘ Tasks</span>~~ |
+| ✔ Tools (16) | ✔ Prompts (4) | ✔ Resources (3) | ✔ Logging | ~~<span style="opacity:0.6" class="error">✘ Completions</span>~~ | ~~<span style="opacity:0.6" class="error">✘ Tasks</span>~~ |
 | --- | --- | --- | --- | --- | --- |
 
-## 🛠️ Tools (12)
+## 🛠️ Tools (16)
 
 <table style="text-align: left;">
 <thead>
@@ -62,6 +62,24 @@
                 <!--- no icon -->
             </td>
             <td>
+                <code><b>get_branch_diff</b></code>
+            </td>
+            <td>List the nodes that were added, updated or removed on a branch, compared with the default branch.<br/><br/>Use it before `<code>propose_changes</code>` to review what changed on the session branch and to<br/>describe it in the proposed change, or to answer "what did you change so far?". The<br/>diff includes the changes made by generators and by other people on the branch. It does<br/>not contain the nodes of branch-agnostic kinds, because they change on every branch at once.<br/><br/>The tool changes no node. It asks Infrahub to compute the diff first, except on a<br/>read-only server, which returns the diff that Infrahub already has.</td>
+            <td>
+                <ul>
+                    <li> <code>branch</code> : string | null<br /></li>
+                    <li> <code>limit</code> : integer<br /></li>
+                    <li> <code>offset</code> : integer<br /></li>
+                    <li> <code>refresh</code> : boolean<br /></li>
+                </ul>
+            </td>
+        </tr>
+        <tr>
+            <td>4.</td>
+            <td>
+                <!--- no icon -->
+            </td>
+            <td>
                 <code><b>get_nodes</b></code>
             </td>
             <td>List nodes of a specific kind — the default read path for typed queries with optional filtering and pagination.<br/><br/>Prefer this over `<code>query_graphql</code>` when you just need objects of one kind:<br/>results come back as display labels (fast, token-cheap) or full attribute<br/>dicts (``include_attributes=True``).<br/><br/>To discover available kinds, read the ``infrahub://schema`` resource.<br/>If your client does not support MCP resources, call the `<code>get_schema</code>` tool instead.<br/>To discover available filters for a kind, read ``infrahub://schema/{kind}``<br/>or call ``get_schema(kind='...')``.<br/><br/>Filter keys follow the schema's filter map. Attribute filters use<br/>``<attr>__value`` (e.g. ``{"name__value": "atl1"}``) and relationship<br/>filters chain via ``<rel>__<attr>__value`` (e.g.<br/>``{"site__name__value": "atl1"}``). See ``infrahub://schema/{kind}`` for<br/>the full list of valid keys.<br/><br/>Use `<code>offset</code>` and `<code>limit</code>` to page through large result sets. The response<br/>always includes `<code>total_count</code>` and `<code>has_more</code>` so you know when to stop.</td>
@@ -78,7 +96,7 @@
             </td>
         </tr>
         <tr>
-            <td>4.</td>
+            <td>5.</td>
             <td>
                 <!--- no icon -->
             </td>
@@ -95,21 +113,21 @@
             </td>
         </tr>
         <tr>
-            <td>5.</td>
+            <td>6.</td>
             <td>
                 <!--- no icon -->
             </td>
             <td>
                 <code><b>get_session_info</b></code>
             </td>
-            <td>Return the current MCP session state — call before writes to know which branch they target.<br/><br/>Reports the active session branch (if any) and the Infrahub instance address.<br/>A session branch is lazily auto-created on the first write tool call<br/>(`<code>node_upsert</code>` / `<code>node_delete</code>` / `<code>mutate_graphql</code>`), or set explicitly by<br/>``reset_session_branch(branch=...)``. Auto-created branch names follow<br/>`<code>INFRAHUB_MCP_BRANCH_PATTERN</code>` (``mcp/session-YYYYMMDD-<hex>`` by default); a branch<br/>selected with ``reset_session_branch(branch=...)`` can be any existing writable branch.<br/>Until the first write or an explicit selection, `<code>session_branch</code>` is `<code>None</code>` and all<br/>read tools target the default branch.<br/><br/>Typical uses:<br/><br/>- Confirm which branch a proposed change would merge from.<br/>- Decide whether a write is about to open a new session branch.<br/>- Display the active branch to the user.</td>
+            <td>Return the current MCP session state — call before writes to know which branch they target.<br/><br/>Reports the active session branch (if any) and the Infrahub instance address.<br/>A session branch is lazily auto-created on the first write tool call<br/>(`<code>node_upsert</code>` / `<code>node_delete</code>` / `<code>mutate_graphql</code>` / `<code>run_generator</code>`), or set<br/>explicitly by ``reset_session_branch(branch=...)``. Auto-created branch names follow<br/>`<code>INFRAHUB_MCP_BRANCH_PATTERN</code>` (``mcp/session-YYYYMMDD-<hex>`` by default); a branch<br/>selected with ``reset_session_branch(branch=...)`` can be any existing writable branch.<br/>Until the first write or an explicit selection, `<code>session_branch</code>` is `<code>None</code>` and all<br/>read tools target the default branch.<br/><br/>Typical uses:<br/><br/>- Confirm which branch a proposed change would merge from.<br/>- Decide whether a write is about to open a new session branch.<br/>- Display the active branch to the user.</td>
             <td>
                 <ul>
                 </ul>
             </td>
         </tr>
         <tr>
-            <td>6.</td>
+            <td>7.</td>
             <td>
                 <!--- no icon -->
             </td>
@@ -124,7 +142,7 @@
             </td>
         </tr>
         <tr>
-            <td>7.</td>
+            <td>8.</td>
             <td>
                 <!--- no icon -->
             </td>
@@ -141,7 +159,7 @@
             </td>
         </tr>
         <tr>
-            <td>8.</td>
+            <td>9.</td>
             <td>
                 <!--- no icon -->
             </td>
@@ -159,7 +177,7 @@
             </td>
         </tr>
         <tr>
-            <td>9.</td>
+            <td>10.</td>
             <td>
                 <!--- no icon -->
             </td>
@@ -176,7 +194,7 @@
             </td>
         </tr>
         <tr>
-            <td>10.</td>
+            <td>11.</td>
             <td>
                 <!--- no icon -->
             </td>
@@ -192,7 +210,7 @@
             </td>
         </tr>
         <tr>
-            <td>11.</td>
+            <td>12.</td>
             <td>
                 <!--- no icon -->
             </td>
@@ -207,7 +225,23 @@
             </td>
         </tr>
         <tr>
-            <td>12.</td>
+            <td>13.</td>
+            <td>
+                <!--- no icon -->
+            </td>
+            <td>
+                <code><b>run_generator</b></code>
+            </td>
+            <td>Start a generator on the active session branch, and return the ID of its Infrahub task.<br/><br/>A generator is code in a Git repository that Infrahub runs to create nodes from other<br/>nodes, for example the devices and interfaces of a site from the design of that site.<br/>It works on the session branch (auto-created on the first write of the session), so its<br/>changes reach the default branch only after a human reviews and merges the proposed change.<br/><br/>A generator also **deletes** the nodes that it created in an earlier run and that it no<br/>longer creates. Review the changes on the session branch with `<code>get_branch_diff</code>`. A node<br/>of a kind that does not support branches (``branch: agnostic`` in the schema) is created,<br/>changed or deleted on every branch at once, the default branch included, and<br/>`<code>get_branch_diff</code>` does not list it.<br/><br/>This tool starts the generator and returns at once. Call `<code>wait_for_task</code>` with the<br/>returned `<code>task_id</code>` to get the result. Do not call this tool again to check progress:<br/>each call starts a new run. A run that has started cannot be stopped from here.<br/><br/>To list the generators, call ``get_nodes(kind="CoreGeneratorDefinition")``.</td>
+            <td>
+                <ul>
+                    <li> <code>generator</code> : string<br /></li>
+                    <li> <code>target_node_ids</code> : string [ ] | null<br /></li>
+                </ul>
+            </td>
+        </tr>
+        <tr>
+            <td>14.</td>
             <td>
                 <!--- no icon -->
             </td>
@@ -221,6 +255,37 @@
                     <li> <code>kind</code> : string<br /></li>
                     <li> <code>limit</code> : integer<br /></li>
                     <li> <code>query</code> : string<br /></li>
+                </ul>
+            </td>
+        </tr>
+        <tr>
+            <td>15.</td>
+            <td>
+                <!--- no icon -->
+            </td>
+            <td>
+                <code><b>wait_for_proposed_change_checks</b></code>
+            </td>
+            <td>Wait until Infrahub has run the checks (CI/CD pipeline) of a proposed change, and return the result.<br/><br/>Infrahub starts the checks when the proposed change is created: data integrity,<br/>schema integrity, generators, artifacts, repository checks and user-defined checks.<br/>The generators can change nodes on the source branch: call `<code>get_branch_diff</code>` again<br/>after the checks to report the final changes.<br/><br/>Use this tool after `<code>propose_changes</code>` to tell the user whether the checks passed,<br/>and why they failed. The tool only reads: it is safe to call it again, and stopping<br/>it does not stop the checks.<br/><br/>When `<code>finished</code>` is false, `<code>result</code>` is null: the checks did **not** pass, their<br/>result is not known yet. Read `<code>message</code>` for what to do.<br/><br/>When `<code>finished</code>` is true, `<code>result</code>` is one of:<br/><br/>- `<code>passed</code>`: every check succeeded.<br/>- `<code>failed</code>`: at least one check failed. `<code>failures</code>` gives the reasons, and<br/>  `<code>failed_tasks</code>` those of the checks that stopped before their end.<br/>- `<code>error</code>`: Infrahub could not run all the checks, so `<code>failures</code>` can be incomplete.<br/>  Read `<code>failed_tasks</code>`, tell the user, and do not present the proposed change as ready.<br/><br/>When the checks passed, tell the user that the proposed change is ready for review. Do<br/>not merge it: a human reviews it and merges it in Infrahub.<br/><br/>Infrahub does not run the checks again when nodes change on the source branch. After<br/>a fix, start them with `<code>mutate_graphql</code>`, then call this tool with `<code>previous_run_id</code>`:<br/>``mutation { CoreProposedChangeRunCheck(data: {id: "<proposed change id>", check_type: ALL}) { ok } }``</td>
+            <td>
+                <ul>
+                    <li> <code>previous_run_id</code> : string | null<br /></li>
+                    <li> <code>proposed_change_id</code> : string<br /></li>
+                </ul>
+            </td>
+        </tr>
+        <tr>
+            <td>16.</td>
+            <td>
+                <!--- no icon -->
+            </td>
+            <td>
+                <code><b>wait_for_task</b></code>
+            </td>
+            <td>Wait until an Infrahub task ends, and return its result.<br/><br/>Use it after `<code>run_generator</code>`, or for any task of Infrahub's task manager.<br/>The tool only reads: it is safe to call it again with the same `<code>task_id</code>`, and<br/>stopping it does not stop the task in Infrahub.<br/><br/>When `<code>finished</code>` is false, the task is still running and the tool stopped waiting:<br/>call the tool again with the same `<code>task_id</code>`. Do not start the operation again.</td>
+            <td>
+                <ul>
+                    <li> <code>task_id</code> : string<br /></li>
                 </ul>
             </td>
         </tr>

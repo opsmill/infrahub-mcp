@@ -78,13 +78,13 @@ propose_changes(
 )
 ```
 
-A senior engineer reviews the diff in Infrahub, runs any repository-defined checks, and merges. The default branch only changes once a human approves.
+Infrahub runs the checks of the proposed change, and the agent reports their result with `wait_for_proposed_change_checks`. A senior engineer reviews the diff in Infrahub and merges. The default branch only changes once a human approves.
 
 ## 6. Iterate
 
 The session branch remains active after `propose_changes`. If review turns up issues, the agent can:
 
-- Keep writing to the same branch — new changes show up in the same proposed change.
+- Keep writing to the same branch — new changes show up in the same proposed change. Then [run the checks again](./generators-and-checks.mdx#5-fix-the-data-and-run-the-checks-again), because Infrahub does not do so when nodes change on the branch.
 - Or close the proposed change, start fresh on a new session, and redo the import.
 
 ## Patterns worth keeping

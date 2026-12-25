@@ -14,18 +14,20 @@ from infrahub_sdk.utils import is_valid_uuid
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from infrahub_mcp.branch_diff import read_page, update_diff
+from infrahub_mcp.branch_diff import DiffNotReadError, read_page, update_diff
 from infrahub_mcp.connection import get_config
 from infrahub_mcp.errors import raise_tool_error
-from infrahub_mcp.infrahub_tasks import FAILED_STATES, follow_task, read_outcomes
+from infrahub_mcp.infrahub_tasks import FAILED_STATES, RUNNING, follow_task, read_outcomes
 from infrahub_mcp.mcp_tasks import RUNS_AS_TASK, Wait, infrahub_client
-from infrahub_mcp.proposed_change_checks import ChecksProgress, follow_checks, read_result
+from infrahub_mcp.proposed_change_checks import ChecksProgress, UnknownRunError, follow_checks, read_result
 from infrahub_mcp.session_branch import get_default_branch, get_session_branch
 
 mcp: FastMCP = FastMCP(name="Infrahub Long-Running Operations")
 
 _READS_ONLY = ToolAnnotations(read_only_hint=True, idempotent_hint=True)
 _MAX_DIFF_NODES = 200
+_MAX_NAMED_TASKS = 3
+_CALL_AGAIN = "Call wait_for_proposed_change_checks again with the same arguments."
 
 
 @mcp.tool(tags={"tasks", "retrieve"}, annotations=_READS_ONLY, task=RUNS_AS_TASK)
@@ -78,23 +80,37 @@ async def wait_for_task(
         if not task.is_final:
             result["message"] = "The task has not ended. Call wait_for_task again with the same task_id."
             return result
-        outcome = (await read_outcomes(wait, client, [task.id])).get(task.id)
+        outcome = (await read_outcomes(wait, client, {task.id: task.state})).get(task.id)
         result["message"] = outcome.message if outcome is not None else None
         result["errors"] = outcome.errors if outcome is not None else []
         return result
 
 
 def _unfinished_message(progress: ChecksProgress) -> str:
+    if progress.finished:
+        return f"The checks have ended, but Infrahub did not return their result in time. {_CALL_AGAIN}"
     state = progress.proposed_change.state
     if state != "open":
         return f"The proposed change is {state}, so its checks were not followed to the end."
     if progress.run.active:
-        return "Checks are still running. Call wait_for_proposed_change_checks again with the same arguments."
+        # Until a task runs, its title is a random name.
+        running = [f"{task.title} ({task.id})" for task in progress.run.active if task.state == RUNNING]
+        if not running:
+            return f"The checks are waiting for an Infrahub worker. {_CALL_AGAIN}"
+        return f"Checks are still running: {', '.join(running[:_MAX_NAMED_TASKS])}. {_CALL_AGAIN}"
+    if not progress.run.tasks:
+        return (
+            "Infrahub shows no task of these checks. It has not started them yet, it is still computing the diff of "
+            "the branch, which can take several minutes when its workers are busy, or it has deleted the tasks of an "
+            f"old run. This is not a success. {_CALL_AGAIN} If the answer stays the same for more than 30 minutes, "
+            "ask the user to view the checks of the proposed change in Infrahub, and start all the checks again "
+            "only if the user agrees."
+        )
     return (
         "Infrahub shows no running check, but it has not reported all the checks of the proposed change: "
-        "they have not started yet, or they stopped before the end. This is not a success. "
-        "Call wait_for_proposed_change_checks again. If the answer stays the same, ask the user to view "
-        "the tasks of the proposed change in Infrahub."
+        "they are waiting for a worker, they stopped before the end, or someone started only some of them again. "
+        f"This is not a success. {_CALL_AGAIN} If the answer stays the same for more than 10 minutes, "
+        "start all the checks again, or ask the user to view the tasks of the proposed change in Infrahub."
     )
 
 
@@ -119,12 +135,26 @@ async def wait_for_proposed_change_checks(
 
     Infrahub starts the checks when the proposed change is created: data integrity,
     schema integrity, generators, artifacts, repository checks and user-defined checks.
+    The generators can change nodes on the source branch: call ``get_branch_diff`` again
+    after the checks to report the final changes.
+
     Use this tool after ``propose_changes`` to tell the user whether the checks passed,
     and why they failed. The tool only reads: it is safe to call it again, and stopping
     it does not stop the checks.
 
     When ``finished`` is false, ``result`` is null: the checks did **not** pass, their
     result is not known yet. Read ``message`` for what to do.
+
+    When ``finished`` is true, ``result`` is one of:
+
+    - ``passed``: every check succeeded.
+    - ``failed``: at least one check failed. ``failures`` gives the reasons, and
+      ``failed_tasks`` those of the checks that stopped before their end.
+    - ``error``: Infrahub could not run all the checks, so ``failures`` can be incomplete.
+      Read ``failed_tasks``, tell the user, and do not present the proposed change as ready.
+
+    When the checks passed, tell the user that the proposed change is ready for review. Do
+    not merge it: a human reviews it and merges it in Infrahub.
 
     Infrahub does not run the checks again when nodes change on the source branch. After
     a fix, start them with ``mutate_graphql``, then call this tool with ``previous_run_id``:
@@ -135,11 +165,11 @@ async def wait_for_proposed_change_checks(
         previous_run_id: ``run_id`` of the run whose result must not be returned again.
 
     Returns:
-        Dict with ``finished`` (bool), ``result`` (``passed``; ``failed`` when a check found a
-        problem; ``error`` when Infrahub could not run a check to the end; null when not
-        finished), ``validators``, ``failures`` (check and reason), ``failed_tasks`` (Infrahub
-        tasks with the reason, when a check did not run), ``run_id``, ``started_at``, and the
-        title, state and source branch of the proposed change.
+        Dict with ``finished`` (bool), ``result`` (null when not finished), ``validators``,
+        ``failures`` (check and reason, without the data conflicts that someone resolved),
+        ``failed_tasks`` (Infrahub tasks that failed, with their state and the reason),
+        ``run_id`` (null when not finished), ``started_at``, and the title, state and source
+        branch of the proposed change.
     """
     if not is_valid_uuid(proposed_change_id):
         await raise_tool_error(
@@ -149,7 +179,14 @@ async def wait_for_proposed_change_checks(
         )
     async with infrahub_client(ctx) as client:
         wait = Wait(ctx)
-        progress = await follow_checks(wait, client, proposed_change_id, previous_run_id)
+        try:
+            progress = await follow_checks(wait, client, proposed_change_id, previous_run_id)
+        except UnknownRunError:
+            await raise_tool_error(
+                ctx,
+                f"The proposed change has no run of the checks with the ID {previous_run_id!r}.",
+                "Pass the `run_id` that this tool returned, or omit `previous_run_id` to get the most recent run.",
+            )
         if progress is None:
             await raise_tool_error(
                 ctx,
@@ -165,10 +202,16 @@ async def wait_for_proposed_change_checks(
         "title": progress.proposed_change.title,
         "state": progress.proposed_change.state,
         "source_branch": progress.proposed_change.source_branch,
-        "run_id": progress.run.id,
+        # The last task of a run is known only when the run is finished.
+        "run_id": progress.run.id if finished else None,
         "started_at": started_at.isoformat() if started_at is not None else None,
         "finished": finished,
         "result": None,
+        "validators": [],
+        "failures": [],
+        "failure_count": 0,
+        "failed_tasks": [],
+        "failed_task_count": 0,
     }
     if details is not None:
         result |= details
@@ -183,7 +226,7 @@ async def _refresh_diff(ctx: Context, wait: Wait, client: InfrahubClient, branch
     if task is None:
         return None
     if task.state in FAILED_STATES:
-        outcome = (await read_outcomes(wait, client, [task.id])).get(task.id)
+        outcome = (await read_outcomes(wait, client, {task.id: task.state})).get(task.id)
         reason = outcome.message if outcome is not None else None
         await raise_tool_error(
             ctx,
@@ -221,7 +264,8 @@ async def get_branch_diff(
 
     Use it before ``propose_changes`` to review what changed on the session branch and to
     describe it in the proposed change, or to answer "what did you change so far?". The
-    diff includes the changes made by generators and by other people on the branch.
+    diff includes the changes made by generators and by other people on the branch. It does
+    not contain the nodes of branch-agnostic kinds, because they change on every branch at once.
 
     The tool changes no node. It asks Infrahub to compute the diff first, except on a
     read-only server, which returns the diff that Infrahub already has.
@@ -233,12 +277,13 @@ async def get_branch_diff(
         refresh: Whether to compute the latest changes first.
 
     Returns:
-        Dict with ``branch``, ``finished`` (false when Infrahub is still computing the diff: read
-        ``message``), ``summary`` (number of nodes added, updated and removed, number of
+        Dict with ``branch``, ``finished`` (false when Infrahub has not computed or returned the
+        diff in time: read ``message``), ``summary`` (number of nodes added, updated and removed, number of
         conflicts, ``computed_at``, and ``up_to_date``: whether it has every change of the
         branch), ``nodes`` (each with ``id``, ``kind``, ``label``, ``action``, changed
-        ``attributes`` as old and new value, changed ``relationships``) and ``next_offset``
-        (null on the last page).
+        ``attributes`` as old and new value, changed ``relationships``, and ``omitted_peers``:
+        for a relationship with more than 50 changed peers, the number of peers that are not
+        listed) and ``next_offset`` (null on the last page).
     """
     async with infrahub_client(ctx) as client:
         wait = Wait(ctx)
@@ -246,10 +291,12 @@ async def get_branch_diff(
         if branch is None:
             await raise_tool_error(
                 ctx,
-                "No session branch exists yet, so nothing has changed in this session.",
-                "Pass `branch` to view the changes of another branch. infrahub://branches lists them.",
+                "This session has no session branch.",
+                "If you have already changed nodes, pass the name of the branch that contains the changes as `branch`: "
+                "the MCP server does not keep the session branch after a restart. infrahub://branches lists the "
+                "branches.",
             )
-        if branch == await get_default_branch(ctx):
+        if branch == await wait.until_stopping(get_default_branch(ctx)):
             await raise_tool_error(
                 ctx,
                 f"{branch!r} is the default branch: there is no other branch to compare it with.",
@@ -268,7 +315,17 @@ async def get_branch_diff(
                             "then get_branch_diff with refresh=false."
                         ),
                     }
-            page = await read_page(client, branch, limit, offset)
+            page = await read_page(wait, client, branch, limit, offset)
+        except DiffNotReadError:
+            return {
+                "branch": branch,
+                "finished": False,
+                "message": (
+                    "Infrahub did not return the diff in time: it is overloaded, or it is computing this diff for "
+                    "another caller. "
+                    "Call get_branch_diff again with refresh=false and the same offset."
+                ),
+            }
         except BranchNotFoundError as exc:
             await raise_tool_error(ctx, exc, "Read infrahub://branches for the names of the branches.")
         except GraphQLError as exc:

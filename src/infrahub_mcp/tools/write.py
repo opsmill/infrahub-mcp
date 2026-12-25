@@ -265,7 +265,8 @@ async def propose_changes(
         await raise_tool_error(
             ctx=ctx,
             error="No session branch exists yet.",
-            remediation="Make at least one write (node_upsert / node_delete) before proposing changes.",
+            remediation="Make at least one write (node_upsert, node_delete, mutate_graphql or run_generator) before "
+            "proposing changes.",
         )
 
     if destination_branch is None:
