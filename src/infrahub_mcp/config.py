@@ -101,7 +101,8 @@ class ServerConfig(BaseSettings):
             Set to 0 to disable the bound.
         task_timeout: Longest time in seconds that a tool call running as an MCP task
             waits for Infrahub. Past it, the tool returns what it knows and the agent
-            can call it again. A finished result stays available for one more hour.
+            can call it again. A finished result stays available for one more hour, unless
+            10,000 newer tasks have started in a passthrough mode.
     """
 
     model_config = SettingsConfigDict(

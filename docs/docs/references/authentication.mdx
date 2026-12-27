@@ -162,7 +162,7 @@ With a client that supports [MCP tasks](https://modelcontextprotocol.io/extensio
 | `token-passthrough` | A request with the same API token as the request that started the task. |
 | `basic-passthrough` | A request with the same username and password as the request that started the task. |
 
-For any other caller, the server answers that the task was not found, as it does for an ID that does not exist. This also happens to the user who started the task when they change their token or password while the task runs. The agent can then call the tool again with the same Infrahub ID or, for `get_branch_diff`, with the name of the branch, because the work continues in Infrahub.
+For any other caller, the server answers that the task was not found, as it does for an ID that does not exist. This also happens to the user who started the task when they change their token or password while the task runs, or when, in the `token-passthrough` and `basic-passthrough` modes, 10,000 newer tasks have started on the server. The agent can then call the tool again with the same Infrahub ID or, for `get_branch_diff`, with the name of the branch, because the work continues in Infrahub.
 
 ### Credentials in MCP tasks
 

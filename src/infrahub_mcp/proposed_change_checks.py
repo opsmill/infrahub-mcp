@@ -93,7 +93,7 @@ _MAX_START_SECONDS = 1800.0
 # The most that Infrahub returns in one query.
 _MAX_TASKS = 200
 _MAX_TASK_PAGES = 5
-_MAX_VALIDATORS = 1000
+_VALIDATORS_PER_PAGE = 200
 _MAX_CHECKS_PER_VALIDATOR = 20
 _MAX_FAILURES = 50
 _MAX_FAILED_TASKS = 10
@@ -101,15 +101,14 @@ _MAX_TITLES = 3
 
 _CHECKS_STATE_QUERY = """
 query ProposedChangeChecks(
-  $pc: ID!, $related: [String], $workflows: [String], $waiting: [String], $tasks: Int, $validators: Int,
+  $pc: ID!, $related: [String], $workflows: [String], $waiting: [String], $tasks: Int,
   $previous: [String], $has_previous: Boolean!
 ) {
   CoreProposedChange(ids: [$pc]) {
     edges { node { id display_label state { value } source_branch { value } } }
   }
-  CoreValidator(proposed_change__ids: [$pc], limit: $validators) {
-    edges { node { id display_label state { value } } }
-  }
+  validators: CoreValidator(proposed_change__ids: [$pc]) { count }
+  completed: CoreValidator(proposed_change__ids: [$pc], state__value: "completed") { count }
   started: InfrahubTask(related_node__ids: $related, workflow: $workflows, limit: $tasks) {
     edges { node { id workflow title state created_at start_time updated_at parameters } }
   }
@@ -139,8 +138,8 @@ query OlderTasks($related: [String], $workflows: [String], $waiting: [String], $
 """
 
 _CHECKS_RESULT_QUERY = """
-query ProposedChangeResult($pc: ID!, $validators: Int, $checks: Int) {
-  CoreValidator(proposed_change__ids: [$pc], limit: $validators) {
+query ProposedChangeResult($pc: ID!, $validators: Int, $offset: Int, $checks: Int) {
+  CoreValidator(proposed_change__ids: [$pc], limit: $validators, offset: $offset) {
     edges { node {
       __typename id display_label state { value } conclusion { value }
       failed: checks(conclusion__value: "failure", limit: $checks) {
@@ -434,10 +433,9 @@ async def _expected_artifact_checks(wait: Wait, client: InfrahubClient, run: Che
     )
 
 
-def _describe(validators: list[dict[str, Any]], run: ChecksRun) -> str:
+def _describe(data: dict[str, Any], run: ChecksRun) -> str:
     """Describe the progress of the checks in one line."""
-    completed = sum(validator["state"]["value"] == _VALIDATOR_COMPLETED for validator in validators)
-    text = f"{completed} of {len(validators)} validators completed so far"
+    text = f"{data['completed']['count']} of {data['validators']['count']} validators completed so far"
     titles = [task.title for task in run.running]
     if not titles:
         return text
@@ -498,9 +496,7 @@ async def _read_state(
         "tasks": _MAX_TASKS,
     }
     previous = {"previous": [previous_run_id], "has_previous": previous_run_id is not None}
-    data = await wait.query(
-        client, _CHECKS_STATE_QUERY, {"pc": proposed_change_id, "validators": _MAX_VALIDATORS, **tasks, **previous}
-    )
+    data = await wait.query(client, _CHECKS_STATE_QUERY, {"pc": proposed_change_id, **tasks, **previous})
     if data is None:
         return None
     if not edges(data, "CoreProposedChange"):
@@ -561,7 +557,7 @@ async def follow_checks(
                 complete_since = wait.elapsed
             elif wait.elapsed - complete_since >= _CONFIRM_SECONDS:
                 return replace(progress, finished=True)
-            await wait.report(_describe(edges(data, "CoreValidator"), run))
+            await wait.report(_describe(data, run))
         if not await wait.pause(wait.poll_seconds if complete_since is None else _CONFIRM_SECONDS):
             return progress
 
@@ -617,14 +613,23 @@ def _judge(validators: list[dict[str, Any]], run: ChecksRun) -> ChecksResult:
 
 async def _read_validators(wait: Wait, client: InfrahubClient, proposed_change_id: str) -> list[dict[str, Any]] | None:
     """Return the validators with their failed checks, without the data conflicts that someone resolved."""
-    data = await wait.query_until_answer(
-        client,
-        _CHECKS_RESULT_QUERY,
-        {"pc": proposed_change_id, "validators": _MAX_VALIDATORS, "checks": _MAX_CHECKS_PER_VALIDATOR},
-    )
-    if data is None:
-        return None
-    validators = edges(data, "CoreValidator")
+    validators: list[dict[str, Any]] = []
+    page: list[dict[str, Any]] | None = None
+    while page is None or len(page) == _VALIDATORS_PER_PAGE:
+        data = await wait.query_until_answer(
+            client,
+            _CHECKS_RESULT_QUERY,
+            {
+                "pc": proposed_change_id,
+                "validators": _VALIDATORS_PER_PAGE,
+                "offset": len(validators),
+                "checks": _MAX_CHECKS_PER_VALIDATOR,
+            },
+        )
+        if data is None:
+            return None
+        page = edges(data, "CoreValidator")
+        validators += page
     for validator in validators:
         if validator["__typename"] != _DATA_VALIDATOR or not validator["failed"]["count"]:
             continue

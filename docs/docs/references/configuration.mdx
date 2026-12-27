@@ -48,7 +48,7 @@ The tools `wait_for_task`, `wait_for_proposed_change_checks` and `get_branch_dif
 | --- | --- | --- |
 | `INFRAHUB_MCP_TASK_TIMEOUT` | Longest time in seconds that a tool call running as an MCP task waits for Infrahub (60–86400) | `3600` |
 
-When this time has passed, the tool returns `finished: false` and the agent can call it again: the work continues in Infrahub. Increase the value when your Generators or the checks of your proposed changes take longer than one hour. The result of a task stays available for at least one hour after the task has finished.
+When this time has passed, the tool returns `finished: false` and the agent can call it again: the work continues in Infrahub. Increase the value when your Generators or the checks of your proposed changes take longer than one hour. The result of a task stays available for at least one hour after the task has finished, with one exception: in the `token-passthrough` and `basic-passthrough` authentication modes, a client can read a task only until 10,000 newer tasks have started on the server, for all callers together. After that, the server answers that the task was not found, and the agent can call the tool again.
 
 The server keeps its tasks in memory, so a restart ends the tasks that are running, and a server with several replicas needs a load balancer that always sends a client to the same replica. See [Limits of MCP tasks](../use-cases/generators-and-checks.mdx#limits-of-mcp-tasks).
 

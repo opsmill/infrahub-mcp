@@ -78,7 +78,7 @@ type Json { value: GenericScalar }
 
 type Query {
   CoreProposedChange(ids: [ID]): ProposedChanges!
-  CoreValidator(proposed_change__ids: [ID], limit: Int): Validators!
+  CoreValidator(proposed_change__ids: [ID], state__value: String, limit: Int, offset: Int): Validators!
   CoreDataCheck(
     validator__ids: [ID], conclusion__value: String, keep_branch__isnull: Boolean, limit: Int
   ): DataChecks!
@@ -92,7 +92,7 @@ type ProposedChanges { edges: [ProposedChangeEdge!]! }
 type ProposedChangeEdge { node: ProposedChange }
 type ProposedChange { id: String! display_label: String state: Text source_branch: Text }
 
-type Validators { edges: [ValidatorEdge!]! }
+type Validators { count: Int! edges: [ValidatorEdge!]! }
 type ValidatorEdge { node: CoreValidator }
 interface CoreValidator {
   id: String! display_label: String state: Text conclusion: Text
@@ -332,9 +332,19 @@ class FakeInfrahub:
             }
             return _edges([node] if _PC in ids else [])
 
-        def validators(_info: GraphQLResolveInfo, proposed_change__ids: list[str], limit: int) -> dict[str, Any]:
-            found = snapshot.validators if _PC in proposed_change__ids else ()
-            return _edges(validator.node() for validator in found[:limit])
+        def validators(
+            _info: GraphQLResolveInfo,
+            proposed_change__ids: list[str],
+            state__value: str | None = None,
+            limit: int | None = None,
+            offset: int = 0,
+        ) -> dict[str, Any]:
+            found = [
+                validator.node()
+                for validator in snapshot.validators
+                if _PC in proposed_change__ids and state__value in {None, validator.state}
+            ]
+            return {"count": len(found), **_edges(found[offset:][:limit])}
 
         def data_checks(
             _info: GraphQLResolveInfo,
@@ -1880,12 +1890,18 @@ async def test_the_reason_never_comes_from_an_unrelated_task(infrahub: FakeInfra
     assert result["failed_tasks"] == []
 
 
-async def test_a_failed_validator_after_many_successful_ones_fails_the_checks(infrahub: FakeInfrahub) -> None:
-    validators = tuple(Validator(f"Artifact Validator: {number}") for number in range(150))
+@pytest.mark.parametrize("successful", [150, 199, 200, 1000, 2500])
+async def test_a_failed_validator_after_many_successful_ones_fails_the_checks(
+    infrahub: FakeInfrahub, successful: int
+) -> None:
+    validators = tuple(Validator(f"Artifact Validator: {number}") for number in range(successful))
     failed = Validator("Artifact Validator: last", conclusion="failure")
     infrahub.shows(Snapshot(_run(), (*validators, failed)))
 
-    assert (await _wait(infrahub))["result"] == "failed"
+    result = await _wait(infrahub)
+
+    assert result["result"] == "failed"
+    assert len(result["validators"]) == successful + 1
 
 
 async def test_the_number_of_failures_is_limited_and_the_total_is_given(infrahub: FakeInfrahub) -> None:
