@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from infrahub_sdk.exceptions import NodeNotFoundError, SchemaNotFoundError
 
+from infrahub_mcp.errors import find_unquoted_text
+
 if TYPE_CHECKING:
     from infrahub_sdk.client import InfrahubClient
     from infrahub_sdk.graph_traversal import (
@@ -81,6 +83,9 @@ async def resolve_node_ref(
         msg = f"'{ref}' is neither a UUID nor a kind-qualified HFID (expected 'Kind__id')."
         raise NodeResolutionError(msg)
     kind, hfid = parts[0], parts[1:]
+    if find_unquoted_text(hfid) is not None:
+        msg = f"'{ref}' is not accepted: a part of a human-friendly ID cannot start with '$'."
+        raise NodeResolutionError(msg)
     try:
         return await client.get(kind=kind, hfid=hfid, branch=branch)
     except (NodeNotFoundError, SchemaNotFoundError, ValueError, IndexError) as exc:

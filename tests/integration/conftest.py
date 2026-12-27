@@ -249,6 +249,15 @@ async def mcp_client(seeded_infrahub: dict[str, object]) -> AsyncIterator[Client
 
 
 @pytest.fixture
+async def session_client(mcp_client: Client, infrahub_client: InfrahubClient) -> AsyncIterator[Client]:
+    """Return the MCP client, and delete the session branch that the test wrote to."""
+    yield mcp_client
+    branch = (await mcp_client.call_tool("get_session_info", {})).data["session_branch"]
+    if branch is not None:
+        await infrahub_client.branch.delete(branch_name=branch)
+
+
+@pytest.fixture
 async def mcp_client_readonly(seeded_infrahub: dict[str, object]) -> AsyncIterator[Client]:
     """In-process FastMCP client with ``read_only=true``.
 
