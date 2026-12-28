@@ -125,8 +125,18 @@ async def test_generator_does_not_run_for_a_node_outside_its_group(
         )
 
 
-async def test_unknown_branch_is_an_error_that_the_agent_can_correct(session_client: Client, alpha_id: str) -> None:
-    del alpha_id
-
-    with pytest.raises(ToolError, match=r"infrahub://branches"):
-        await session_client.call_tool("get_generators", {"branch": "does-not-exist"})
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("get_generators", {}),
+        ("get_nodes", {"kind": WIDGET_KIND}),
+        ("query_graphql", {"query": "{ CoreGroup { count } }"}),
+        ("get_branch_diff", {}),
+    ],
+    ids=["get_generators", "get_nodes", "query_graphql", "get_branch_diff"],
+)
+async def test_unknown_branch_is_an_error_that_the_agent_can_correct(
+    session_client: Client, tool: str, arguments: dict[str, Any]
+) -> None:
+    with pytest.raises(ToolError, match=r"(?s)does-not-exist.*infrahub://branches"):
+        await session_client.call_tool(tool, {**arguments, "branch": "does-not-exist"})

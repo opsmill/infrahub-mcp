@@ -22,7 +22,6 @@ from infrahub_sdk.exceptions import (
     JsonDecodeError,
     ServerNotReachableError,
     ServerNotResponsiveError,
-    URLNotFoundError,
 )
 
 from infrahub_mcp.config import ServerConfig
@@ -373,6 +372,21 @@ async def test_missing_task_leads_to_the_run_that_may_have_started() -> None:
     assert len(client.runs) == 1
 
 
+async def test_refused_run_is_not_reported_as_a_run_that_may_have_started() -> None:
+    """Infrahub answered the mutation, then did not answer the check of the session branch."""
+    refused = GraphQLError(errors=[{"message": "The branch is read-only"}])
+    client = FakeInfrahub(_definition(), run_error=refused)
+    ctx = _ctx(client)
+    await resolve_session_branch(ctx)
+    client.branch.get.side_effect = [
+        SimpleNamespace(status=BranchStatus.OPEN, is_default=False),
+        ServerNotReachableError(address=_URL),
+    ]
+
+    with pytest.raises(ServerNotReachableError):
+        await run_generator(ctx=ctx, generator="fabric")
+
+
 async def test_lists_the_generators_with_what_they_need() -> None:
     client = FakeInfrahub(_definition(), _definition("rack", _RACK_ID, members=None))
 
@@ -457,14 +471,6 @@ async def test_reads_the_branch_on_which_run_generator_would_run() -> None:
 async def test_targets_of_an_unknown_generator_are_an_error() -> None:
     with pytest.raises(ToolError, match=r"(?s)No generator 'spine' exists on branch 'b'.*get_generators\(\)"):
         await get_generators(ctx=_ctx(FakeInfrahub(_definition())), generator="spine", branch="b")
-
-
-async def test_unknown_branch_leads_to_the_list_of_branches() -> None:
-    client = MagicMock()
-    client.execute_graphql = AsyncMock(side_effect=URLNotFoundError(url="http://infrahub.invalid/graphql/gone"))
-
-    with pytest.raises(ToolError, match=r"(?s)The branch 'gone' does not exist.*infrahub://branches"):
-        await get_generators(ctx=_ctx(client), branch="gone")
 
 
 @pytest.mark.parametrize("page", [{"limit": 0}, {"limit": 201}, {"offset": -1}], ids=str)

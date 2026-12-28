@@ -406,6 +406,16 @@ class TestDisabledFlagUsesSdkCache:
             await get_cached_graphql_sdl(mock_ctx)
 
     @pytest.mark.anyio
+    async def test_a_deleted_branch_on_the_sdl_raises_branch_not_found(
+        self, mock_ctx: MagicMock, app_ctx: AppContext, mock_client: MagicMock
+    ) -> None:
+        app_ctx.config = _make_config(schema_cache_enabled=False)
+        _fail_sdl(mock_client, httpx.codes.BAD_REQUEST)
+
+        with pytest.raises(BranchNotFoundError, match="'gone'"):
+            await get_cached_graphql_sdl(mock_ctx, "gone")
+
+    @pytest.mark.anyio
     async def test_fresh_client_per_request_fetches_once_per_call(
         self,
         mock_ctx: MagicMock,

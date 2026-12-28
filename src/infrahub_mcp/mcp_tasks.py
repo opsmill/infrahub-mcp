@@ -20,30 +20,21 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import timedelta
-from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, NoReturn, override
+from typing import TYPE_CHECKING, Any, override
 
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.utilities.tasks import TaskConfig
 from fastmcp_tasks import TasksExtension
 from fastmcp_tasks.models import CreateTaskResult
-from httpx import HTTPStatusError, TransportError
-from infrahub_sdk.exceptions import (
-    AuthenticationError,
-    GraphQLError,
-    JsonDecodeError,
-    RateLimitError,
-    ServerNotReachableError,
-    ServerNotResponsiveError,
-    URLNotFoundError,
-)
+from infrahub_sdk.exceptions import GraphQLError, ServerNotResponsiveError
 from mcp import MCPError
 from mcp_types import INVALID_PARAMS
 
 from infrahub_mcp.auth import get_caller_identity, passthrough_credentials
-from infrahub_mcp.connection import connection_error_message, get_client, is_passthrough
+from infrahub_mcp.connection import get_client, is_passthrough
 from infrahub_mcp.context import get_app_context, get_published_app_context, runs_as_task
+from infrahub_mcp.infrahub_errors import infrahub_error_message, is_outage
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
@@ -67,24 +58,11 @@ _TASK_SLOTS = 200
 _MAX_TASK_OWNERS = 10_000
 # An Infrahub upgrade or restart must not end a wait that has already started.
 _MAX_OUTAGE_SECONDS = 120.0
-# KeyError: the SDK reads ``data`` from any JSON body, including a proxy's error page.
-# URLNotFoundError: some proxies answer 404 while no Infrahub server is behind them.
-_OUTAGE_ERRORS = (
-    JsonDecodeError,
-    KeyError,
-    RateLimitError,
-    ServerNotReachableError,
-    ServerNotResponsiveError,
-    TransportError,
-    URLNotFoundError,
-)
-
 # Many tool calls can wait at the same time, so a long wait reads less often.
 _POLL_SECONDS = 5.0
 _SLOW_POLL_SECONDS = 15.0
 _SLOW_POLL_AFTER_SECONDS = 60.0
 
-_SERVER_ERROR = HTTPStatus.INTERNAL_SERVER_ERROR
 _RETRY_SECONDS = 5.0
 _STOPPING_MSG = "The MCP server is stopping. Call the tool again when it is back: the operation in Infrahub continues."
 
@@ -178,32 +156,9 @@ async def infrahub_client(ctx: Context) -> AsyncGenerator[InfrahubClient]:
         try:
             yield get_client(ctx)
         except Exception as exc:
-            if (found := connection_error_message(exc)) is None:
+            if (found := infrahub_error_message(exc)) is None:
                 raise
             raise ToolError(found[1]) from exc
-
-
-def _is_server_error(exc: GraphQLError) -> bool:
-    """Return whether every error of the answer is a failure of Infrahub, not of the request."""
-    statuses = [(error.get("extensions") or {}).get("http_status") for error in exc.errors]
-    return bool(statuses) and all(isinstance(status, int) and status >= _SERVER_ERROR for status in statuses)
-
-
-def _is_failed_login(exc: AuthenticationError | HTTPStatusError) -> bool:
-    """Return whether Infrahub could not renew an expired login, instead of refusing it."""
-    cause = exc.__cause__ if isinstance(exc, AuthenticationError) else exc
-    return isinstance(cause, HTTPStatusError) and cause.response.is_server_error
-
-
-def _raise_readable(exc: Exception) -> NoReturn:
-    """Raise ``exc``, or an error that explains it when its own text does not."""
-    if connection_error_message(exc) is not None:
-        raise exc
-    msg = (
-        f"Infrahub gave no usable answer ({type(exc).__name__}). "
-        "Check that INFRAHUB_ADDRESS is correct and that the instance is running."
-    )
-    raise ToolError(msg) from exc
 
 
 class Wait:
@@ -252,19 +207,11 @@ class Wait:
         that already worked: Infrahub uses the status 500 for an invalid query too.
         """
         try:
-            data = await self._until_stopping(client.execute_graphql(query=query, variables=variables))
-        except GraphQLError as exc:
-            if query not in self._answered or not _is_server_error(exc) or self._outage_is_too_long():
-                raise
-            return None
-        except (AuthenticationError, HTTPStatusError) as exc:
-            if not _is_failed_login(exc) or self._outage_is_too_long():
-                raise
-            return None
-        except _OUTAGE_ERRORS as exc:
-            if not self._outage_is_too_long():
+            data = await self.until_stopping(client.execute_graphql(query=query, variables=variables))
+        except Exception as exc:
+            if self._is_temporary(query, exc):
                 return None
-            _raise_readable(exc)
+            raise
         self._answered.add(query)
         self._last_answer = time.monotonic()
         return data
@@ -278,21 +225,21 @@ class Wait:
                 return None
         return data
 
-    def _outage_is_too_long(self) -> bool:
-        return self._last_answer is None or time.monotonic() - self._last_answer > _MAX_OUTAGE_SECONDS
+    def _is_temporary(self, query: str, exc: Exception) -> bool:
+        if isinstance(exc, GraphQLError) and query not in self._answered:
+            return False
+        answered_recently = (
+            self._last_answer is not None and time.monotonic() - self._last_answer <= _MAX_OUTAGE_SECONDS
+        )
+        return answered_recently and is_outage(exc)
 
     async def until_stopping[T](self, request: Coroutine[Any, Any, T]) -> T:
         """Return the answer to ``request``, or drop it when the server stops: it can take a minute.
 
         Raises:
-            ToolError: When the server stops, or when Infrahub does not give a usable answer.
+            ToolError: When the server stops.
+            ServerNotResponsiveError: When Infrahub does not answer before the end of the wait.
         """
-        try:
-            return await self._until_stopping(request)
-        except _OUTAGE_ERRORS as exc:
-            _raise_readable(exc)
-
-    async def _until_stopping[T](self, request: Coroutine[Any, Any, T]) -> T:
         answer = asyncio.ensure_future(request)
         stopping = asyncio.ensure_future(self._stopping.wait())
         remaining = max(0.0, self._limit + _LAST_ANSWER_SECONDS - self.elapsed)

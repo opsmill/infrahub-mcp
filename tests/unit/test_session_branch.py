@@ -30,6 +30,7 @@ from infrahub_mcp.session_branch import (
     SessionBranches,
     assert_writable_branch,
     branch_name_conforms,
+    explain_write_errors,
     get_default_branch,
     get_session_branch,
     recover_after_write_error,
@@ -707,3 +708,76 @@ class TestRecoverAfterWriteError:
 
         assert get_session_branch(ctx) == "mcp/session-ok"
         client.branch.get.assert_not_called()  # cheap pre-filter short-circuits, no round-trip
+
+
+class TestExplainWriteErrors:
+    async def test_merged_session_branch_leads_to_a_new_one(self) -> None:
+        client = FakeClient()
+        ctx = _make_ctx(_app_ctx(client))
+        await _seed(ctx, client, "mcp/session-merged")
+        client.branch.get = AsyncMock(return_value=_branch(BranchStatus.MERGED))
+
+        with pytest.raises(ToolError, match="a fresh session branch will be created automatically"):
+            async with explain_write_errors(ctx, "Check the data."):
+                raise GraphQLError(errors=[], message="Branch 'mcp/session-merged' has been merged")
+
+        assert get_session_branch(ctx) is None
+
+    async def test_other_error_of_infrahub_gets_the_next_step_of_the_tool(self) -> None:
+        client = FakeClient()
+        ctx = _make_ctx(_app_ctx(client))
+        await _seed(ctx, client, "mcp/session-ok")
+
+        with pytest.raises(ToolError) as raised:
+            async with explain_write_errors(ctx, "Check the data."):
+                raise GraphQLError(errors=[], message="The name is mandatory")
+
+        assert str(raised.value) == "The name is mandatory\n\nRemediation: Check the data."
+        assert get_session_branch(ctx) == "mcp/session-ok"
+
+    async def test_error_of_the_session_branch_check_keeps_its_own_next_step(self) -> None:
+        client = FakeClient()
+        ctx = _make_ctx(_app_ctx(client))
+        await _seed(ctx, client, "mcp/session-ok")
+        client.branch.get = AsyncMock(side_effect=GraphQLError(errors=[], message="The database failed"))
+
+        with pytest.raises(ToolError) as raised:
+            async with explain_write_errors(ctx, "Check the data."):
+                raise GraphQLError(errors=[], message="The attribute is read-only")
+
+        assert str(raised.value) == (
+            "The database failed\n\nRemediation: Check that your account can read the branches."
+        )
+
+
+class TestErrorsOfTheBranchRequests:
+    async def test_refused_list_of_the_branches(self) -> None:
+        client = FakeClient()
+        client.branch.all = AsyncMock(side_effect=GraphQLError(errors=[], message="Permission denied"))
+
+        with pytest.raises(ToolError) as raised:
+            await get_default_branch(_make_ctx(_app_ctx(client)))
+
+        assert str(raised.value) == "Permission denied\n\nRemediation: Check that your account can read the branches."
+
+    async def test_fixed_name_that_infrahub_refuses_leads_to_the_setting(self) -> None:
+        client = FakeClient()
+        client.branch.create = AsyncMock(side_effect=GraphQLError(errors=[], message="Branch name is not valid"))
+
+        with pytest.raises(ToolError) as raised:
+            await resolve_session_branch(_make_ctx(_app_ctx(client, pattern="my work")))
+
+        assert str(raised.value) == (
+            "Failed to create branch 'my work': Branch name is not valid\n\n"
+            "Remediation: Check that the account can create a branch, and that INFRAHUB_MCP_BRANCH_PATTERN is a name "
+            "that Infrahub accepts."
+        )
+
+    async def test_unknown_branch_that_the_server_does_not_create_leads_to_the_names(self) -> None:
+        client = FakeClient()
+        client.branch.get = AsyncMock(side_effect=BranchNotFoundError(identifier="typo"))
+
+        with pytest.raises(ToolError, match=r"'typo' does not exist .*\n\nRemediation: Read infrahub://branches"):
+            await reset_or_switch_session_branch(_make_ctx(_app_ctx(client)), "typo")
+
+        client.branch.create.assert_not_awaited()

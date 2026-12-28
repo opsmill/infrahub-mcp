@@ -51,13 +51,14 @@ from fastmcp.tools.base import InputRequiredToolResult, ToolResult
 from mcp import MCPError
 
 from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token, get_user_from_token
-from infrahub_mcp.connection import MISSING_BASIC_MSG, MISSING_TOKEN_MSG, connection_error_message
+from infrahub_mcp.connection import MISSING_BASIC_MSG, MISSING_TOKEN_MSG
 from infrahub_mcp.constants import (
     AUTH_MODE_BASIC_PASSTHROUGH,
     AUTH_MODE_OIDC,
     AUTH_MODE_TOKEN_PASSTHROUGH,
     PASSTHROUGH_AUTH_MODES,
 )
+from infrahub_mcp.infrahub_errors import infrahub_error_message
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -352,11 +353,9 @@ class ToolResultErrorHandlingMiddleware(ErrorHandlingMiddleware):
 
 
 class InfrahubConnectionMiddleware(Middleware):
-    """Catch Infrahub SDK connection errors and return actionable messages.
+    """Replace an error whose cause does not depend on the tool with its message in ``infrahub_errors``.
 
-    Handles ``ServerNotReachableError``, ``ServerNotResponsiveError``,
-    ``AuthenticationError``, ``ConnectionError``, and ``HttpxConnectError``
-    instead of leaking raw SDK messages to the client.
+    The client then reads what to check, instead of the message of the SDK.
 
     FastMCP wraps an exception raised in a tool in ``ToolError(...) from exc``
     before the middleware chain sees it, so the error's ``__cause__`` is checked
@@ -389,7 +388,7 @@ class InfrahubConnectionMiddleware(Middleware):
             raise
         except Exception as exc:
             for original in (exc, exc.__cause__):
-                if original is not None and (found := connection_error_message(original)) is not None:
+                if original is not None and (found := infrahub_error_message(original)) is not None:
                     break
             else:
                 raise

@@ -5,7 +5,6 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING, Any
 
 from fastmcp import FastMCP
-from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError, ServerNotResponsiveError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
@@ -20,6 +19,7 @@ from infrahub_mcp.connection import (
 )
 from infrahub_mcp.constants import AUTH_MODE_OIDC
 from infrahub_mcp.context import AppContext, publish_app_context
+from infrahub_mcp.infrahub_errors import infrahub_error_message
 from infrahub_mcp.mcp_tasks import InfrahubTasksExtension
 from infrahub_mcp.middleware import (
     configure_middleware,
@@ -88,10 +88,8 @@ async def health_check(request: Request) -> JSONResponse:  # noqa: ARG001
     credentials exist so we only verify the Infrahub address is configured.
     Returns 200 when healthy, 503 when unhealthy.
     """
-    address = infrahub_address() or ""
-
     if is_passthrough(_config.auth_mode):
-        if not address:
+        if not infrahub_address():
             return JSONResponse(
                 {"status": "unhealthy", "reason": "INFRAHUB_ADDRESS is not configured"},
                 status_code=503,
@@ -103,21 +101,14 @@ async def health_check(request: Request) -> JSONResponse:  # noqa: ARG001
         client = create_shared_client(_config.auth_mode)
         assert client is not None  # noqa: S101
         await client.get_version()
-    except ServerNotReachableError:
-        logger.warning("Health check failed: Infrahub unreachable at %s", address)
-        return JSONResponse(
-            {"status": "unhealthy", "reason": f"Infrahub unreachable at {address}"},
-            status_code=503,
-        )
-    except (ServerNotResponsiveError, AuthenticationError) as exc:
-        logger.warning("Health check failed: %s", exc)
-        return JSONResponse(
-            {"status": "unhealthy", "reason": str(exc)},
-            status_code=503,
-        )
-    except Exception:
-        logger.exception("Health check failed")
-        return JSONResponse({"status": "unhealthy"}, status_code=503)
+    except Exception as exc:
+        found = infrahub_error_message(exc)
+        if found is None:
+            logger.exception("Health check failed")
+            return JSONResponse({"status": "unhealthy"}, status_code=503)
+        _, reason = found
+        logger.warning("Health check failed: %s", reason)
+        return JSONResponse({"status": "unhealthy", "reason": reason}, status_code=503)
     else:
         return JSONResponse({"status": "healthy"})
 

@@ -26,18 +26,19 @@ from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError
 from infrahub_mcp.auth import get_caller_identity, get_user_from_token
 from infrahub_mcp.connection import get_client
 from infrahub_mcp.context import AppContext, get_app_context, runs_as_task
-from infrahub_mcp.errors import raise_tool_error
+from infrahub_mcp.errors import explain_errors, raise_tool_error
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from fastmcp import Context
-    from infrahub_sdk.client import InfrahubClient
+    from infrahub_sdk.branch import BranchData
 
 _FALLBACK_DEFAULT_BRANCH = "main"
 _UNWRITABLE_STATUSES = frozenset({BranchStatus.MERGED, BranchStatus.DELETING})
 _MAX_SESSION_ENTRIES = 1024
 _PROCESS_SESSION_KEY = "process"
+_READ_BRANCHES_HINT = "Check that your account can read the branches."
 
 
 class SessionBranches:
@@ -348,8 +349,18 @@ async def _create_branch_fixed(app_ctx: AppContext, ctx: Context) -> str:
                 "a unique branch, or delete the existing branch first."
             )
             raise ToolError(msg) from exc
-        raise
+        await raise_tool_error(
+            ctx,
+            f"Failed to create branch {branch_name!r}: {exc}",
+            "Check that the account can create a branch, and that INFRAHUB_MCP_BRANCH_PATTERN is a name that "
+            "Infrahub accepts.",
+        )
     return branch_name
+
+
+async def _get_branch(ctx: Context, branch_name: str) -> BranchData:
+    async with explain_errors(ctx, _READ_BRANCHES_HINT):
+        return await get_client(ctx).branch.get(branch_name=branch_name)
 
 
 async def get_default_branch(ctx: Context) -> str:
@@ -363,14 +374,14 @@ async def get_default_branch(ctx: Context) -> str:
     _, state = _state(ctx)
 
     async def lookup() -> str | None:
-        client = get_client(ctx)
-        branches = await client.branch.all()
+        async with explain_errors(ctx, _READ_BRANCHES_HINT):
+            branches = await get_client(ctx).branch.all()
         return next((b.name for b in branches.values() if b.is_default), None)
 
     return await state.default_branch(lookup)
 
 
-async def _stale_branch_reason(client: InfrahubClient, branch_name: str) -> str | None:
+async def _stale_branch_reason(ctx: Context, branch_name: str) -> str | None:
     """Return why a cached branch can't be reused, or ``None`` if it is writable.
 
     A single ``branch.get()`` validates the branch against Infrahub:
@@ -381,7 +392,7 @@ async def _stale_branch_reason(client: InfrahubClient, branch_name: str) -> str 
     read-only — so existence alone is insufficient; the status must be checked.
     """
     try:
-        branch = await client.branch.get(branch_name=branch_name)
+        branch = await _get_branch(ctx, branch_name)
     except BranchNotFoundError:
         return "no longer exists on Infrahub"
     if branch.status in _UNWRITABLE_STATUSES:
@@ -416,7 +427,7 @@ async def resolve_session_branch(ctx: Context) -> str:
         current = state.get(key)
         stale_reason: str | None = None
         if current is not None:
-            stale_reason = await _stale_branch_reason(get_client(ctx), current)
+            stale_reason = await _stale_branch_reason(ctx, current)
             if stale_reason is not None:
                 state.discard(key)
         if current is None or stale_reason is not None:
@@ -444,7 +455,7 @@ async def _clear_if_session_branch_stale(ctx: Context) -> str | None:
         branch = state.get(key)
         if branch is None:
             return None
-        reason = await _stale_branch_reason(get_client(ctx), branch)
+        reason = await _stale_branch_reason(ctx, branch)
         if reason is None:
             return None
         state.discard(key)
@@ -483,6 +494,19 @@ async def recover_after_write_error(ctx: Context, exc: GraphQLError) -> None:
     )
 
 
+@asynccontextmanager
+async def explain_write_errors(
+    ctx: Context, next_step: str | None = None, *, node_not_found: str | None = None
+) -> AsyncGenerator[None]:
+    """Do what ``explain_errors`` does, for a write on the session branch: see ``recover_after_write_error``."""
+    try:
+        yield
+    except GraphQLError as exc:
+        await recover_after_write_error(ctx, exc)
+        async with explain_errors(ctx, next_step, node_not_found=node_not_found):
+            raise
+
+
 async def reset_or_switch_session_branch(ctx: Context, branch: str | None) -> dict[str, Any]:
     """Reset or switch the calling session's branch (backs the ``reset_session_branch`` tool).
 
@@ -511,22 +535,21 @@ async def reset_or_switch_session_branch(ctx: Context, branch: str | None) -> di
         except ValueError as exc:
             await raise_tool_error(ctx=ctx, error=str(exc))
 
-        client = get_client(ctx)
         created = False
         try:
-            existing = await client.branch.get(branch_name=branch)
+            existing = await _get_branch(ctx, branch)
         except BranchNotFoundError:
             if not branch_name_conforms(branch, app_ctx.config.branch_pattern):
                 await raise_tool_error(
                     ctx=ctx,
                     error=f"Branch {branch!r} does not exist and does not match the configured "
                     f"branch pattern {app_ctx.config.branch_pattern!r}.",
-                    remediation="Use a name that matches the pattern, or omit 'branch' to "
-                    "auto-create a session branch.",
+                    remediation="Read infrahub://branches for the names of the branches, use a name that matches the "
+                    "pattern, or omit 'branch' to auto-create a session branch.",
                 )
             await ctx.info(f"Creating branch {branch!r} (matches the configured pattern).")
             try:
-                await client.branch.create(branch_name=branch, sync_with_git=False, wait_until_completion=True)
+                await get_client(ctx).branch.create(branch_name=branch, sync_with_git=False, wait_until_completion=True)
             except GraphQLError as exc:
                 await raise_tool_error(
                     ctx=ctx,

@@ -52,19 +52,15 @@ from infrahub_mcp.session_branch import get_session_branch, resolve_session_bran
 from tests.unit.conftest import make_app_context, make_request_context
 
 _ADDRESS = "http://infrahub.test"
-_CONNECTION_ERRORS = [
+_OUTAGE_ERRORS = [
     ServerNotReachableError(address=_ADDRESS),
     ServerNotResponsiveError(url=f"{_ADDRESS}/graphql", timeout=60),
     httpx.ConnectError("connection refused"),
-]
-_UNUSABLE_ANSWERS = [
     JsonDecodeError(url=f"{_ADDRESS}/graphql", content="<html>502 Bad Gateway</html>"),
     KeyError("data"),
     RateLimitError(url=f"{_ADDRESS}/graphql", attempts=1),
-    httpx.ReadError("connection lost"),
     URLNotFoundError(url=f"{_ADDRESS}/graphql/main"),
 ]
-_OUTAGE_ERRORS = [*_CONNECTION_ERRORS, *_UNUSABLE_ANSWERS]
 
 
 def _status_error(status: int) -> httpx.HTTPStatusError:
@@ -702,7 +698,9 @@ class _SilentInfrahub:
 
 class TestWaitQuery:
     @pytest.mark.parametrize(
-        "error", [*_OUTAGE_ERRORS, _login_error(503), _status_error(503)], ids=lambda error: type(error).__name__
+        "error",
+        [*_OUTAGE_ERRORS, _login_error(503), _status_error(503)],
+        ids=lambda error: type(error).__name__,
     )
     async def test_outage_after_a_first_answer_does_not_end_the_wait(self, error: Exception) -> None:
         wait = _wait_in_request(make_app_context())
@@ -710,7 +708,9 @@ class TestWaitQuery:
 
         assert [await wait.query(client, "{ read }", {}) for _ in range(3)] == [{"read": 1}, None, {"read": 2}]
 
-    @pytest.mark.parametrize("error", [_login_error(401), _login_error(403), _status_error(401)], ids=repr)
+    @pytest.mark.parametrize(
+        "error", [_login_error(401), _login_error(403), _status_error(401), _status_error(301)], ids=repr
+    )
     async def test_refused_login_ends_the_wait(self, error: Exception) -> None:
         wait = _wait_in_request(make_app_context())
         client = _infrahub({"read": 1}, error)
@@ -740,8 +740,8 @@ class TestWaitQuery:
 
         assert infrahub.dropped
 
-    @pytest.mark.parametrize("error", _CONNECTION_ERRORS, ids=lambda error: type(error).__name__)
-    async def test_connection_error_is_raised_when_infrahub_has_never_answered(self, error: Exception) -> None:
+    @pytest.mark.parametrize("error", [*_OUTAGE_ERRORS, _login_error(503)], ids=lambda error: type(error).__name__)
+    async def test_error_is_raised_when_infrahub_has_never_answered(self, error: Exception) -> None:
         wait = _wait_in_request(make_app_context())
 
         with pytest.raises(type(error)) as raised:
@@ -749,26 +749,11 @@ class TestWaitQuery:
 
         assert raised.value is error
 
-    @pytest.mark.parametrize("error", _UNUSABLE_ANSWERS, ids=lambda error: type(error).__name__)
-    async def test_unusable_answer_gives_a_readable_error_when_infrahub_has_never_answered(
-        self, error: Exception
-    ) -> None:
-        """No other code turns these errors into a message that says what to do."""
-        wait = _wait_in_request(make_app_context())
-
-        with pytest.raises(ToolError) as raised:
-            await wait.query(_infrahub(error), "{ read }", {})
-
-        assert str(raised.value) == (
-            f"Infrahub gave no usable answer ({type(error).__name__}). "
-            "Check that INFRAHUB_ADDRESS is correct and that the instance is running."
-        )
-
     @pytest.mark.parametrize(
         ("outage", "raised"),
         [
             pytest.param(ServerNotReachableError(address=_ADDRESS), ServerNotReachableError, id="unreachable"),
-            pytest.param(KeyError("data"), ToolError, id="unusable-answer"),
+            pytest.param(KeyError("data"), KeyError, id="unusable-answer"),
             pytest.param(_graphql_error(503), GraphQLError, id="failure-of-infrahub"),
         ],
     )
@@ -864,23 +849,13 @@ class TestUntilStopping:
 
         assert await _wait_in_request(make_app_context()).until_stopping(default_branch()) == "main"
 
-    @pytest.mark.parametrize("error", _UNUSABLE_ANSWERS, ids=lambda error: type(error).__name__)
-    async def test_unusable_answer_gives_a_readable_error(self, error: Exception) -> None:
+    @pytest.mark.parametrize("error", _OUTAGE_ERRORS, ids=lambda error: type(error).__name__)
+    async def test_error_of_the_request_is_raised_as_it_is(self, error: Exception) -> None:
         async def fail() -> None:
             await asyncio.sleep(0)
             raise error
 
-        with pytest.raises(ToolError, match=rf"^Infrahub gave no usable answer \({type(error).__name__}\)\. Check"):
-            await _wait_in_request(make_app_context()).until_stopping(fail())
-
-    async def test_error_of_the_request_is_raised_as_it_is(self) -> None:
-        error = ServerNotReachableError(address=_ADDRESS)
-
-        async def fail() -> None:
-            await asyncio.sleep(0)
-            raise error
-
-        with pytest.raises(ServerNotReachableError) as raised:
+        with pytest.raises(type(error)) as raised:
             await _wait_in_request(make_app_context()).until_stopping(fail())
 
         assert raised.value is error

@@ -54,6 +54,7 @@ from infrahub_sdk.exceptions import AuthenticationError, BranchNotFoundError, Sc
 from infrahub_mcp.connection import resolve_client
 from infrahub_mcp.constants import PASSTHROUGH_AUTH_MODES
 from infrahub_mcp.context import AppContext, get_app_context
+from infrahub_mcp.infrahub_errors import is_auth_error
 
 if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
@@ -123,7 +124,7 @@ class CachedSchemaEntry:
     """
 
 
-# Status codes ``/api/schema/summary`` answers for a branch that no longer
+# Status codes ``/api/schema/summary`` and ``/schema.graphql`` answer for a branch that no longer
 # exists. Infrahub raises ``BranchNotFoundError`` (``HTTP_CODE = 400``) from
 # the endpoint's branch dependency, and the SDK maps 400 from ``/api/schema``
 # to ``BranchNotFoundError`` too. 404 is not included: Infrahub uses it for a
@@ -150,38 +151,15 @@ class _ProbeUnsupportedError(Exception):
     """Raised by ``_fetch_summary_hash`` when ``/summary`` answers 404: the endpoint is not available."""
 
 
-# Status codes that mean Infrahub rejected the *caller's* credential rather
-# than failing the request: 401 (missing or invalid token) and 403 (token
-# lacks the permission). The same pair ``InfrahubClient.execute_graphql``
-# maps to ``AuthenticationError``.
-_AUTH_STATUS_CODES: frozenset[int] = frozenset({httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN})
+def _raise_if_auth_error(exc: Exception, *, branch: str) -> None:
+    """Raise *exc* as ``AuthenticationError`` when Infrahub rejected the caller's credential.
 
-
-def _is_auth_error(exc: BaseException) -> bool:
-    """Return True when *exc* means Infrahub rejected the caller's credential (HTTP 401 or 403).
-
-    The SDK (``infrahub_sdk`` 1.22.2) reports this in two forms:
-
-    - ``httpx.HTTPStatusError``, from ``raise_for_status()``. ``client._get``
-      does not raise on status, so this module's own requests call it, as does
-      the SDK's ``/api/schema`` parser. ``login()`` raises it too when it
-      refuses ``basic-passthrough`` credentials.
-    - ``AuthenticationError``, from ``login(refresh=True)``.
-
-    In the passthrough modes the credential is the caller's, so neither form
-    counts as an upstream failure.
+    In the passthrough modes the credential is the caller's, so its rejection is no
+    upstream failure: the cache stays unchanged. The log line holds the status and URL,
+    never the credential.
     """
-    if isinstance(exc, AuthenticationError):
-        return True
-    return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in _AUTH_STATUS_CODES
-
-
-def _raise_auth_error(exc: Exception, *, branch: str) -> NoReturn:
-    """Raise *exc* to the caller as ``AuthenticationError`` and leave the cache unchanged.
-
-    ``InfrahubConnectionMiddleware`` then reports it as it reports a rejected
-    GraphQL query. The log line holds the status and URL, never the credential.
-    """
+    if not is_auth_error(exc):
+        return
     status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
     logger.warning("schema_cache_auth_error branch=%s status=%s exception=%r", branch, status, exc)
     if isinstance(exc, AuthenticationError):
@@ -376,9 +354,11 @@ async def _fetch_graphql_sdl(client: InfrahubClient, branch: str) -> str:
 
     Does not use ``client.schema.get_graphql_schema``: it does not URL-encode the
     branch, and it turns every non-200 answer into a ``ValueError``, which hides
-    a 401 or 403 from :func:`_is_auth_error`.
+    a 401 or 403 from :func:`is_auth_error`.
     """
     response = await _branch_get(client, "/schema.graphql", branch)
+    if response.status_code in _BRANCH_GONE_STATUS_CODES:
+        raise BranchNotFoundError(identifier=branch)
     response.raise_for_status()
     return response.text
 
@@ -501,8 +481,7 @@ def _note_transient_failure(
     on the current entry and logged as *event*, and the updated entry is
     returned so the caller can serve it stale.
     """
-    if _is_auth_error(exc):
-        _raise_auth_error(exc, branch=entry.branch)
+    _raise_if_auth_error(exc, branch=entry.branch)
     entry = _entry_after_await(app_ctx, entry)
     new_entry = _note_failure(app_ctx=app_ctx, entry=entry, metrics=metrics, now=_now())
     logger.warning(
@@ -537,8 +516,7 @@ async def _cold_fetch_under_lock(
     except BranchNotFoundError:
         raise
     except Exception as exc:
-        if _is_auth_error(exc):
-            _raise_auth_error(exc, branch=branch)
+        _raise_if_auth_error(exc, branch=branch)
         failed_at = _now()
         _sweep_cold_failures(app_ctx, now=failed_at)
         app_ctx.schema_cache_cold_failures[branch] = failed_at
@@ -928,8 +906,7 @@ async def _validate_caller_outside_lock(
         # single-flight /api/schema fetch made with this caller's credential.
         return None
     except Exception as exc:  # noqa: BLE001
-        if _is_auth_error(exc):
-            _raise_auth_error(exc, branch=resolved_branch)
+        _raise_if_auth_error(exc, branch=resolved_branch)
         _fail_unvalidated_probe(app_ctx, resolved_branch, exc, metrics)
 
     entry = app_ctx.schema_cache.get(resolved_branch)
@@ -1173,8 +1150,7 @@ async def _fill_graphql_sdl(*, app_ctx: AppContext, client: InfrahubClient, bran
         try:
             sdl = await _fetch_graphql_sdl(client, branch)
         except Exception as exc:
-            if _is_auth_error(exc):
-                _raise_auth_error(exc, branch=branch)
+            _raise_if_auth_error(exc, branch=branch)
             current = _same_snapshot(app_ctx, branch, entry)
             if current is not None:
                 _store_entry(app_ctx, replace(current, graphql_sdl_last_failure_monotonic=_now()))
@@ -1223,8 +1199,7 @@ async def get_cached_graphql_sdl(
         try:
             return await _fetch_graphql_sdl(client, sdk_branch)
         except Exception as exc:
-            if _is_auth_error(exc):
-                _raise_auth_error(exc, branch=sdk_branch)
+            _raise_if_auth_error(exc, branch=sdk_branch)
             raise
 
     entry = await _ensure_entry(ctx=ctx, client=client, branch=branch, force_revalidate=False)

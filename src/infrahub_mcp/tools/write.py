@@ -5,15 +5,16 @@ from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
 from infrahub_sdk.client import InfrahubClient
-from infrahub_sdk.exceptions import GraphQLError, NodeNotFoundError
+from infrahub_sdk.exceptions import GraphQLError
 from infrahub_sdk.node import InfrahubNode
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.connection import get_client
-from infrahub_mcp.errors import check_graphql_document, raise_tool_error, resolve_kind_schema
+from infrahub_mcp.errors import check_graphql_document, explain_errors, raise_tool_error, resolve_kind_schema
 from infrahub_mcp.node_data import InvalidFieldError, NodeData, read_node_data
 from infrahub_mcp.session_branch import (
+    explain_write_errors,
     get_default_branch,
     get_session_branch,
     recover_after_write_error,
@@ -53,12 +54,12 @@ async def _update_node(node: InfrahubNode, fields: NodeData, saved: list[str]) -
 async def _find_node(
     ctx: Context, client: InfrahubClient, kind: str, identifier: dict[str, Any], branch: str
 ) -> InfrahubNode:
-    try:
+    async with explain_errors(
+        ctx,
+        "Check that you can read this node on the session branch.",
+        node_not_found="Verify the id/hfid, or omit both to create the node.",
+    ):
         return await client.get(kind=kind, branch=branch, **identifier)
-    except NodeNotFoundError as exc:
-        await raise_tool_error(ctx, exc, "Verify the id/hfid, or omit both to create the node.")
-    except GraphQLError as exc:
-        await raise_tool_error(ctx, exc, "Check that you can read this node on the session branch.")
 
 
 async def _refuse_to_create(ctx: Context, fields: NodeData, kind: str, names_hint: str) -> None:
@@ -229,28 +230,20 @@ async def node_delete(
 
     schema = await resolve_kind_schema(ctx, client, kind, session_branch)
 
-    try:
-        get_kwargs: dict[str, Any] = {"kind": schema.kind, "branch": session_branch}
-        if id is not None:
-            get_kwargs["id"] = id
-        else:
-            get_kwargs["hfid"] = hfid
+    get_kwargs: dict[str, Any] = {"kind": schema.kind, "branch": session_branch}
+    if id is not None:
+        get_kwargs["id"] = id
+    else:
+        get_kwargs["hfid"] = hfid
 
-        await ctx.info(f"Deleting {kind} node on branch {session_branch}")
+    await ctx.info(f"Deleting {kind} node on branch {session_branch}")
+    async with explain_write_errors(
+        ctx,
+        f"Verify the node exists and has no relationships blocking deletion; check infrahub://schema/{kind}.",
+        node_not_found="Verify the id/hfid is correct.",
+    ):
         node = await client.get(**get_kwargs)
         await node.delete()
-
-    except NodeNotFoundError as exc:
-        await raise_tool_error(ctx=ctx, error=exc, remediation="Verify the id/hfid is correct.")
-    except GraphQLError as exc:
-        await recover_after_write_error(ctx, exc)
-        await raise_tool_error(
-            ctx=ctx,
-            error=exc,
-            remediation=(
-                f"Verify the node exists and has no relationships blocking deletion; check infrahub://schema/{kind}."
-            ),
-        )
 
     return {"deleted_id": id or hfid, "branch": session_branch}
 
@@ -310,7 +303,9 @@ async def propose_changes(
 
     await ctx.info(f"Creating proposed change from branch {session_branch} to {destination_branch}")
 
-    try:
+    async with explain_errors(
+        ctx, "Verify the destination branch exists and your session branch has changes to propose."
+    ):
         node = await client.create(
             kind="CoreProposedChange",
             name={"value": title},
@@ -319,12 +314,6 @@ async def propose_changes(
             description={"value": description or ""},
         )
         await node.save()
-    except GraphQLError as exc:
-        await raise_tool_error(
-            ctx=ctx,
-            error=exc,
-            remediation="Verify the destination branch exists and your session branch has changes to propose.",
-        )
 
     return {
         "id": node.id,
@@ -371,21 +360,12 @@ async def mutate_graphql(
     client = get_client(ctx)
     branch = await resolve_session_branch(ctx)
 
-    try:
-        data = await client.execute_graphql(query=query, branch_name=branch)
-    except GraphQLError as exc:
-        await recover_after_write_error(ctx, exc)
-        await raise_tool_error(
-            ctx,
-            exc,
-            remediation=(
-                "Call get_schema() to list valid kinds, or "
-                "get_schema(kind='...') to see attributes and filters. "
-                "Read infrahub://graphql-schema for the full GraphQL SDL."
-            ),
-        )
-
-    return data
+    async with explain_write_errors(
+        ctx,
+        "Call get_schema() to list valid kinds, or get_schema(kind='...') to see attributes and filters. "
+        "Read infrahub://graphql-schema for the full GraphQL SDL.",
+    ):
+        return await client.execute_graphql(query=query, branch_name=branch)
 
 
 @mcp.tool(

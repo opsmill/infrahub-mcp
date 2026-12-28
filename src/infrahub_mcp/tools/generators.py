@@ -3,26 +3,19 @@
 from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
-from httpx import TransportError
 from infrahub_sdk.client import InfrahubClient
-from infrahub_sdk.exceptions import (
-    GraphQLError,
-    JsonDecodeError,
-    ServerNotReachableError,
-    ServerNotResponsiveError,
-    URLNotFoundError,
-)
 from infrahub_sdk.utils import is_valid_uuid
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.connection import get_client
-from infrahub_mcp.errors import raise_tool_error
+from infrahub_mcp.errors import explain_errors, raise_tool_error
+from infrahub_mcp.infrahub_errors import ANSWER_LOST_ERRORS
 from infrahub_mcp.infrahub_tasks import edges
 from infrahub_mcp.session_branch import (
+    explain_write_errors,
     get_default_branch,
     get_session_branch,
-    recover_after_write_error,
     resolve_session_branch,
 )
 
@@ -90,16 +83,6 @@ _FIND_RUN_QUERY = (
 )
 
 _MAX_PAGE = 200
-
-# After one of these, Infrahub may have received the mutation and started the generator.
-_ANSWER_LOST_ERRORS = (
-    JsonDecodeError,
-    KeyError,
-    ServerNotReachableError,
-    ServerNotResponsiveError,
-    TransportError,
-    TypeError,
-)
 
 
 def _selector(generator: str) -> dict[str, Any]:
@@ -192,14 +175,8 @@ async def get_generators(
     variables: dict[str, Any] = {"limit": limit, "offset": offset}
     if generator is not None:
         variables |= _selector(generator)
-    try:
+    async with explain_errors(ctx, "Check that your account can read the generators on this branch."):
         data = await client.execute_graphql(query=query, variables=variables, branch_name=branch)
-    except URLNotFoundError:
-        await raise_tool_error(
-            ctx, f"The branch {branch!r} does not exist.", "Read infrahub://branches, and pass another `branch`."
-        )
-    except GraphQLError as exc:
-        await raise_tool_error(ctx, exc, "Check that your account can read the generators on this branch.")
 
     if generator is None:
         found = [_describe(definition) for definition in edges(data, "CoreGeneratorDefinition")]
@@ -306,10 +283,8 @@ async def run_generator(
     branch = await resolve_session_branch(ctx)
     node_ids = list(dict.fromkeys(target_node_ids)) if target_node_ids is not None else None
 
-    try:
+    async with explain_errors(ctx, _FIND_HINT):
         definition = await _find_definition(ctx, client, generator, node_ids, branch)
-    except GraphQLError as exc:
-        await raise_tool_error(ctx, exc, _FIND_HINT)
     target_count = await _count_targets(ctx, definition, node_ids)
 
     name = definition["name"]["value"]
@@ -317,23 +292,21 @@ async def run_generator(
     variables: dict[str, Any] = {"id": definition["id"]}
     if node_ids is not None:
         variables["nodes"] = node_ids
-    try:
-        data = await client.execute_graphql(query=_RUN_MUTATION, variables=variables, branch_name=branch)
-        task_id = data["CoreGeneratorDefinitionRun"]["task"]["id"]
-    except GraphQLError as exc:
-        await recover_after_write_error(ctx, exc)
-        await raise_tool_error(ctx, exc, "Check that your account can run generators on this branch.")
-    except _ANSWER_LOST_ERRORS as exc:
-        await raise_tool_error(
-            ctx,
-            f"Infrahub did not return the ID of the task, so the generator {name!r} may have started "
-            f"({type(exc).__name__}).",
-            "Do not run it again yet: its task may still wait for a worker. The query below returns the tasks of this "
-            "generator that have started, and those of every generator that have not: compare the generator ID and the "
-            "branch in their `parameters`. When no task matches, send the query again after one minute, and run the "
-            "generator again only if there is still none. "
-            f"Send it with query_graphql: {_FIND_RUN_QUERY.format(generator_id=definition['id'])}",
-        )
+    async with explain_write_errors(ctx, "Check that your account can run generators on this branch."):
+        try:
+            data = await client.execute_graphql(query=_RUN_MUTATION, variables=variables, branch_name=branch)
+            task_id = data["CoreGeneratorDefinitionRun"]["task"]["id"]
+        except (*ANSWER_LOST_ERRORS, TypeError) as exc:
+            await raise_tool_error(
+                ctx,
+                f"Infrahub did not return the ID of the task, so the generator {name!r} may have started "
+                f"({type(exc).__name__}).",
+                "Do not run it again yet: its task may still wait for a worker. The query below returns the tasks of "
+                "this generator that have started, and those of every generator that have not: compare the generator "
+                "ID and the branch in their `parameters`. When no task matches, send the query again after one "
+                "minute, and run the generator again only if there is still none. "
+                f"Send it with query_graphql: {_FIND_RUN_QUERY.format(generator_id=definition['id'])}",
+            )
 
     return {
         "task_id": task_id,

@@ -83,11 +83,26 @@ resources and middleware share:
   `INFRAHUB_API_TOKEN`, `INFRAHUB_USERNAME` and `INFRAHUB_PASSWORD` from the
   environment (`env_get()`, `infrahub_address()`). It also checks them at
   startup and returns the Infrahub client for a request (`get_client()`).
-  `resolve_client()` lets a schema read reuse that request's client, and
-  `connection_error_message()` returns the text for each connection error.
-- `errors.py`: the error texts that clients receive. `raise_tool_error()`
-  builds tool errors with an optional remediation hint, `kind_not_found()` and
-  `resolve_kind_schema()` handle an unknown schema kind, and
+  `resolve_client()` lets a schema read reuse that request's client.
+- `infrahub_errors.py`: what each error of `infrahub-sdk` and `httpx` means.
+  `infrahub_error_message()` returns the text of every error that has the same
+  cause and the same next step in all tools: Infrahub does not answer, refuses
+  the credentials or limits the number of requests, or the branch does not
+  exist. `InfrahubConnectionMiddleware` replaces these errors with this text for
+  a request, and `infrahub_client()` in `mcp_tasks.py` does it for an MCP task.
+  A tool catches one of them only when its text must say more: `run_generator`
+  says that the generator may have started, and `get_branch_diff` says how to
+  read the diff later. The module also says after which errors a wait continues
+  (`is_outage()`), it is not known whether a mutation ran
+  (`ANSWER_LOST_ERRORS`), and Infrahub did not confirm the credentials
+  (`is_auth_error()`).
+- `errors.py`: the errors that need a next step from the tool.
+  `explain_errors()` wraps the requests of a tool, and turns the GraphQL error
+  that Infrahub returns into a tool error with a remediation hint. For a write
+  on the session branch, `explain_write_errors()` in `session_branch.py` also
+  clears a session branch that was merged, so that the next write creates a new
+  one. `raise_tool_error()` raises the errors that the tool finds itself,
+  `kind_not_found()` and `resolve_kind_schema()` handle an unknown schema kind, and
   `check_graphql_document()` applies the GraphQL document policy of
   `query_graphql` and `mutate_graphql`.
 - `schema.py`: `build_filter_list()` and `get_filter_list()` compute the filter

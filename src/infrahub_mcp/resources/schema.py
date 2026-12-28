@@ -5,7 +5,7 @@ import json
 import toon
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ResourceError
-from infrahub_sdk.exceptions import BranchNotFoundError, SchemaNotFoundError
+from infrahub_sdk.exceptions import SchemaNotFoundError
 
 from infrahub_mcp.connection import get_client, get_config
 from infrahub_mcp.errors import format_error, kind_not_found
@@ -27,13 +27,7 @@ mcp: FastMCP = FastMCP(name="Infrahub Schema Resources")
 )
 async def schema_catalog(ctx: Context) -> str:
     """Return the complete non-internal schema kind catalog."""
-    try:
-        result = await get_schema_catalog(ctx)
-    except BranchNotFoundError as exc:
-        msg = f"Branch not found: {exc}"
-        raise ResourceError(msg) from exc
-
-    return json.dumps(result, separators=(",", ":"))
+    return json.dumps(await get_schema_catalog(ctx), separators=(",", ":"))
 
 
 @mcp.resource(
@@ -77,10 +71,4 @@ async def schema_kind_detail(kind: str, ctx: Context) -> str:
 )
 async def graphql_schema(ctx: Context) -> str:
     """Return the raw GraphQL SDL from Infrahub (cached)."""
-    try:
-        sdl = await get_cached_graphql_sdl(ctx)
-    except BranchNotFoundError as exc:
-        msg = f"Branch not found: {exc}"
-        raise ResourceError(msg) from exc
-
-    return sdl
+    return await get_cached_graphql_sdl(ctx)

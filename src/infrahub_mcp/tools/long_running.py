@@ -9,14 +9,13 @@ from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
 from infrahub_sdk.client import InfrahubClient
-from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError
 from infrahub_sdk.utils import is_valid_uuid
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.branch_diff import DiffNotReadError, read_page, update_diff
 from infrahub_mcp.connection import get_config
-from infrahub_mcp.errors import raise_tool_error
+from infrahub_mcp.errors import explain_errors, raise_tool_error
 from infrahub_mcp.infrahub_tasks import FAILED_STATES, follow_task, read_outcomes
 from infrahub_mcp.mcp_tasks import RUNS_AS_TASK, Wait, infrahub_client
 from infrahub_mcp.proposed_change_checks import (
@@ -66,7 +65,7 @@ async def wait_for_task(
         await raise_tool_error(
             ctx, f"{task_id!r} is not an Infrahub task ID.", "Pass the `task_id` that Infrahub returned, a UUID."
         )
-    async with infrahub_client(ctx) as client:
+    async with infrahub_client(ctx) as client, explain_errors(ctx, "Check that your account can read this task."):
         wait = Wait(ctx)
         task = await follow_task(wait, client, task_id)
         if task is None:
@@ -195,7 +194,10 @@ async def wait_for_proposed_change_checks(
             f"{proposed_change_id!r} is not the ID of a proposed change.",
             "Pass the `id` that propose_changes returned, or find it with get_nodes(kind='CoreProposedChange').",
         )
-    async with infrahub_client(ctx) as client:
+    async with (
+        infrahub_client(ctx) as client,
+        explain_errors(ctx, "Check that your account can read this proposed change."),
+    ):
         wait = Wait(ctx)
         try:
             if previous_run_id is not None and not is_valid_uuid(previous_run_id):
@@ -304,7 +306,10 @@ async def get_branch_diff(
         for a relationship with more than 50 changed peers, the number of peers that are not
         listed) and ``next_offset`` (null on the last page).
     """
-    async with infrahub_client(ctx) as client:
+    async with (
+        infrahub_client(ctx) as client,
+        explain_errors(ctx, "Check that the branch still exists and that you can read it."),
+    ):
         wait = Wait(ctx)
         branch = branch or get_session_branch(ctx)
         if branch is None:
@@ -345,10 +350,6 @@ async def get_branch_diff(
                     "Call get_branch_diff again with refresh=false and the same offset."
                 ),
             }
-        except BranchNotFoundError as exc:
-            await raise_tool_error(ctx, exc, "Read infrahub://branches for the names of the branches.")
-        except GraphQLError as exc:
-            await raise_tool_error(ctx, exc, "Check that the branch still exists and that you can read it.")
 
     if page is None:
         return {

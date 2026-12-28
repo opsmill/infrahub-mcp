@@ -3,25 +3,27 @@
 This module turns failures into the error texts clients receive:
 
 - ``format_error`` and ``raise_tool_error`` build tool errors with an optional remediation hint.
+- ``explain_errors`` turns an error that Infrahub returns into a tool error.
 - ``kind_not_found`` and ``resolve_kind_schema`` handle an unknown schema kind the same way everywhere.
 - ``check_graphql_document`` holds the GraphQL document policy of ``query_graphql`` and ``mutate_graphql``.
 """
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 from fastmcp.exceptions import ToolError
 from graphql import OperationType
 from graphql import parse as gql_parse
 from graphql.error import GraphQLSyntaxError
-from infrahub_sdk.exceptions import SchemaNotFoundError
+from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError, NodeNotFoundError, SchemaNotFoundError
 
 from infrahub_mcp.schema import get_valid_kinds_summary
 from infrahub_mcp.schema_cache import get_cached_kind
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import AsyncGenerator, Iterator
 
     from fastmcp import Context
     from infrahub_sdk.client import InfrahubClient
@@ -66,6 +68,28 @@ async def raise_tool_error(ctx: Context, error: str | Exception, remediation: st
     msg = str(error) if isinstance(error, Exception) else error
     await ctx.error(message=msg)
     raise ToolError(format_error(msg, remediation))
+
+
+@asynccontextmanager
+async def explain_errors(
+    ctx: Context, next_step: str | None = None, *, node_not_found: str | None = None
+) -> AsyncGenerator[None]:
+    """Raise an error that Infrahub returns as a tool error that says what the agent can do next.
+
+    ``node_not_found`` replaces ``next_step`` when the node does not exist. An error that has
+    the same message in every tool passes unchanged: see ``infrahub_errors``.
+
+    Raises:
+        BranchNotFoundError: When the branch does not exist.
+    """
+    try:
+        yield
+    except BranchNotFoundError:
+        raise
+    except NodeNotFoundError as exc:
+        await raise_tool_error(ctx, exc, node_not_found or next_step)
+    except GraphQLError as exc:
+        await raise_tool_error(ctx, exc, next_step)
 
 
 async def kind_not_found(

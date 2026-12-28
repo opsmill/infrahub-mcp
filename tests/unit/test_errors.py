@@ -5,11 +5,18 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastmcp.exceptions import ResourceError, ToolError
-from infrahub_sdk.exceptions import SchemaNotFoundError
+from infrahub_sdk.exceptions import (
+    BranchNotFoundError,
+    GraphQLError,
+    NodeNotFoundError,
+    SchemaNotFoundError,
+    ServerNotReachableError,
+)
 
 from infrahub_mcp.errors import (
     DEFAULT_KIND_NEXT_STEP,
     check_graphql_document,
+    explain_errors,
     format_error,
     kind_not_found,
     raise_tool_error,
@@ -68,6 +75,53 @@ async def test_raise_tool_error_logs_error_text_only() -> None:
         await raise_tool_error(ctx, RuntimeError("Boom."), remediation="Retry later.")
     assert str(exc_info.value) == "Boom.\n\nRemediation: Retry later."
     ctx.error.assert_awaited_once_with(message="Boom.")
+
+
+async def test_explain_errors_adds_the_next_step_to_an_error_of_infrahub() -> None:
+    ctx = _fake_ctx()
+    refused = GraphQLError(errors=[], message="Permission denied")
+
+    with pytest.raises(ToolError) as raised:
+        async with explain_errors(ctx, "Check your account."):
+            raise refused
+
+    assert str(raised.value) == "Permission denied\n\nRemediation: Check your account."
+    ctx.error.assert_awaited_once_with(message="Permission denied")
+
+
+@pytest.mark.parametrize(
+    ("node_not_found", "expected"),
+    [("Check the ID.", "Remediation: Check the ID."), (None, "Remediation: Check your account.")],
+)
+async def test_explain_errors_can_have_another_next_step_for_an_unknown_node(
+    node_not_found: str | None, expected: str
+) -> None:
+    with pytest.raises(ToolError) as raised:
+        async with explain_errors(_fake_ctx(), "Check your account.", node_not_found=node_not_found):
+            raise NodeNotFoundError(identifier="gone")
+
+    assert str(raised.value).endswith(expected)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        BranchNotFoundError(identifier="gone"),
+        ServerNotReachableError(address="http://infrahub.test"),
+        ToolError("Pass the ID of the generator."),
+        KeyError("data"),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+async def test_explain_errors_does_not_change_the_other_errors(error: Exception) -> None:
+    ctx = _fake_ctx()
+
+    with pytest.raises(type(error)) as raised:
+        async with explain_errors(ctx, "Check your account."):
+            raise error
+
+    assert raised.value is error
+    ctx.error.assert_not_awaited()
 
 
 async def test_kind_not_found_lists_sorted_valid_kinds() -> None:
