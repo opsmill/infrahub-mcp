@@ -4,6 +4,7 @@
 **Date:** 2026-04-21
 **Author:** @bkohler
 **Updated:** 2026-11-09 — layer order, class names and activation brought in line with `configure_middleware()` in `src/infrahub_mcp/middleware.py`
+**Updated:** 2026-12-28 — `RateLimitingMiddleware` moved outside `SafeRetryMiddleware`
 
 ## Context
 
@@ -20,8 +21,8 @@ Compose a 17-layer middleware stack once at startup via a single `configure_midd
 3. `OTelTracingMiddleware` — OpenTelemetry spans
 4. `ToolResultErrorHandlingMiddleware` — exception translation
 5. `InfrahubConnectionMiddleware` — SDK error handling
-6. `SafeRetryMiddleware` — transient failure retry, skipping non-idempotent tool calls
-7. `RateLimitingMiddleware` — token-bucket throttling
+6. `RateLimitingMiddleware` — token-bucket throttling
+7. `SafeRetryMiddleware` — transient failure retry, skipping non-idempotent tool calls
 8. `StructuredLoggingMiddleware` — JSON logs
 9. `DetailedTimingMiddleware` — timing breakdown
 10. `AuthMiddleware` — OIDC scope enforcement
@@ -41,6 +42,7 @@ Eight layers are always registered: request ID, metrics, error handling, Infrahu
 
 - Observability wraps everything — request ID, metrics, and tracing capture the full lifecycle including errors and retries
 - Error handling sits before retry, catching non-retryable failures early
+- Rate limiting sits before retry, so a client request takes one token whatever the number of attempts. In the opposite order, the retries of one request use the tokens of the other clients, and the client receives a rate limit error instead of the error of Infrahub
 - Single composition point makes the ordering explicit and debuggable
 - Adding a new middleware means one insertion in `configure_middleware()`, nothing else
 
