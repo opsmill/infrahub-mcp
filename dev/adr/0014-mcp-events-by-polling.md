@@ -122,8 +122,15 @@ Infrahub 1.12.7, the only version that was tested. These facts limit the design:
   most the poll interval: with the default interval, less than 40 seconds after the
   change.
 - An event that Infrahub stores more than 2 minutes late is missed, and the server
-  cannot report it. This can happen when the task manager of Infrahub was stopped
-  for longer than about one minute while nodes were changed.
+  cannot report it. There are two possible causes:
+  - The task manager of Infrahub was stopped for longer than about one minute while
+    nodes were changed.
+  - A very large merge. Infrahub stored about 100 events per second, and the events
+    of a merge of 3,000 nodes up to 24 seconds late. If the delay grows in proportion
+    to the number of nodes, it reaches 2 minutes with about 15,000 nodes. This is a
+    calculation, and was not tested. The server reports `truncated` to a subscription
+    that matches more than 1,000 events of such a merge, so the loss without a notice
+    concerns a subscription that matches few of them.
 - When the clock of the MCP server is ahead of the clock of Infrahub, a
   subscription can miss the changes made directly after its start, for as long as
   the difference. The 2 minutes that are read again become shorter by the same
@@ -155,7 +162,8 @@ Infrahub 1.12.7, the only version that was tested. These facts limit the design:
   the merge changed there, so an agent that subscribes to both branches receives
   the changes twice. After a rebase, it sends one event on the rebased branch for
   each node that is different from the default branch, also when it already sent an
-  event for these changes.
+  event for these changes. In a test, the second rebase of a branch also sent
+  `infrahub.node.deleted` for a node that was created and deleted on this branch.
 - In `none` and `oidc`, the shared account of the server reads the events, so
   every user can subscribe to the same ones.
 - An event can contain text that other people wrote: the name of a branch or of

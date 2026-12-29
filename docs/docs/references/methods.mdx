@@ -637,7 +637,7 @@ A change of a node with several hundred peers may not match either, because Infr
 Infrahub also sends events for a node when a branch is merged or rebased:
 
 - After a merge, it sends one event on the default branch for each node that the merge created, updated or deleted there.
-- After a rebase, it sends one event on the rebased branch for each node that is different from the default branch, also when it reported these changes before. It does not report the changes that come from the default branch, except for the nodes of a kind whose schema was changed on the rebased branch.
+- After a rebase, it sends one event on the rebased branch for each node that is different from the default branch, also when it reported these changes before. A later rebase can also send `infrahub.node.deleted` for a node that was created and deleted on this branch. Infrahub does not report the changes that come from the default branch, except for the nodes of a kind whose schema was changed on the rebased branch.
 
 When the branch of a subscription is deleted, no more events arrive, and the client receives no error.
 

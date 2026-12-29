@@ -160,7 +160,7 @@ An event can contain text that other people wrote, such as the name of an accoun
 ## Limits of MCP events
 
 - **An event arrives with a delay.** With the default settings, it usually arrives less than 40 seconds after the change. The events of a large merge can take longer: Infrahub 1.12.7 needed up to 24 seconds to store those of a merge of 3,000 nodes. An administrator can change the [time between two polls](../references/configuration.mdx#mcp-events).
-- **An event can be missed without a notice**, when Infrahub stores it more than 2 minutes after the change. This can happen when the task manager of Infrahub was stopped for longer than about one minute while nodes were changed. When your agent must process every change, ask it to read the nodes again from time to time.
+- **An event can be missed without a notice**, when Infrahub stores it more than 2 minutes after the change. This can happen when the task manager of Infrahub was stopped for longer than about one minute while nodes were changed. It could also happen after a merge of a very large number of nodes. When your agent must process every change, ask it to read the nodes again from time to time.
 - **The agent receives one event for each node.** When a colleague merges a branch with 200 new devices, an agent that subscribes to new devices receives 200 events. To react once, ask the agent to subscribe to `infrahub.branch.merged` or `infrahub.proposed_change.merged`, and to read the devices then.
 - **The agent also receives the events of its own changes**, for example when the proposed change with its new devices is merged.
 - **The subscription ends when the client ends**, because the client keeps it, and not the MCP server. A restart of the MCP server does not end it.

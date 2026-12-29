@@ -68,7 +68,7 @@ The server keeps no subscription, because the client sends its position with eac
 
 A subscription can miss an event without a notice in two cases:
 
-- **Infrahub stores the event more than 2 minutes after the change.** Each poll reads the last 2 minutes again to find the events that were stored late, and nothing before them. This can happen when the task manager of Infrahub was stopped for longer than about one minute while nodes were changed.
+- **Infrahub stores the event more than 2 minutes after the change.** Each poll reads the last 2 minutes again to find the events that were stored late, and nothing before them. This can happen when the task manager of Infrahub was stopped for longer than about one minute while nodes were changed. It could also happen after a merge of a very large number of nodes.
 - **The clock of the MCP server is ahead of the clock of Infrahub.** The subscription can then miss the changes that are made directly after its start, for as long as the difference. The 2 minutes that each poll reads again also become shorter by the same difference: when the clock is 30 seconds ahead, the subscription can miss an event that Infrahub stores more than 90 seconds after the change. Synchronize both clocks, for example with NTP.
 
 ## Rate limiting
