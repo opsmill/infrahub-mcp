@@ -607,7 +607,7 @@ A client that supports [MCP events](https://modelcontextprotocol.io/extensions/e
 - **Age**: a client can send `maxAgeMs`, to skip the events that are older. A client that sends it with each poll needs a value longer than its poll interval plus the time that Infrahub needs to store an event.
 - **Names**: an event type has the same name as [the event in Infrahub](https://docs.infrahub.app/reference/infrahub-events/overview).
 - **Values**: a payload never contains the value of an attribute. To read a node, call `query_graphql` on the branch of the event with the filter `ids: ["<node_id>"]` on its kind. `get_nodes` has no filter for the ID of a node.
-- **Missing events**: the server reports `truncated` when events may be missing, for example because Infrahub has already deleted them, which it does after 7 days by default. In that case, read the nodes again. An event that Infrahub stores more than 2 minutes after the change is missed without `truncated`.
+- **Missing events**: the server reports `truncated` when events may be missing, for example when Infrahub has already deleted them, which it does after 7 days by default, or when more than 1,000 events match the subscription within 2 minutes, as can happen after a large merge. In that case, read the nodes again. An event that Infrahub stores more than 2 minutes after the change is missed without `truncated`.
 
 Requires Infrahub 1.4.0 or later. The event types are available in read-only mode too.
 

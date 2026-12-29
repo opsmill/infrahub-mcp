@@ -60,7 +60,7 @@ A client that supports [MCP events](https://modelcontextprotocol.io/extensions/e
 | --- | --- | --- |
 | `INFRAHUB_MCP_EVENT_POLL_INTERVAL` | Time in seconds that the client waits between two polls of a subscription (5–3600) | `30` |
 
-Your agent receives an event at the first poll after Infrahub stored it. In tests with Infrahub 1.12.7, this took up to about 6 seconds for a single change, and up to 24 seconds for a merge of 3,000 nodes. With the default value, an event therefore usually arrives less than 40 seconds after the change. Decrease the value when your agent must react faster. Increase it when many agents subscribe: almost every poll sends a query to Infrahub, and every poll counts for the [rate limit](#rate-limiting).
+Your agent usually receives an event at the first poll after Infrahub stored it. In tests with Infrahub 1.12.7, this took up to about 6 seconds for a single change, and up to 24 seconds for a merge of 3,000 nodes. With the default value, an event therefore usually arrives less than 40 seconds after the change. Decrease the value when your agent must react faster. Increase it when many agents subscribe: every poll sends at least one query to Infrahub, and counts for the [rate limit](#rate-limiting).
 
 The value also decides how long a subscription continues while Infrahub is unavailable: this time plus 5 minutes, counted from the time until which its events were read. After that, the poll returns an error, and the client can subscribe again from where it stopped.
 
@@ -69,13 +69,13 @@ The server keeps no subscription, because the client sends its position with eac
 A subscription can miss an event without a notice in two cases:
 
 - **Infrahub stores the event more than 2 minutes after the change.** Each poll reads the last 2 minutes again to find the events that were stored late, and nothing before them. This can happen when the task manager of Infrahub was stopped for longer than about one minute while nodes were changed.
-- **The clock of the MCP server is ahead of the clock of Infrahub.** The subscription can then miss the changes that are made directly after its start, for as long as the difference. When the difference is more than 2 minutes, it can miss later changes too. Synchronize both clocks, for example with NTP.
+- **The clock of the MCP server is ahead of the clock of Infrahub.** The subscription can then miss the changes that are made directly after its start, for as long as the difference. The 2 minutes that each poll reads again also become shorter by the same difference: when the clock is 30 seconds ahead, the subscription can miss an event that Infrahub stores more than 90 seconds after the change. Synchronize both clocks, for example with NTP.
 
 ## Rate limiting
 
 Token bucket rate limiter that protects the server from abuse. Disabled by default. The limit applies to all callers together. Requests that read or cancel an [MCP task](#mcp-tasks) are not counted.
 
-Each poll of a subscription to [MCP events](#mcp-events) (`events/poll`) counts as one request. For example, 60 subscriptions with the default interval of 30 seconds send 2 requests per second. Set a limit that leaves room for the tool calls of your agents too.
+Each poll of a subscription to [MCP events](#mcp-events) (`events/poll`) counts as one request. For example, 60 subscriptions with the default interval of 30 seconds send 2 requests per second. Set a limit that leaves room for the tool calls of your agents too. A large merge or import increases the number of polls and of queries to Infrahub for some minutes, because one poll reads at most about 500 events, so leave room for these polls too.
 
 | Variable | Description | Default |
 | --- | --- | --- |

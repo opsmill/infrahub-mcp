@@ -66,7 +66,7 @@ Infrahub 1.12.7, the only version that was tested. These facts limit the design:
   checks the permissions. The query does not ask for the values, so they do not
   reach the MCP server either.
 - **A poll returns every event that Infrahub has stored until now.** An event
-  therefore arrives at the first poll after Infrahub stored it.
+  therefore usually arrives at the first poll after Infrahub stored it.
 - **A poll also reads the last 2 minutes again**, and skips the events that the
   client already has. A later poll therefore returns an event that Infrahub stored
   up to 2 minutes late. 2 minutes are about five times the delay of the merge of
@@ -118,24 +118,31 @@ Infrahub 1.12.7, the only version that was tested. These facts limit the design:
   [client matrix](https://modelcontextprotocol.io/extensions/client-matrix) of
   2026-12-29, these host applications are ChatGPT, OpenClaw and Hermes Agent
   (webhook), and OpenCode and Docker Agent (push).
-- An event arrives after the time that Infrahub needs to store it plus at most the
-  poll interval: with the default interval, usually less than 40 seconds after the
+- An event usually arrives after the time that Infrahub needs to store it plus at
+  most the poll interval: with the default interval, less than 40 seconds after the
   change.
 - An event that Infrahub stores more than 2 minutes late is missed, and the server
   cannot report it. This can happen when the task manager of Infrahub was stopped
   for longer than about one minute while nodes were changed.
 - When the clock of the MCP server is ahead of the clock of Infrahub, a
   subscription can miss the changes made directly after its start, for as long as
-  the difference. When the difference is more than 2 minutes, it can miss later
-  changes too.
-- For 2 minutes after a burst of changes, each poll of a subscription that matches
-  them reads their events again: one query for each 50 events.
+  the difference. The 2 minutes that are read again become shorter by the same
+  difference: with a clock that is 30 seconds ahead, a subscription can miss an
+  event that Infrahub stores more than 90 seconds late.
+- For about 2 minutes after a burst of changes, a subscription reads the events of
+  these changes again at each interval, with one query for each 50 events:
+  - A subscription that matches the events reads at most about 1,000 of them again,
+    because the cursor names at most 1,000 events.
+  - A subscription to the nodes of another kind on the same branch reads all of them
+    again, because Infrahub cannot filter by kind and the cursor does not name these
+    events. In a simulation of 3,000 events, it sent 62 queries in 7 polls at each
+    interval, and the subscription that matched the events sent 21 queries in 3 polls.
 - The cursor becomes longer with the number of events of the last 2 minutes, up to
   1,000 events. When more events match a subscription within 2 minutes, the period
   that is read again contains only the newest 1,000. An earlier event that Infrahub
   stores later is then missed.
-- Almost every poll sends a query to Infrahub, also when nothing was changed. The
-  load increases with the number of subscriptions.
+- Every poll sends at least one query to Infrahub, also when nothing was changed.
+  The load increases with the number of subscriptions.
 - Because Infrahub cannot filter by kind, a poll for one kind reads the node
   events of every kind on the branch. After about 500 events, the poll returns
   what it found, and tells the client that it can poll again at once.
