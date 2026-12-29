@@ -12,6 +12,7 @@ types a non-200. The file-level ``ruff: noqa: SLF001`` is therefore intentional.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, NoReturn
 from unittest.mock import DEFAULT, AsyncMock, MagicMock, patch
@@ -19,6 +20,7 @@ from urllib.parse import urlencode
 
 import httpx
 import pytest
+from fastmcp import Client, Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware.caching import (
     CallToolSettings,
@@ -28,9 +30,17 @@ from fastmcp.server.middleware.caching import (
     ReadResourceSettings,
 )
 from fastmcp.tools.base import ToolResult
-from infrahub_sdk.exceptions import AuthenticationError, BranchNotFoundError, SchemaNotFoundError
+from infrahub_sdk.exceptions import (
+    AuthenticationError,
+    BranchNotFoundError,
+    SchemaNotFoundError,
+    ServerNotReachableError,
+    ServerNotResponsiveError,
+)
+from mcp.types import ToolAnnotations
 
 from infrahub_mcp import connection as mcp_connection
+from infrahub_mcp import middleware as mcp_middleware
 from infrahub_mcp import schema_cache
 from infrahub_mcp.config import ServerConfig
 from infrahub_mcp.context import AppContext
@@ -38,6 +48,7 @@ from infrahub_mcp.middleware import (
     MetricsMiddleware,
     _build_response_caching_middleware,
     _SchemaAwareResponseCachingMiddleware,
+    configure_middleware,
 )
 from infrahub_mcp.schema import get_schema_catalog
 from infrahub_mcp.schema_cache import (
@@ -50,7 +61,7 @@ from infrahub_mcp.schema_cache import (
 from infrahub_mcp.session_branch import SessionBranches
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -103,6 +114,9 @@ def _make_config(**overrides: Any) -> ServerConfig:
     defaults.update(overrides)
     return ServerConfig(**defaults)
 
+
+_UNREACHABLE = ServerNotReachableError(address="http://infrahub")
+_NOT_RESPONSIVE = ServerNotResponsiveError(url="http://infrahub", timeout=60)
 
 _SUMMARY_PATH = "/api/schema/summary"
 _SDL_PATH = "/schema.graphql"
@@ -2051,6 +2065,213 @@ class TestFailureThrottle:
 
         assert mock_client.schema._fetch.await_count == 2  # each read asked upstream; nothing was remembered
         assert "ghost" not in app_ctx.schema_cache_cold_failures
+
+
+async def _lock_users(app_ctx: AppContext, branch: str, count: int) -> None:
+    """Return when *count* tasks hold or wait for the schema lock of *branch*."""
+    for _ in range(5000):
+        if app_ctx._schema_cache_locks.users(branch) >= count:
+            return
+        await asyncio.sleep(0.001)
+    pytest.fail(f"fewer than {count} tasks use the lock of {branch!r}")
+
+
+class TestConnectionFailureWithRetries:
+    """When the server retries failed requests, a new attempt contacts Infrahub after a failed connection."""
+
+    @pytest.fixture(autouse=True)
+    def _retries_enabled(self, app_ctx: AppContext) -> None:
+        app_ctx.config = _make_config(retry_max_attempts=2, retry_base_delay=0.01)
+
+    @staticmethod
+    def _store_entry_without_sdl(app_ctx: AppContext, clock: _FakeClock) -> None:
+        app_ctx.schema_cache["main"] = CachedSchemaEntry(
+            branch="main",
+            schema=_make_branch_schema(schema_hash="H1"),
+            schema_hash="H1",
+            graphql_sdl=None,
+            fetched_at_monotonic=clock.now,
+            last_attempt_monotonic=clock.now,
+        )
+
+    @pytest.mark.parametrize(
+        ("error", "second_error", "fetches"),
+        [
+            pytest.param(_UNREACHABLE, ServerNotReachableError, 2, id="unreachable"),
+            pytest.param(_NOT_RESPONSIVE, ToolError, 1, id="no-answer-in-time"),
+        ],
+    )
+    async def test_second_schema_fetch(  # noqa: PLR0913, PLR0917
+        self,
+        mock_ctx: MagicMock,
+        app_ctx: AppContext,
+        mock_client: MagicMock,
+        error: Exception,
+        second_error: type[Exception],
+        fetches: int,
+    ) -> None:
+        mock_client.schema._fetch.side_effect = error
+        with pytest.raises(type(error)):
+            await get_cached_branch_schema(mock_ctx)
+        with pytest.raises(second_error):
+            await get_cached_branch_schema(mock_ctx)
+
+        assert mock_client.schema._fetch.await_count == fetches
+        assert ("main" in app_ctx.schema_cache_cold_failures) == (fetches == 1)
+
+    @pytest.mark.parametrize(
+        ("error", "second_error", "fetches"),
+        [
+            pytest.param(_UNREACHABLE, ServerNotReachableError, 2, id="unreachable"),
+            pytest.param(_NOT_RESPONSIVE, ToolError, 1, id="no-answer-in-time"),
+        ],
+    )
+    async def test_second_sdl_fetch(  # noqa: PLR0913, PLR0917
+        self,
+        mock_ctx: MagicMock,
+        app_ctx: AppContext,
+        mock_client: MagicMock,
+        clock: _FakeClock,
+        error: Exception,
+        second_error: type[Exception],
+        fetches: int,
+    ) -> None:
+        self._store_entry_without_sdl(app_ctx, clock)
+        _fail_sdl(mock_client, error)
+        with pytest.raises(type(error)):
+            await get_cached_graphql_sdl(mock_ctx)
+        with pytest.raises(second_error):
+            await get_cached_graphql_sdl(mock_ctx)
+
+        assert mock_client.sdl_get.await_count == fetches
+
+    @pytest.mark.parametrize("sdl", [False, True], ids=["schema", "sdl"])
+    async def test_reads_that_waited_for_a_failed_connection_fail_with_it(
+        self, mock_ctx: MagicMock, app_ctx: AppContext, mock_client: MagicMock, clock: _FakeClock, sdl: bool
+    ) -> None:
+        """Five reads at the same time cost one connection timeout, not five."""
+        release = asyncio.Event()
+
+        async def fail_after_release(*_args: Any, **_kwargs: Any) -> NoReturn:
+            await release.wait()
+            raise _UNREACHABLE
+
+        if sdl:
+            self._store_entry_without_sdl(app_ctx, clock)
+            mock_client.sdl_get.side_effect = fail_after_release
+        else:
+            mock_client.schema._fetch.side_effect = fail_after_release
+        read = get_cached_graphql_sdl if sdl else get_cached_branch_schema
+
+        tasks = [asyncio.create_task(read(mock_ctx)) for _ in range(5)]
+        await asyncio.sleep(0)
+        release.set()
+        outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+
+        assert (mock_client.sdl_get if sdl else mock_client.schema._fetch).await_count == 1
+        assert outcomes[0] is _UNREACHABLE
+        assert all(isinstance(o, ToolError) and isinstance(o.__cause__, ServerNotReachableError) for o in outcomes[1:])
+
+    @pytest.mark.parametrize("error", [_UNREACHABLE, _NOT_RESPONSIVE], ids=["unreachable", "no-answer-in-time"])
+    async def test_failed_check_of_a_passthrough_credential_keeps_its_cause(
+        self, mock_ctx: MagicMock, app_ctx: AppContext, mock_client: MagicMock, clock: _FakeClock, error: Exception
+    ) -> None:
+        app_ctx.config = _make_config(auth_mode="token-passthrough", retry_max_attempts=2)
+        self._store_entry_without_sdl(app_ctx, clock)
+        mock_client._get.side_effect = error
+
+        with pytest.raises(ToolError, match="temporarily unavailable") as raised:
+            await get_cached_branch_schema(mock_ctx)
+
+        assert raised.value.__cause__ is error
+
+    async def test_passthrough_callers_under_the_lock_keep_the_connection_failure_as_the_cause(
+        self, mock_ctx: MagicMock, app_ctx: AppContext, mock_client: MagicMock, clock: _FakeClock
+    ) -> None:
+        """The hash differs and the refetch cannot connect: the caller and the one that waits for it are retried."""
+        app_ctx.config = _make_config(auth_mode="token-passthrough", retry_max_attempts=2)
+        self._store_entry_without_sdl(app_ctx, clock)
+        mock_client._get.return_value = _make_response(json_body={"main": "H2"})
+
+        async def fail_when_both_wait(*_args: Any, **_kwargs: Any) -> NoReturn:
+            await _lock_users(app_ctx, "main", 2)
+            raise _UNREACHABLE
+
+        mock_client.schema._fetch.side_effect = fail_when_both_wait
+
+        outcomes = await asyncio.gather(*(get_cached_branch_schema(mock_ctx) for _ in range(2)), return_exceptions=True)
+
+        mock_client.schema._fetch.assert_awaited_once()
+        assert all(isinstance(o, ToolError) and isinstance(o.__cause__, ServerNotReachableError) for o in outcomes)
+
+    async def test_connection_failure_on_another_branch_does_not_fail_a_waiting_read(
+        self, mock_ctx: MagicMock, app_ctx: AppContext, mock_client: MagicMock
+    ) -> None:
+        """The holder of the lock of ``main`` is refused by Infrahub while the fetch of ``other`` cannot connect."""
+        schema = _make_branch_schema(schema_hash="H1")
+        refused = AuthenticationError("refused")
+        other_failed = asyncio.Event()
+        fetches_of_main = 0
+
+        async def fetch(*, branch: str) -> Any:
+            nonlocal fetches_of_main
+            if branch == "other":
+                other_failed.set()
+                raise _UNREACHABLE
+            fetches_of_main += 1
+            if fetches_of_main == 1:
+                await other_failed.wait()
+                raise refused
+            return schema
+
+        mock_client.schema._fetch.side_effect = fetch
+        reads = [asyncio.create_task(get_cached_branch_schema(mock_ctx, branch="main")) for _ in range(2)]
+        await _lock_users(app_ctx, "main", 2)
+        with pytest.raises(ServerNotReachableError):
+            await get_cached_branch_schema(mock_ctx, branch="other")
+        outcomes = await asyncio.gather(*reads, return_exceptions=True)
+
+        assert outcomes == [refused, schema]
+
+    @pytest.mark.parametrize("reachable_again", [True, False])
+    async def test_concurrent_tool_calls_share_each_attempt(
+        self, app_ctx: AppContext, mock_client: MagicMock, monkeypatch: pytest.MonkeyPatch, reachable_again: bool
+    ) -> None:
+        last_answer = _make_branch_schema(schema_hash="H1") if reachable_again else _UNREACHABLE
+        answers = [_UNREACHABLE, _UNREACHABLE, last_answer]
+
+        async def fetch(*_args: Any, **_kwargs: Any) -> Any:
+            await _lock_users(app_ctx, "main", 5)
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        mock_client.schema._fetch.side_effect = fetch
+
+        @asynccontextmanager
+        async def lifespan(_server: FastMCP) -> AsyncGenerator[AppContext]:
+            yield app_ctx
+
+        server = FastMCP("cold-schema-cache", lifespan=lifespan)
+
+        @server.tool(annotations=ToolAnnotations(read_only_hint=True))
+        async def read_schema(ctx: Context) -> str:
+            return (await get_cached_branch_schema(ctx)).hash
+
+        for name in ("_metrics", "_error_handling", "_caching_middleware"):
+            monkeypatch.setattr(mcp_middleware, name, None)
+        configure_middleware(server, app_ctx.config)
+        async with Client(server) as client:
+            results = await asyncio.gather(
+                *(client.call_tool("read_schema", {}, raise_on_error=False) for _ in range(5))
+            )
+
+        assert not answers  # one attempt and two retries for the five calls
+        if reachable_again:
+            assert [result.data for result in results] == ["H1"] * 5
+        else:
+            assert all("Infrahub is unreachable" in result.content[0].text for result in results)
 
 
 # ---------------------------------------------------------------------------

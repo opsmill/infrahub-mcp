@@ -15,6 +15,26 @@ if TYPE_CHECKING:
 class _Slot:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     users: int = 0
+    shared_failures: int = 0
+
+
+class Turn:
+    """The turn of one task under a key's lock, created when the task starts to wait for it."""
+
+    __slots__ = ("_failures_before", "_slot")
+
+    def __init__(self, slot: _Slot) -> None:
+        self._slot = slot
+        self._failures_before = slot.shared_failures
+
+    @property
+    def failed_while_queued(self) -> bool:
+        """Return True when a task ahead of this one shared its failure while this one waited."""
+        return self._slot.shared_failures != self._failures_before
+
+    def share_failure(self) -> None:
+        """Share the failure of this task with the tasks that wait for the lock now."""
+        self._slot.shared_failures += 1
 
 
 class KeyedLocks:
@@ -40,16 +60,17 @@ class KeyedLocks:
         self._slots: dict[str, _Slot] = {}
 
     @asynccontextmanager
-    async def hold(self, key: str) -> AsyncGenerator[None]:
+    async def hold(self, key: str) -> AsyncGenerator[Turn]:
         """Hold *key*'s lock for the block."""
         slot = self._slots.get(key)
         if slot is None:
             slot = _Slot()
             self._slots[key] = slot
         slot.users += 1
+        turn = Turn(slot)
         try:
             async with slot.lock:
-                yield
+                yield turn
         finally:
             slot.users -= 1
             if not slot.users:
