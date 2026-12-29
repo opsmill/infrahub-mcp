@@ -162,7 +162,8 @@ Call `propose_changes(title=..., description=...)` to open a proposed change for
 ### Step 5 — Wait for the checks
 Call `wait_for_proposed_change_checks(proposed_change_id=<id returned by propose_changes>)`, then tell the user \
 whether the checks passed and why any of them failed. `finished: false` is not a success: follow the `message` of \
-the result.
+the result. If the user wants you to continue after the merge and your client supports MCP events, subscribe to \
+`infrahub.proposed_change.merged` with this `id` as `proposed_change_id`.
 
 ### Safety reminders
 {branch_reminder}

@@ -235,6 +235,8 @@ When changes are ready:
 2. Call `propose_changes(title, description)` to open a proposed change for human review.
 3. Call `wait_for_proposed_change_checks` with the returned `id`, then tell the user whether the checks passed \
 and why any of them failed.
+4. If the user wants you to continue after the merge and your client supports MCP events, subscribe to \
+`infrahub.proposed_change.merged` with this `id` as `proposed_change_id`.
 
 ## Safety rules
 
