@@ -48,6 +48,7 @@ from fastmcp.server.middleware.response_limiting import (
 )
 from fastmcp.server.middleware.timing import DetailedTimingMiddleware
 from fastmcp.tools.base import InputRequiredToolResult, ToolResult
+from infrahub_sdk.exceptions import ServerNotReachableError
 from mcp import MCPError
 
 from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token, get_user_from_token
@@ -687,7 +688,9 @@ class SafeRetryMiddleware(RetryMiddleware):
     Extends FastMCP's ``RetryMiddleware`` with an ``on_call_tool`` override
     that checks ``ToolAnnotations.idempotent_hint`` or ``read_only_hint`` before
     retrying.  Non-safe tool calls (e.g. ``node_upsert`` without an id) are
-    passed through without retries to avoid duplicate side effects.
+    passed through without retries to avoid duplicate side effects. So are the
+    tools that can run as an MCP task: they limit the time of a call, tolerate a
+    lost connection while they wait, and a retry would start that time again.
 
     Other MCP methods (resource reads, prompt gets, list operations) are
     always safe to retry and use the parent class behavior.
@@ -709,10 +712,12 @@ class SafeRetryMiddleware(RetryMiddleware):
         context: MiddlewareContext[mt.CallToolRequestParams],
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
-        # Retry only a tool annotated as idempotent or read-only
+        # Retry only a tool annotated as idempotent or read-only, and that does not wait for Infrahub
         tool = await _resolve_tool(context)
         annotations = tool.annotations if tool is not None else None
         if not (annotations and (annotations.idempotent_hint or annotations.read_only_hint)):
+            return await call_next(context)
+        if tool is not None and tool.task_config.supports_tasks():
             return await call_next(context)
 
         # Run the parent retry loop around the rest of the tool call chain
@@ -843,10 +848,10 @@ def configure_middleware(mcp: Any, config: ServerConfig) -> None:  # pylint: dis
       a tool call ``FastMCPError`` stays an ``isError`` tool result, and an
       unknown tool returns JSON-RPC ``-32602``
     - **InfrahubConnectionMiddleware** — friendly Infrahub SDK error messages
-    - **SafeRetryMiddleware** — exponential backoff for transient failures,
-      retrying only idempotent or read-only tools (conditional)
     - **TaskAwareRateLimitingMiddleware** — token bucket rate limiting,
       except for the requests that read or cancel an MCP task (conditional)
+    - **SafeRetryMiddleware** — exponential backoff for transient failures,
+      retrying only idempotent or read-only tools (conditional)
     - **StructuredLoggingMiddleware** — JSON logs with token estimates
     - **DetailedTimingMiddleware** — per-operation timing breakdown
     - **AuthMiddleware** — scope-based authorization for HTTP transport (conditional)
@@ -887,24 +892,7 @@ def configure_middleware(mcp: Any, config: ServerConfig) -> None:  # pylint: dis
     # Infrahub connection errors — friendly messages instead of raw stack traces
     mcp.add_middleware(InfrahubConnectionMiddleware())
 
-    # Retry — exponential backoff for transient failures (conditional)
-    # Uses SafeRetryMiddleware to skip retries for non-idempotent tool calls.
-    if config.retry_max_attempts > 0:
-        mcp.add_middleware(
-            SafeRetryMiddleware(
-                max_retries=config.retry_max_attempts,
-                base_delay=config.retry_base_delay,
-                retry_exceptions=(ConnectionError, TimeoutError, OSError),
-                logger=logging.getLogger("infrahub_mcp.retry"),
-            )
-        )
-        logger.info(
-            "retry_middleware enabled=true max_retries=%d base_delay=%.1f",
-            config.retry_max_attempts,
-            config.retry_base_delay,
-        )
-
-    # Rate limiting — token bucket (conditional)
+    # Rate limiting — token bucket (conditional). Outside the retry, so a new attempt takes no token.
     if config.rate_limit_rps > 0:
         burst = config.rate_limit_burst if config.rate_limit_burst > 0 else int(config.rate_limit_rps * 2)
         mcp.add_middleware(
@@ -918,6 +906,23 @@ def configure_middleware(mcp: Any, config: ServerConfig) -> None:  # pylint: dis
             "rate_limiting enabled=true rps=%.1f burst=%d",
             config.rate_limit_rps,
             burst,
+        )
+
+    # Retry — exponential backoff for transient failures (conditional)
+    # Uses SafeRetryMiddleware to skip retries for non-idempotent tool calls.
+    if config.retry_max_attempts > 0:
+        mcp.add_middleware(
+            SafeRetryMiddleware(
+                max_retries=config.retry_max_attempts,
+                base_delay=config.retry_base_delay,
+                retry_exceptions=(ServerNotReachableError, ConnectionError, TimeoutError, OSError),
+                logger=logging.getLogger("infrahub_mcp.retry"),
+            )
+        )
+        logger.info(
+            "retry_middleware enabled=true max_retries=%d base_delay=%.1f",
+            config.retry_max_attempts,
+            config.retry_base_delay,
         )
 
     # Structured logging — JSON log lines with token estimates

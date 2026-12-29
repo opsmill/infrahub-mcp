@@ -80,3 +80,24 @@ async def test_an_exception_in_the_block_still_releases_and_drops_the_lock() -> 
         async with locks.hold("a"):
             raise RuntimeError
     assert len(locks) == 0
+
+
+async def test_a_shared_failure_reaches_only_the_tasks_that_wait() -> None:
+    locks = KeyedLocks()
+    failed: dict[str, bool] = {}
+
+    async def wait_for_turn(name: str, key: str) -> None:
+        async with locks.hold(key) as turn:
+            failed[name] = turn.failed_while_queued
+
+    async with locks.hold("a") as holder, locks.hold("b"):
+        waiters = [
+            asyncio.create_task(wait_for_turn("waiter", "a")),
+            asyncio.create_task(wait_for_turn("waiter of another key", "b")),
+        ]
+        await asyncio.sleep(0)  # both waiters park on their lock
+        holder.share_failure()
+        waiters.append(asyncio.create_task(wait_for_turn("task that came later", "a")))
+    await asyncio.gather(*waiters)
+
+    assert failed == {"waiter": True, "waiter of another key": False, "task that came later": False}

@@ -11,7 +11,14 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.connection import get_client
-from infrahub_mcp.errors import check_graphql_document, explain_errors, raise_tool_error, resolve_kind_schema
+from infrahub_mcp.errors import (
+    check_graphql_document,
+    explain_errors,
+    raise_tool_error,
+    refuse_unquoted_text,
+    refused_value,
+    resolve_kind_schema,
+)
 from infrahub_mcp.node_data import InvalidFieldError, NodeData, read_node_data
 from infrahub_mcp.session_branch import (
     explain_write_errors,
@@ -29,9 +36,18 @@ logger = logging.getLogger(__name__)
 _NO_IDENTIFIER_MSG = "Provide either 'id' (UUID) or 'hfid' (human-friendly ID list) to identify the node."
 
 
+async def _refuse_values(ctx: Context, kind: str, data: dict[str, Any]) -> None:
+    """Raise when ``node_upsert`` does not save one of the values, before anything is saved."""
+    for name, value in data.items():
+        reason = refused_value(kind, name, value)
+        if reason is not None:
+            await raise_tool_error(ctx, f"{reason} Nothing was saved.", "Correct the value, and call the tool again.")
+
+
 async def _create_node(client: InfrahubClient, kind: str, fields: NodeData, branch: str) -> InfrahubNode:
     attributes = {name: {"value": value} for name, value in fields.attributes.items()}
-    node = await client.create(kind=kind, branch=branch, data={**attributes, **fields.peer, **fields.peers})
+    # Outside `node`, the SDK gives another meaning to some names, such as `id` and `node`.
+    node = await client.create(kind=kind, branch=branch, data={"node": {**attributes, **fields.peer, **fields.peers}})
     await node.save()
     return node
 
@@ -140,6 +156,7 @@ async def node_upsert(
         ``warning`` are present when ``data`` contains read-only attributes, or names that
         the kind does not have.
     """
+    await refuse_unquoted_text(ctx, [id, hfid])
     client = get_client(ctx)
     session_branch = await resolve_session_branch(ctx)
 
@@ -153,6 +170,8 @@ async def node_upsert(
         # The caller can name a generic, which does not have all the fields of the node.
         schema = await resolve_kind_schema(ctx, client, node.get_kind(), session_branch)
     names_hint = f"Check attribute and relationship names against infrahub://schema/{schema.kind}."
+    # After the lookup of the node: its kind decides which values are refused, and the caller can name a generic.
+    await _refuse_values(ctx, schema.kind, data)
 
     saved: list[str] = []
     try:
@@ -224,6 +243,7 @@ async def node_delete(
             error="No node identifier provided.",
             remediation=_NO_IDENTIFIER_MSG,
         )
+    await refuse_unquoted_text(ctx, [id, hfid])
 
     client = get_client(ctx)
     session_branch = await resolve_session_branch(ctx)
@@ -344,7 +364,8 @@ async def mutate_graphql(
     override — writes are isolated to the session, and changes reach the default
     branch only through ``propose_changes`` and human review. To target a different
     branch deliberately, switch the session with ``reset_session_branch`` first.
-    Branch- and schema-management mutations are rejected.
+    Branch- and schema-management mutations are rejected, and so is the merge of a proposed
+    change: a person reviews it and merges it in Infrahub.
 
     To discover available kinds and their attributes, read the ``infrahub://schema``
     resource or call the ``get_schema`` tool.

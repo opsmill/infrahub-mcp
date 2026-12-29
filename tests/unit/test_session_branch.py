@@ -16,11 +16,12 @@ from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
 from infrahub_sdk.branch import BranchStatus
-from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError
+from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError, ServerNotReachableError
 from mcp.server.connection import Connection
 from mcp.server.session import ServerSession
 
@@ -566,6 +567,42 @@ class TestGetDefaultBranch:
         assert await get_default_branch(_make_ctx(app_ctx)) == "release"
         assert await get_default_branch(_make_ctx(app_ctx)) == "release"
         client.branch.all.assert_awaited_once()
+
+    @pytest.mark.parametrize(
+        ("cause", "lookups"),
+        [
+            pytest.param(httpx.ConnectTimeout("no answer"), 1, id="connection-not-established"),
+            pytest.param(httpx.RemoteProtocolError("closed"), 2, id="connection-lost"),
+        ],
+    )
+    async def test_callers_that_waited_for_a_failed_lookup(self, cause: Exception, lookups: int) -> None:
+        """Only a connection that is not established fails the callers that waited: each of them would wait for it."""
+        client = FakeClient(default_branch="release")
+        answer = client.branch.all.return_value
+        calls = 0
+
+        async def fail_once() -> object:
+            nonlocal calls
+            calls += 1
+            await asyncio.sleep(0)
+            if calls == 1:
+                raise ServerNotReachableError(address="http://infrahub") from cause
+            return answer
+
+        client.branch.all.side_effect = fail_once
+        app_ctx = _app_ctx(client)
+
+        first, *others = await asyncio.gather(
+            *(get_default_branch(_make_ctx(app_ctx)) for _ in range(3)), return_exceptions=True
+        )
+
+        assert calls == lookups
+        assert isinstance(first, ServerNotReachableError)
+        if lookups == 1:
+            assert all(isinstance(o, ToolError) and isinstance(o.__cause__, ServerNotReachableError) for o in others)
+        else:
+            assert others == ["release", "release"]
+        assert await get_default_branch(_make_ctx(app_ctx)) == "release"
 
 
 class TestResetSessionBranch:

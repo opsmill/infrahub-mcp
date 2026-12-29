@@ -25,6 +25,7 @@ from fastmcp.server.middleware.error_handling import RetryMiddleware
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
 from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
 from fastmcp.tools.base import ToolResult
+from fastmcp.utilities.tasks import TaskConfig
 from fastmcp_tasks import ToolTask, call_tool_task
 from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError, ServerNotResponsiveError
 from mcp import MCPError
@@ -104,6 +105,7 @@ class _FakeTool:
         self.name = name
         self.tags = tags or set()
         self.annotations = annotations
+        self.task_config = TaskConfig(mode="forbidden")
 
 
 def _make_tool(name: str, *, tags: set[str] | None = None) -> Any:
@@ -836,6 +838,8 @@ class TestConfigureMiddleware:
         assert "PingMiddleware" in types
         assert "AuthMiddleware" in types
         assert "ReadOnlyMiddleware" in types
+        # The retry is inside the rate limiter, so a request takes one token whatever the number of attempts.
+        assert types.index("TaskAwareRateLimitingMiddleware") < types.index("SafeRetryMiddleware")
 
     def test_rate_limit_auto_burst(self) -> None:
         """Burst capacity auto-calculated as 2x RPS when not specified."""
@@ -1259,6 +1263,83 @@ class TestSafeRetryMiddlewareRouting:
             await client.call_tool("node_upsert", {}, raise_on_error=False)
             await client.call_tool("get_nodes", {}, raise_on_error=False)
         assert calls == {"node_upsert": 1, "get_nodes": 3}
+
+    @staticmethod
+    def _server(errors: list[Exception], *, read_only: bool = True, runs_as_task: bool = False) -> FastMCP:
+        """Return a server that retries twice, with one tool that raises *errors* one after the other, then answers."""
+        config = ServerConfig(retry_max_attempts=2, retry_base_delay=0.001)
+        server = FastMCP("retry-infrahub-errors")
+        server.add_extension(InfrahubTasksExtension(config))
+
+        @server.tool(
+            annotations=mt.ToolAnnotations(read_only_hint=read_only), task=RUNS_AS_TASK if runs_as_task else None
+        )
+        async def query() -> str:  # noqa: RUF029
+            if errors:
+                raise errors.pop(0)
+            return "answer"
+
+        configure_middleware(server, config)
+        return server
+
+    @staticmethod
+    def _tool_error(cause: Exception) -> ToolError:
+        """Return the error of a tool that turned *cause* into a ``ToolError``."""
+        error = ToolError("Schema temporarily unavailable")
+        error.__cause__ = cause
+        return error
+
+    @pytest.mark.usefixtures("_reset_middleware_globals")
+    @pytest.mark.parametrize(
+        "error",
+        [
+            pytest.param(ServerNotReachableError(address="http://infrahub"), id="raised-as-is"),
+            pytest.param(_tool_error(ServerNotReachableError(address="http://infrahub")), id="cause-of-a-tool-error"),
+        ],
+    )
+    async def test_read_only_tool_answers_when_infrahub_is_reachable_again(self, error: Exception) -> None:
+        errors = [error, error]
+        async with Client(self._server(errors)) as client:
+            result = await client.call_tool("query", {})
+        assert result.data == "answer"
+
+    @pytest.mark.usefixtures("_reset_middleware_globals")
+    async def test_client_reads_that_infrahub_is_unreachable_after_the_last_attempt(self) -> None:
+        errors: list[Exception] = [ServerNotReachableError(address="http://infrahub") for _ in range(4)]
+        async with Client(self._server(errors)) as client:
+            with pytest.raises(ToolError, match="Infrahub is unreachable"):
+                await client.call_tool("query", {})
+        assert len(errors) == 1  # one request and two retries
+
+    @pytest.mark.usefixtures("_reset_middleware_globals")
+    @pytest.mark.parametrize(
+        ("error", "read_only"),
+        [
+            pytest.param(ServerNotReachableError(address="http://infrahub"), False, id="write-tool"),
+            pytest.param(ServerNotResponsiveError(url="http://infrahub", timeout=60), True, id="no-answer-in-time"),
+            pytest.param(
+                _tool_error(ServerNotResponsiveError(url="http://infrahub", timeout=60)),
+                True,
+                id="no-answer-in-time-as-the-cause-of-a-tool-error",
+            ),
+            pytest.param(AuthenticationError("refused"), True, id="refused-credentials"),
+        ],
+    )
+    async def test_request_is_sent_once(self, error: Exception, read_only: bool) -> None:
+        errors = [error, error]
+        async with Client(self._server(errors, read_only=read_only)) as client:
+            await client.call_tool("query", {}, raise_on_error=False)
+        assert len(errors) == 1
+
+    @pytest.mark.usefixtures("_reset_middleware_globals")
+    async def test_tool_that_waits_for_infrahub_runs_once(self) -> None:
+        """A retry would start the wait of the tool again, and the answer could come after the timeout of the client."""
+        error = ServerNotReachableError(address="http://infrahub")
+        errors: list[Exception] = [error, error]
+        async with Client(self._server(errors, runs_as_task=True), mode="legacy") as client:
+            with pytest.raises(ToolError, match="Infrahub is unreachable"):
+                await client.call_tool("query", {})
+        assert len(errors) == 1
 
 
 # ---------------------------------------------------------------------------

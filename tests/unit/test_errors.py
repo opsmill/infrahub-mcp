@@ -1,5 +1,7 @@
 """Tests for the error mapping module: tool errors, kind resolution and the GraphQL document policy."""
 
+import json
+from contextlib import nullcontext
 from typing import Any, Literal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -193,7 +195,7 @@ async def test_resolve_kind_schema_unknown_kind_raises_tool_error() -> None:
         (
             'mutation { ... on Mutation { BranchMerge(data: {name: "x"}) { ok } } }',
             "mutation",
-            r"^Mutation 'BranchMerge' is not allowed via mutate_graphql\. .*propose_changes to merge\.$",
+            r"^Mutation 'BranchMerge' is not allowed via mutate_graphql\. .*reset_session_branch.*which a person merges\.$",
         ),
     ],
     ids=[
@@ -219,6 +221,14 @@ def test_check_graphql_document_rejects(query: str, allow: Literal["query", "mut
 )
 def test_check_graphql_document_accepts_valid_document(query: str, allow: Literal["query", "mutation"]) -> None:
     check_graphql_document(query, allow=allow)
+
+
+def _update_state(state: str, variables: str = "", *, action: str = "Update") -> str:
+    return f'mutation {variables} {{ CoreProposedChange{action}(data: {{id: "x", state: {state}}}) {{ ok }} }}'
+
+
+def _store_query(text: str) -> str:
+    return f"mutation {{ CoreGraphQLQueryCreate(data: {{query: {{value: {json.dumps(text)}}}}}) {{ ok }} }}"
 
 
 class TestPrivilegedMutationGuard:
@@ -253,6 +263,146 @@ class TestPrivilegedMutationGuard:
                 'mutation { ...Evil } fragment Evil on Mutation { BranchMerge(data: {name: "x"}) { ok } }',
                 allow="mutation",
             )
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            pytest.param('mutation { CoreProposedChangeMerge(data: {id: "x"}) { ok } }', id="merge"),
+            pytest.param(
+                'mutation { close: CoreProposedChangeMerge(data: {id: "x"}, wait_until_completion: false) { ok } }',
+                id="alias",
+            ),
+            pytest.param(
+                'mutation { ...F } fragment F on Mutation { CoreProposedChangeMerge(data: {id: "x"}) { ok } }',
+                id="fragment",
+            ),
+            pytest.param(_update_state('{value: "merged"}'), id="update"),
+            pytest.param(_update_state('{value: "merged"}', action="Upsert"), id="upsert"),
+            pytest.param(_update_state('{value: "merged"}', action="Create"), id="create"),
+            pytest.param(_update_state('{is_protected: true, value: "merged"}'), id="with-metadata"),
+            pytest.param(_update_state('{value: "\\u006derged"}'), id="escaped"),
+            pytest.param(_update_state('{value: """merged"""}'), id="block-string"),
+            pytest.param(_update_state("{value: MERGED}"), id="enum"),
+            pytest.param(_update_state('{value: "merging"}'), id="merging"),
+            pytest.param(_update_state('{value: "open", value: "merged"}'), id="value-twice"),
+            pytest.param(_update_state('{value: "open"}, state: {value: "merged"}'), id="state-twice"),
+            pytest.param(_update_state("{value: $s}", '($s: String = "merged")'), id="variable-value"),
+            pytest.param(_update_state("$s", '($s: TextAttributeUpdate = {value: "merged"})'), id="variable-state"),
+            pytest.param(
+                "mutation ($d: CoreProposedChangeUpdateInput!"
+                ' = {id: "x", state: {value: "merged"}}) { CoreProposedChangeUpdate(data: $d) { ok } }',
+                id="variable-data",
+            ),
+        ],
+    )
+    def test_refuses_to_merge_a_proposed_change(self, query: str) -> None:
+        """Infrahub merges the source branch when an update sets the state of its proposed change to ``merged``."""
+        with pytest.raises(ToolError, match=r"a person reviews it and merges it in Infrahub.*canceled, closed, open"):
+            check_graphql_document(query, allow="mutation")
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            pytest.param(_update_state('{value: "closed"}'), id="close"),
+            pytest.param(_update_state('{value: "canceled"}'), id="cancel"),
+            pytest.param(_update_state('{value: "open"}'), id="open"),
+            pytest.param(
+                'mutation { CoreProposedChangeUpdate(data: {id: "x", description: {value: "merged"}}) { ok } }',
+                id="other-field",
+            ),
+            pytest.param('mutation { CoreProposedChangeRunCheck(data: {id: "x"}) { ok } }', id="run-the-checks"),
+            pytest.param('mutation { DcimDeviceUpdate(data: {id: "x", state: {value: "merged"}}) { ok } }', id="kind"),
+        ],
+    )
+    def test_accepts_the_other_changes_of_a_proposed_change(self, query: str) -> None:
+        check_graphql_document(query, allow="mutation")
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "BranchCreate",
+            "BranchDelete",
+            "BranchMerge",
+            "BranchRebase",
+            "BranchUpdate",
+            "BranchValidate",
+            "SchemaDropdownAdd",
+            "SchemaDropdownRemove",
+            "SchemaEnumAdd",
+            "SchemaEnumRemove",
+        ],
+    )
+    def test_refuses_each_branch_and_schema_mutation(self, name: str) -> None:
+        with pytest.raises(ToolError, match=f"Mutation '{name}' is not allowed"):
+            check_graphql_document(f"mutation {{ {name} {{ ok }} }}", allow="mutation")
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param('mutation { CoreProposedChangeMerge(data: {id: "x"}) { ok } }', id="merge"),
+            pytest.param("mutation ($id: String!) { CoreProposedChangeMerge(data: {id: $id}) { ok } }", id="variable"),
+            pytest.param('mutation { BranchMerge(data: {name: "b"}) { ok } }', id="branch"),
+            pytest.param(_update_state('{value: "merged"}'), id="state"),
+            pytest.param('mutation { BuiltinTagCreate(data: {name: {value: "blue"}}) { ok } }', id="other"),
+            pytest.param('# close\nmutation { BranchMerge(data: {name: "b"}) { ok } }', id="after-a-comment"),
+            pytest.param("query Q { a } mutation M { BranchMerge { ok } }", id="after-a-query"),
+            pytest.param("mutation { " + "... { " * 199 + "BranchMerge { ok }" + " }" * 200, id="199-levels"),
+            pytest.param(
+                "mutation ($text: String!) { CoreGraphQLQueryUpdate(data: {query: {value: $text}}) { ok } }",
+                id="copy-of-a-text",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("block", [False, True], ids=["string", "block-string"])
+    def test_refuses_to_store_a_mutation(self, text: str, block: bool) -> None:
+        """Infrahub runs a stored query for a generator, and for a request to its API."""
+        document = _store_query(text)
+        if block:
+            document = document.replace(json.dumps(text), f'"""{text}"""')
+
+        with pytest.raises(ToolError, match="do not save the text of a GraphQL mutation"):
+            check_graphql_document(document, allow="mutation")
+
+    @pytest.mark.parametrize(
+        ("data", "refused"),
+        [
+            pytest.param('{node_id: "x", target_kind: "CoreGraphQLQuery"}', True, id="stored-query"),
+            pytest.param('{node_id: "x", target_kind: "CoreGraphQL\\u0051uery"}', True, id="escaped"),
+            pytest.param('{node_id: "x", target_kind: $kind}', True, id="variable"),
+            pytest.param("$data", True, id="variable-data"),
+            pytest.param('{node_id: "x", target_kind: "DcimDevice"}', False, id="other-kind"),
+        ],
+    )
+    def test_refuses_to_convert_a_node_to_a_stored_query(self, data: str, refused: bool) -> None:
+        """Infrahub fills the attributes of the new node from the old one, so the document does not contain the text."""
+        document = f"mutation {{ ConvertObjectType(data: {data}) {{ ok }} }}"
+
+        with (
+            pytest.raises(ToolError, match="does not convert a node to a CoreGraphQLQuery")
+            if refused
+            else nullcontext()
+        ):
+            check_graphql_document(document, allow="mutation")
+
+    def test_refuses_to_store_a_mutation_from_the_default_of_a_variable(self) -> None:
+        text = json.dumps('mutation { CoreProposedChangeMerge(data: {id: "x"}) { ok } }')
+        document = (
+            f"mutation ($q: String = {text}) {{ CoreGraphQLQueryCreate(data: {{query: {{value: $q}}}}) {{ ok }} }}"
+        )
+
+        with pytest.raises(ToolError, match="do not save the text of a GraphQL mutation"):
+            check_graphql_document(document, allow="mutation")
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param("query { CoreProposedChange { count } }", id="query"),
+            pytest.param("query mutation { CoreProposedChange { count } }", id="name-of-a-query"),
+            pytest.param("This mutation replaces BranchMerge", id="sentence"),
+        ],
+    )
+    def test_accepts_the_other_texts(self, text: str) -> None:
+        check_graphql_document(_store_query(text), allow="mutation")
 
     def test_rejects_non_mutation_operation(self) -> None:
         # mutate_graphql must reject reads (and subscriptions) — use query_graphql instead.

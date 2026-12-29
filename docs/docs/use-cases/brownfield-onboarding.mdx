@@ -64,7 +64,7 @@ If the agent finds a mapping error at row 200, it can run the earlier writes aga
 For a 500-device import, you'll want two operational controls:
 
 - `INFRAHUB_MCP_RATE_LIMIT_RPS=10` — cap agent throughput so it doesn't saturate Infrahub.
-- `INFRAHUB_MCP_RETRY_MAX_ATTEMPTS=3` and `INFRAHUB_MCP_RETRY_BASE_DELAY=1.0` — retry transient failures with exponential backoff.
+- `INFRAHUB_MCP_RETRY_MAX_ATTEMPTS=3` and `INFRAHUB_MCP_RETRY_BASE_DELAY=1.0` — send the read requests of the import again when the server cannot connect to Infrahub. A write, such as `node_upsert`, is not sent again.
 
 See the [Configuration reference](../references/configuration.mdx#rate-limiting) for the full list.
 

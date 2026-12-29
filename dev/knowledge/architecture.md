@@ -104,7 +104,14 @@ resources and middleware share:
   one. `raise_tool_error()` raises the errors that the tool finds itself,
   `kind_not_found()` and `resolve_kind_schema()` handle an unknown schema kind, and
   `check_graphql_document()` applies the GraphQL document policy of
-  `query_graphql` and `mutate_graphql`.
+  `query_graphql` and `mutate_graphql`. Both it and `refused_value()`, which
+  checks the values that `node_upsert` saves, refuse the merge of a proposed
+  change, because Infrahub merges when an update sets `state` to `merged`,
+  whichever tool sends it. They also refuse an attribute whose value is the text
+  of a mutation, which Infrahub could run later. `refuse_unquoted_text()`
+  refuses an identifier, a filter or a search text that starts with `$`,
+  because infrahub-sdk treats it as a GraphQL variable, and the key of an
+  object that is not a GraphQL name.
 - `schema.py`: `build_filter_list()` and `get_filter_list()` compute the filter
   names that `get_nodes` accepts for a kind, in one place. Schema reads go
   through `schema_cache.py` so tools and resources share the same branch
@@ -193,7 +200,8 @@ conditional are recorded in
   read-only mode `ReadOnlyMiddleware` returns `-32601`). These errors are
   logged at `WARNING`, because the call caused them, not a server fault
 - `SafeRetryMiddleware` — subclass of `RetryMiddleware` that retries only
-  tools annotated as idempotent or read-only
+  tools annotated as idempotent or read-only, except the tools that can run
+  as an MCP task, because a retry would start their wait again
 - `StrictResponseLimitingMiddleware` — subclass of
   `ResponseLimitingMiddleware` that rejects an oversized tool response with
   a `ToolError` instead of truncating it; for a successful write result,
