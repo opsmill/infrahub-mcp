@@ -42,7 +42,18 @@ Constitution Principles IV (Type Safety) and VII (Simplicity).
 - **Lifespan context:** Shared state (`InfrahubClient`, `ServerConfig`)
   flows through `AppContext` yielded by `app_lifespan()`.
 - **Tool tagging:** Write tools MUST be tagged `"write"` so
-  `ReadOnlyMiddleware` can filter them.
+  `ReadOnlyMiddleware` can filter them. Add a new read tool to its
+  `_KNOWN_READ_ONLY_TOOLS` set, or a unit test fails.
+- **Tool annotations:** Read tools MUST set `read_only_hint=True`.
+  Write tools MUST set `read_only_hint=False`, and also set
+  `destructive_hint` (unset means true) and `idempotent_hint` (true
+  only if a repeated call has no further effect). With retries
+  enabled, `SafeRetryMiddleware` repeats a call after a transient
+  failure if `read_only_hint` or `idempotent_hint` is true, so a wrong
+  hint can make a write run twice. MCP clients can use the hints to
+  decide whether to ask the user before a call.
+  `tests/unit/test_tool_annotations.py` checks that the hints are set
+  and that `read_only_hint` agrees with the `"write"` tag.
 - **Error handling:** Raise `ToolError` for user-facing errors.
   Use `MCPError(code=..., message=...)` with standard error codes for protocol-level errors.
 
