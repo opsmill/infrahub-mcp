@@ -34,7 +34,7 @@ Infrahub 1.12.7, the only version that was tested. These facts limit the design:
 - Infrahub stores an event after the change, and not always in the order of the
   changes. A single change took up to about 6 seconds, and a merge of
   3,000 nodes up to 24 seconds. After the task manager was stopped for 55 seconds,
-  events were stored up to 77 seconds late.
+  events were stored up to 81 seconds late.
 - The query sorts events by time only, and returns at most 50 of them. Its
   `offset` cannot continue reliably between events that have the same time,
   because their order is not fixed.
@@ -70,7 +70,7 @@ Infrahub 1.12.7, the only version that was tested. These facts limit the design:
 - **A poll also reads the last 2 minutes again**, and skips the events that the
   client already has. A later poll therefore returns an event that Infrahub stored
   up to 2 minutes late. 2 minutes are about five times the delay of the merge of
-  3,000 nodes, and longer than the 77 seconds after the stop of the task manager.
+  3,000 nodes, and longer than the 81 seconds after the stop of the task manager.
   Such an event arrives after later ones: the specification of the extension says
   that [clients should tolerate events out of order](https://modelcontextprotocol.io/seps/3415-events-extension#ordering-and-delivery-guarantees).
 - **The cursor contains the whole position of a subscription**, and the client
@@ -135,7 +135,7 @@ Infrahub 1.12.7, the only version that was tested. These facts limit the design:
     because the cursor names at most 1,000 events.
   - A subscription to the nodes of another kind on the same branch reads all of them
     again, because Infrahub cannot filter by kind and the cursor does not name these
-    events. In a simulation of 3,000 events, it sent 62 queries in 7 polls at each
+    events. After a merge of 3,000 nodes, it sent 62 queries in 7 polls at each
     interval, and the subscription that matched the events sent 21 queries in 3 polls.
 - The cursor becomes longer with the number of events of the last 2 minutes, up to
   1,000 events. When more events match a subscription within 2 minutes, the period
