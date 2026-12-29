@@ -183,12 +183,14 @@ that `event_poll_interval` sets. Push and webhook are not offered. For each poll
    translates the arguments of the subscription to the filters of the GraphQL
    query `InfrahubEvent`. For a node event, the first poll also checks that the
    kind and the branch exist.
-3. `infrahub_events.py` reads the events after the cursor, and leaves those of
-   the last 15 seconds (`SETTLE_TIME`) for the next poll. Infrahub can store an
-   event after a later one.
-4. `mcp_events.py` drops the node events of other kinds and the branch events of
-   other branches, because Infrahub has no filter for them, and returns the
-   payloads with the new cursor.
+3. `infrahub_events.py` reads the events that Infrahub has stored since the last
+   poll. It also reads the last 2 minutes again (`LATE_EVENTS`), because Infrahub
+   can store an event after a later one, and skips the events that the cursor
+   names.
+4. `mcp_events.py` drops the node events of other kinds, because Infrahub has no
+   filter for the kind, and the branch events of other branches, because Infrahub
+   has no filter for the branch that was created. It returns the payloads with the
+   new cursor.
 
 An event type follows these rules:
 

@@ -599,15 +599,17 @@ Clients that support MCP resources can read the schema and the branch list as re
 
 ## Events
 
-A client that supports [MCP events](https://modelcontextprotocol.io/extensions/events/overview) can subscribe to the changes in Infrahub. It then asks the server at an interval for the changes since its previous request, and gives each one to the agent. [React to changes in Infrahub](../use-cases/react-to-changes.mdx) shows how an agent uses events, which clients support them, and their [limits](../use-cases/react-to-changes.mdx#limits-of-mcp-events).
+A client that supports [MCP events](https://modelcontextprotocol.io/extensions/events/overview) can subscribe to the changes in Infrahub. It then asks the server at an interval for new events, and gives each one to the agent. [React to changes in Infrahub](../use-cases/react-to-changes.mdx) shows how an agent uses events, which clients support them, and their [limits](../use-cases/react-to-changes.mdx#limits-of-mcp-events).
 
 - **Delivery**: poll only. A client that supports only push or webhook cannot subscribe. [`INFRAHUB_MCP_EVENT_POLL_INTERVAL`](./configuration.mdx#mcp-events) sets the interval that the server recommends, 30 seconds by default.
 - **Start**: a new subscription receives the events from the moment of the subscription, and no earlier ones.
+- **Order**: a poll returns the events in the order of their time. An event that Infrahub stored late arrives after later ones: compare the `timestamp` of the events when the order matters.
+- **Age**: a client can send `maxAgeMs`, to skip the events that are older. A client that sends it with each poll needs a value longer than its poll interval plus the time that Infrahub needs to store an event.
 - **Names**: an event type has the same name as [the event in Infrahub](https://docs.infrahub.app/reference/infrahub-events/overview).
 - **Values**: a payload never contains the value of an attribute. To read a node, call `query_graphql` on the branch of the event with the filter `ids: ["<node_id>"]` on its kind. `get_nodes` has no filter for the ID of a node.
-- **Missing events**: the server reports `truncated` when events may be missing, for example because Infrahub has already deleted them, or because it returned an event that the server cannot read. In that case, read the nodes again.
+- **Missing events**: the server reports `truncated` when events may be missing, for example because Infrahub has already deleted them, which it does after 7 days by default. In that case, read the nodes again. An event that Infrahub stores more than 2 minutes after the change is missed without `truncated`.
 
-Requires Infrahub 1.6.0 or later. The event types are available in read-only mode too.
+Requires Infrahub 1.4.0 or later. The event types are available in read-only mode too.
 
 In a payload, `account_id` and `account_name` can be `null`, when Infrahub does not return them.
 
@@ -628,12 +630,14 @@ In a payload, `account_id` and `account_name` can be `null`, when Infrahub does 
 - **related_node_id** (string): ID of a peer, to get only the events of the nodes whose relationship with this peer is set, added or removed by the same change
 <!-- vale on -->
 
-With the ID of a site as `related_node_id`, the agent receives an event for a new device whose `site` is this site, and for a device that moves to or from it. An update that changes only an attribute of the device does not name its site, so it does not match. There is one exception: Infrahub also names the parent of a node, which is the peer of its relationship of kind Parent. With the ID of a device as `related_node_id`, every update of its interfaces matches when the device is their parent.
+With the ID of a site as `related_node_id`, the agent receives an event for a new device whose `site` is this site, and for a device that moves to or from it. An update that changes only an attribute of the device usually does not name its site, so it does not match. It can match when `site` is a relationship of kind Parent: Infrahub then names the site when the request that updated the device did not contain `site`, and does not name it after a merge or a rebase. To get every update of a node, use `node_id`.
 
-Infrahub reports some changes again on another branch:
+A change of a node with several hundred peers may not match either, because Infrahub limits the number of peers that one event names.
 
-- When a branch is merged, it reports each change of that branch again on the default branch.
-- When a branch is rebased, it reports on that branch each change that comes from the default branch.
+Infrahub also sends events for a node when a branch is merged or rebased:
+
+- After a merge, it sends one event on the default branch for each node that the merge created, updated or deleted there.
+- After a rebase, it sends one event on the rebased branch for each node that is different from the default branch, also when it reported these changes before. It does not report the changes that come from the default branch, except for the nodes of a kind whose schema was changed on the rebased branch.
 
 When the branch of a subscription is deleted, no more events arrive, and the client receives no error.
 
@@ -681,7 +685,7 @@ The branch does not have to exist yet, so an agent can wait until someone create
 - **infrahub.proposed_change.merged**: a proposed change was merged, so its changes are now on the destination branch
 <!-- vale on -->
 
-No event type reports that a proposed change was closed without a merge.
+No event type is only about a proposed change that was closed without a merge. To receive an event for it, subscribe to `infrahub.node.updated` with the `kind` `CoreProposedChange` and the ID of the proposed change as `node_id`. When `attributes` contains `state`, read the state: it is `closed` after someone closed the proposed change, and `canceled` after someone deleted its source branch or merged this branch directly. This subscription does not replace the ones above: Infrahub sends no such event for a rejection, or for a merge with the mutation `CoreProposedChangeMerge`.
 
 #### Arguments
 
@@ -732,5 +736,5 @@ The payload contains no branch and no account.
 - For a node event, the branch does not exist.
 - `node_id`, `related_node_id` or `proposed_change_id` is not a UUID.
 - Infrahub refuses the credentials, or the request contains no credentials in the `token-passthrough` and `basic-passthrough` modes. The code of the error is `-32024` (Forbidden).
-- Infrahub is unavailable, and the subscription is new, or its last successful poll is older than the poll interval plus 5 minutes. Before that, the server returns no event and no error, and the client continues from the same position.
-- Infrahub is older than version 1.6.0.
+- Infrahub is unavailable, and the subscription is new, or the position of its cursor is older than the poll interval plus 5 minutes. Before that, the server returns no event and no error, and the client continues from the same position.
+- Infrahub is older than version 1.4.0.

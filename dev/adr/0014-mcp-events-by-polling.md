@@ -22,21 +22,28 @@ and a server chooses which ones it offers:
 - Webhook: the client registers a callback URL, and the server sends events to it.
 
 Infrahub records an event for each change and returns them with the GraphQL
-query `InfrahubEvent`. Six facts about these events limit the design:
+query `InfrahubEvent`. The measurements in this record were made with
+Infrahub 1.12.7, the only version that was tested. These facts limit the design:
 
 - Infrahub does not check whether the account can view the node of an event. Its
   documentation says that
   [the permission framework is set aside for the activity log](https://docs.infrahub.app/deploy-manage/run-observe/activity-log),
-  which contains the same events. The query can return the values of attributes.
-- Infrahub stores an event up to about 5 seconds after it happened, so a later
-  event can be readable before an earlier one.
-- The query sorts events by time only, and returns at most 50 of them.
+  which contains the same events. In a test, an account without a group received
+  every node event, and a direct query returned the values of the attributes to
+  it. The same account received `PERMISSION_DENIED` when it read the node.
+- Infrahub stores an event after the change, and not always in the order of the
+  changes. A single change took up to about 6 seconds, and a merge of
+  3,000 nodes up to 24 seconds. After the task manager was stopped for 55 seconds,
+  events were stored up to 77 seconds late.
+- The query sorts events by time only, and returns at most 50 of them. Its
+  `offset` cannot continue reliably between events that have the same time,
+  because their order is not fixed.
 - The query has no filter for the kind of a node.
 - Infrahub stores its events in Prefect, which
   [keeps them for 7 days by default](https://docs.prefect.io/v3/advanced/database-maintenance).
   An administrator can change this.
 - The argument that sorts events from the oldest to the newest exists from
-  Infrahub 1.6.0.
+  Infrahub 1.4.0.
 
 ## Decision
 
@@ -58,28 +65,39 @@ query `InfrahubEvent`. Six facts about these events limit the design:
   who cannot view the node. The agent reads the node with a tool, where Infrahub
   checks the permissions. The query does not ask for the values, so they do not
   reach the MCP server either.
-- **The cursor contains the whole position of a subscription**: a time, and the
-  IDs of the events of that time that the client already has. The client keeps
-  it. A cursor that the server cannot read starts the subscription again from
-  now, and the answer reports `truncated`.
-- **A poll leaves the events of the last 15 seconds for the next poll.** Without
-  this delay, the cursor could pass an event that Infrahub has not stored yet.
+- **A poll returns every event that Infrahub has stored until now.** An event
+  therefore arrives at the first poll after Infrahub stored it.
+- **A poll also reads the last 2 minutes again**, and skips the events that the
+  client already has. A later poll therefore returns an event that Infrahub stored
+  up to 2 minutes late. 2 minutes are about five times the delay of the merge of
+  3,000 nodes, and longer than the 77 seconds after the stop of the task manager.
+  Such an event arrives after later ones: the specification of the extension says
+  that [clients should tolerate events out of order](https://modelcontextprotocol.io/seps/3415-events-extension#ordering-and-delivery-guarantees).
+- **The cursor contains the whole position of a subscription**, and the client
+  keeps it. It contains the start of the period that is read again, the time until
+  which every stored event was read, and the events of this period that the client
+  already has. When a poll stopped before the last event, it also contains where the
+  next one continues. A cursor that the server cannot read starts the subscription
+  again from now, and the answer reports `truncated`.
 - **The server says when an event may be missing.** It sets `truncated` in these
   cases:
   - Infrahub has already deleted the events of the time of the cursor. The server
     checks this only when the cursor is more than one hour old.
-  - The client asked for recent events only, with `maxAgeMs`.
-  - 50 events or more have the same time. No query can return the ones after the
-    first 50. This is not expected, because Infrahub records the time in
-    microseconds.
+  - The client asked for recent events only, with `maxAgeMs`, and the server has
+    not yet read all the events before that age.
+  - More than 1,000 events match the subscription within 2 minutes. The server then
+    reads a shorter period again, because the cursor names at most 1,000 events.
+  - 50 events or more have the same time. The server continues after this time,
+    because `offset` could return an event twice or leave one out. This is not
+    expected, because Infrahub records the time in microseconds.
   - An event does not have the fields that the server expects. The server skips
     this event and logs a warning, because an error would stop every later poll at
     the same event.
 - **An outage of Infrahub does not end a subscription.** For the poll interval
-  plus 5 minutes, a poll returns no event and the same cursor, and the server
-  logs a warning. After that time, and for a new subscription, the poll returns
-  the error. When Infrahub refuses the credentials, the poll returns the error at
-  once.
+  plus 5 minutes, counted from the time until which the events were read, a poll
+  returns no event and the same cursor, and the server logs a warning. After that
+  time, and for a new subscription, the poll returns the error. When Infrahub
+  refuses the credentials, the poll returns the error at once.
 
 ## Consequences
 
@@ -100,8 +118,22 @@ query `InfrahubEvent`. Six facts about these events limit the design:
   [client matrix](https://modelcontextprotocol.io/extensions/client-matrix) of
   2026-12-29, these host applications are ChatGPT, OpenClaw and Hermes Agent
   (webhook), and OpenCode and Docker Agent (push).
-- An event arrives at least 15 seconds after the change, and at most the poll
-  interval plus 15 seconds when the client follows the interval.
+- An event arrives after the time that Infrahub needs to store it plus at most the
+  poll interval: with the default interval, usually less than 40 seconds after the
+  change.
+- An event that Infrahub stores more than 2 minutes late is missed, and the server
+  cannot report it. This can happen when the task manager of Infrahub was stopped
+  for longer than about one minute while nodes were changed.
+- When the clock of the MCP server is ahead of the clock of Infrahub, a
+  subscription can miss the changes made directly after its start, for as long as
+  the difference. When the difference is more than 2 minutes, it can miss later
+  changes too.
+- For 2 minutes after a burst of changes, each poll of a subscription that matches
+  them reads their events again: one query for each 50 events.
+- The cursor becomes longer with the number of events of the last 2 minutes, up to
+  1,000 events. When more events match a subscription within 2 minutes, the period
+  that is read again contains only the newest 1,000. An earlier event that Infrahub
+  stores later is then missed.
 - Almost every poll sends a query to Infrahub, also when nothing was changed. The
   load increases with the number of subscriptions.
 - Because Infrahub cannot filter by kind, a poll for one kind reads the node
@@ -112,13 +144,11 @@ query `InfrahubEvent`. Six facts about these events limit the design:
   account cannot view this node.
 - The agent needs a second request to read the values, and the node can have
   changed again in the meantime.
-- An event that Infrahub stores more than 15 seconds late can be missed, and the
-  server cannot report it. The same happens when the clock of the MCP server is
-  more than about 10 seconds ahead of the clock of Infrahub.
-- After a merge, Infrahub reports each change of the branch again on the default
-  branch, so an agent that subscribes to both branches receives both events.
-  After a rebase, it reports on the rebased branch each change that comes from the
-  default branch.
+- After a merge, Infrahub sends one event on the default branch for each node that
+  the merge changed there, so an agent that subscribes to both branches receives
+  the changes twice. After a rebase, it sends one event on the rebased branch for
+  each node that is different from the default branch, also when it already sent an
+  event for these changes.
 - In `none` and `oidc`, the shared account of the server reads the events, so
   every user can subscribe to the same ones.
 - An event can contain text that other people wrote: the name of a branch or of
@@ -128,9 +158,20 @@ query `InfrahubEvent`. Six facts about these events limit the design:
   accepts only the 4.2 releases of FastMCP, from 4.2.12.
 - The code depends on the names and the fields of Infrahub's events, and on the
   time that Infrahub needs to store them. An Infrahub release that changes one of
-  them needs a change in `infrahub_events.py` or `mcp_events.py`.
+  them needs a change in `infrahub_events.py` or `mcp_events.py`. In the source of
+  Infrahub 1.4.0, the query of the events has the arguments and the fields that
+  the server uses, but the server was not tested with a version other than 1.12.7.
 
 ## Alternatives Considered
+
+### Leave the most recent events for the next poll
+
+The first implementation read only the events that were at least 15 seconds old,
+and never read a period again. Rejected because of a test with a merge of
+3,000 nodes: Infrahub stored 1,288 of the 3,000 events more than 15 seconds late,
+when the cursor could already be after them. The client did not receive such an
+event, and the server did not report `truncated`. A longer time would make every
+event arrive later, also after a single change.
 
 ### Push
 
