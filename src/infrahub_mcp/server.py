@@ -20,6 +20,7 @@ from infrahub_mcp.connection import (
 from infrahub_mcp.constants import AUTH_MODE_OIDC
 from infrahub_mcp.context import AppContext, publish_app_context
 from infrahub_mcp.infrahub_errors import infrahub_error_message
+from infrahub_mcp.mcp_events import InfrahubEventsExtension
 from infrahub_mcp.mcp_tasks import InfrahubTasksExtension
 from infrahub_mcp.middleware import (
     configure_middleware,
@@ -77,6 +78,9 @@ configure_middleware(mcp, _config)
 
 # MCP tasks — tools that wait for Infrahub run in the background when the client supports it
 mcp.add_extension(InfrahubTasksExtension(_config))
+
+# MCP events — an agent subscribes to the changes in Infrahub when the client supports it
+mcp.add_extension(InfrahubEventsExtension(_config))
 
 
 @mcp.custom_route("/health", methods=["GET"])

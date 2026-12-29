@@ -52,6 +52,18 @@ When this time has passed, the tool returns `finished: false` and the agent can 
 
 The server keeps its tasks in memory, so a restart ends the tasks that are running, and a server with several replicas needs a load balancer that always sends a client to the same replica. See [Limits of MCP tasks](../use-cases/generators-and-checks.mdx#limits-of-mcp-tasks).
 
+## MCP events
+
+A client that supports [MCP events](https://modelcontextprotocol.io/extensions/events/overview) can subscribe to the changes in Infrahub, such as an update of a node or the merge of a proposed change. The client then polls the MCP server for each of its subscriptions, and your agent receives the changes made since the previous poll.
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `INFRAHUB_MCP_EVENT_POLL_INTERVAL` | Time in seconds that the client waits between two polls of a subscription (5–3600) | `30` |
+
+Your agent learns about a change after at least 15 seconds and at most this time plus 15 seconds, when the client follows the interval. Decrease the value when your agent must react faster. Increase it when many agents subscribe: almost every poll sends a query to Infrahub, and every poll counts for the [rate limit](#rate-limiting).
+
+The value also decides how long a subscription continues while Infrahub is unavailable: this time plus 5 minutes. After that, the poll returns an error, and the client can subscribe again from where it stopped.
+
 ## Rate limiting
 
 Token bucket rate limiter that protects the server from abuse. Disabled by default. Requests that read or cancel an [MCP task](#mcp-tasks) are not counted.

@@ -18,6 +18,7 @@ import contextvars
 import logging
 import secrets
 import time
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, override
 
 import pydantic_core
@@ -404,7 +405,7 @@ class InfrahubConnectionMiddleware(Middleware):
 
 
 class AuditMiddleware(Middleware):
-    """Log every tool call and resource read with structured audit fields.
+    """Log every tool call, resource read and poll of MCP events with structured audit fields.
 
     Produces log lines parseable by log aggregation tools (ELK, Loki,
     Datadog) for usage analytics and incident investigation.
@@ -418,6 +419,14 @@ class AuditMiddleware(Middleware):
         if self._user_claim is not None:
             return get_user_from_token(claim=self._user_claim)
         return "anonymous"
+
+    @override
+    async def on_request(self, context: MiddlewareContext[Any], call_next: CallNext[Any, Any]) -> Any:
+        if context.method == "events/poll":
+            # FastMCP has not checked this message yet: the name can be missing, or any text.
+            name = context.message.get("name") if isinstance(context.message, Mapping) else None
+            logger.info("events_poll event=%.100r user=%s", name, self._get_user())
+        return await call_next(context)
 
     @override
     async def on_call_tool(

@@ -1,19 +1,47 @@
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
 from functools import cache
 from typing import Any
 from unittest.mock import MagicMock
 
+import httpx2
 import pytest
-from fastmcp import Context
+from fastmcp import Client, Context, FastMCP
+from fastmcp.client.transports import StreamableHttpTransport
 from graphql import DocumentNode, ExecutionResult, GraphQLSchema, execute_sync, parse, validate
+from starlette.middleware import Middleware
 
 from infrahub_mcp.config import ServerConfig
 from infrahub_mcp.context import AppContext
+from infrahub_mcp.server import _CredentialsPassthroughASGI
 from infrahub_mcp.session_branch import SessionBranches
 
 
 def make_app_context(client: Any = None, config: ServerConfig | None = None) -> AppContext:
     """Build an ``AppContext`` with fresh session-branch state, as the server lifespan does."""
     return AppContext(client=client, config=config or ServerConfig(), session_branches=SessionBranches())
+
+
+@asynccontextmanager
+async def serve_http(server: FastMCP, config: ServerConfig) -> AsyncGenerator[Callable[..., Client]]:
+    """Run the server over HTTP in this process, and yield a function that builds a client with the given headers."""
+    app = server.http_app(middleware=[Middleware(_CredentialsPassthroughASGI, header=config.token_passthrough_header)])
+
+    def http_client(
+        headers: dict[str, str] | None = None,
+        timeout: httpx2.Timeout | None = None,
+        auth: httpx2.Auth | None = None,
+        **options: Any,
+    ) -> httpx2.AsyncClient:
+        transport = httpx2.ASGITransport(app=app)
+        return httpx2.AsyncClient(transport=transport, headers=headers, timeout=timeout, auth=auth, **options)
+
+    def connect(headers: dict[str, str], **options: Any) -> Client:
+        transport = StreamableHttpTransport("http://127.0.0.1/mcp", headers=headers, httpx_client_factory=http_client)
+        return Client(transport, **options)
+
+    async with app.lifespan(app):
+        yield connect
 
 
 @cache

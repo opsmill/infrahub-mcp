@@ -225,6 +225,13 @@
           "isRequired": false,
           "format": "string",
           "isSecret": false
+        },
+        {
+          "name": "INFRAHUB_MCP_EVENT_POLL_INTERVAL",
+          "description": "Time in seconds that a client subscribed to MCP events waits between two polls, 5 to 3600 (default: 30).",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
         }
       ]
     }
