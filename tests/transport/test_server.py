@@ -18,12 +18,19 @@ from anyio import Path as AsyncPath
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport, StreamableHttpTransport
 from mcp import MCPError
+from mcp.types import TextContent, TextResourceContents
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
 ROOT = Path(__file__).resolve().parents[2]
 Connection = tuple[Client, Path]
+
+
+def _text(content: object) -> str:
+    """Return the text of a content block, failing the test on any other content type."""
+    assert isinstance(content, TextContent | TextResourceContents)
+    return content.text
 
 
 async def _wait_for_event(events: Path, expected: str) -> None:
@@ -147,13 +154,13 @@ async def test_protocol_round_trip(connected: Connection) -> None:
     assert {"get_schema", "get_session_info", "query_graphql"} <= tools
     assert "node_delete" not in tools
     result = await client.call_tool("get_schema", {})
-    assert json.loads(result.content[0].text) == {"TestWidget": "Widget — 東京"}  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+    assert json.loads(_text(result.content[0])) == {"TestWidget": "Widget — 東京"}
     resource = await client.read_resource("infrahub://schema")
-    assert json.loads(resource[0].text) == {"TestWidget": "Widget — 東京"}  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+    assert json.loads(_text(resource[0])) == {"TestWidget": "Widget — 東京"}
     session = await client.call_tool("get_session_info", {})
     assert session.data["has_session_branch"] is False
     prompt = await client.get_prompt("answer_infra_question", {"question": "List widgets"})
-    assert "List widgets" in prompt.messages[0].content.text  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+    assert "List widgets" in _text(prompt.messages[0].content)
 
 
 @pytest.mark.parametrize(
@@ -174,9 +181,9 @@ async def test_legacy_handshake_round_trip(connected: Connection) -> None:
     assert "get_schema" in tools
     assert "node_delete" not in tools
     result = await client.call_tool("get_schema", {})
-    assert json.loads(result.content[0].text) == {"TestWidget": "Widget — 東京"}  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+    assert json.loads(_text(result.content[0])) == {"TestWidget": "Widget — 東京"}
     untraced = await client.call_tool("get_schema", {"branch": "trace-clean"})
-    catalog = json.loads(untraced.content[0].text)  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+    catalog = json.loads(_text(untraced.content[0]))
     assert json.loads(catalog["TestWidget"]) == {"trace_id": "0" * 32, "span_id": "0" * 16, "tracestate": ""}
 
 
@@ -189,7 +196,7 @@ async def test_mounted_resource_template_matches_tool_result(connected: Connecti
     result = await client.call_tool("get_schema", {"kind": "TestWidget"})
     assert str(resource[0].uri) == "infrahub://schema/TestWidget"
     assert resource[0].mime_type == "text/plain"
-    detail = toon.decode(resource[0].text)  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+    detail = toon.decode(_text(resource[0]))
     assert detail == toon.decode(result.data)
     assert detail["label"] == "Widget — 東京"
     assert detail["filters"] == [{"filter": "name__value", "type": "String"}]
@@ -201,7 +208,7 @@ async def test_resource_error_preserves_session(connected: Connection) -> None:
     with pytest.raises(MCPError, match="Schema not found for kind: MissingWidget"):
         await client.read_resource("infrahub://schema/MissingWidget")
     resource = await client.read_resource("infrahub://schema")
-    assert json.loads(resource[0].text) == {"TestWidget": "Widget — 東京"}  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+    assert json.loads(_text(resource[0])) == {"TestWidget": "Widget — 東京"}
 
 
 @pytest.mark.parametrize("tool_name", ["node_delete", "reset_session_branch"])
@@ -220,7 +227,7 @@ async def test_invalid_tool_arguments_preserve_session(connected: Connection) ->
     client, events = connected
     result = await client.call_tool("query_graphql", {"query": 42}, raise_on_error=False)
     assert result.is_error
-    assert "Input should be a valid string" in result.content[0].text  # type: ignore[union-attr]  # ty: ignore[unresolved-attribute]
+    assert "Input should be a valid string" in _text(result.content[0])
     assert "graphql-executed" not in (await AsyncPath(events).read_text(encoding="utf-8")).splitlines()
     assert not (await client.call_tool("get_schema", {})).is_error
 
@@ -232,7 +239,7 @@ async def test_tool_error_does_not_execute_mutation(connected: Connection) -> No
         "query_graphql", {"query": 'mutation { TestWidgetDelete(id: "example") { ok } }'}, raise_on_error=False
     )
     assert result.is_error
-    assert "Mutations are not allowed" in result.content[0].text  # type: ignore[union-attr]  # ty: ignore[unresolved-attribute]
+    assert "Mutations are not allowed" in _text(result.content[0])
     assert "graphql-executed" not in (await AsyncPath(events).read_text(encoding="utf-8")).splitlines()
 
 
@@ -241,7 +248,7 @@ async def test_tool_error_returns_error_result(connected: Connection) -> None:
     client, _ = connected
     result = await client.call_tool("get_schema", {"kind": "MissingWidget"}, raise_on_error=False)
     assert result.is_error
-    text = result.content[0].text  # type: ignore[union-attr]  # ty: ignore[unresolved-attribute]
+    text = _text(result.content[0])
     assert text.startswith("Schema not found for kind: MissingWidget.")
     assert "Remediation:" in text
     assert "Traceback" not in text
@@ -263,7 +270,7 @@ async def test_concurrent_requests_keep_responses_separate(connected: Connection
     client, _ = connected
     branches = [f"request-{index}" for index in range(12)]
     results = await asyncio.gather(*(client.call_tool("get_schema", {"branch": branch}) for branch in branches))
-    assert [json.loads(result.content[0].text) for result in results] == [  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+    assert [json.loads(_text(result.content[0])) for result in results] == [
         {"TestWidget": branch} for branch in branches
     ]
 
@@ -279,7 +286,7 @@ async def test_cancel_cleans_server_work_and_session_remains_usable(connected: C
             await task
         await _wait_for_event(events, "slow-cleaned")
         result = await client.call_tool("get_schema", {})
-        assert json.loads(result.content[0].text) == {"TestWidget": "Widget — 東京"}  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+        assert json.loads(_text(result.content[0])) == {"TestWidget": "Widget — 東京"}
     finally:
         if not task.done():
             task.cancel()
@@ -307,7 +314,7 @@ async def test_trace_context_reaches_sdk_and_is_cleared(
         {"branch": "trace-parent"},
         meta={"traceparent": f"00-{trace_id}-{span_id}-01", "tracestate": tracestate},
     )
-    catalog = json.loads(result.content[0].text)  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+    catalog = json.loads(_text(result.content[0]))
     assert json.loads(catalog["TestWidget"]) == {
         "trace_id": trace_id,
         "span_id": span_id,
@@ -315,7 +322,7 @@ async def test_trace_context_reaches_sdk_and_is_cleared(
     }
 
     untraced = await client.call_tool("get_schema", {"branch": "trace-clean"})
-    catalog = json.loads(untraced.content[0].text)  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+    catalog = json.loads(_text(untraced.content[0]))
     assert json.loads(catalog["TestWidget"]) == {
         "trace_id": "0" * 32,
         "span_id": "0" * 16,
@@ -337,7 +344,7 @@ async def test_concurrent_trace_contexts_stay_separate(connected: Connection) ->
             for trace_id in trace_ids
         )
     )
-    contexts = [json.loads(json.loads(result.content[0].text)["TestWidget"]) for result in results]  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+    contexts = [json.loads(json.loads(_text(result.content[0]))["TestWidget"]) for result in results]
     assert contexts == [
         {"trace_id": trace_id, "span_id": "1234567890abcdef", "tracestate": f"vendor={trace_id}"}
         for trace_id in trace_ids
