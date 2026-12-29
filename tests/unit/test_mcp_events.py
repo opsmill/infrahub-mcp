@@ -28,6 +28,7 @@ from infrahub_mcp.infrahub_events import Cursor
 from infrahub_mcp.mcp_events import InfrahubEventsExtension
 from infrahub_mcp.middleware import configure_middleware
 from infrahub_mcp.server import mcp as infrahub_mcp_server
+from tests.unit import fake_infrahub_events
 from tests.unit.conftest import make_app_context, serve_http
 from tests.unit.fake_infrahub_events import (
     ACCOUNT_ID,
@@ -314,6 +315,80 @@ class TestPayload:
         assert event.data == data
         assert event.event_id == event_id
         assert datetime.fromisoformat(event.timestamp) == ago(20)
+
+
+class TestUnexpectedEvent:
+    """The structure of the events can change with the version of Infrahub."""
+
+    @pytest.mark.parametrize(
+        ("name", "arguments", "valid", "change"),
+        [
+            pytest.param(_CREATED, {"kind": DEVICE}, {"primary_node": _DEVICE_NODE}, {"primary_node": None}, id="node"),
+            pytest.param(
+                _MERGED,
+                {"branch": "feature"},
+                {"source_branch": "feature"},
+                # Infrahub returns an event type that it does not describe in GraphQL without its own fields.
+                {"__typename": "StandardEvent"},
+                id="branch",
+            ),
+            pytest.param(
+                "infrahub.validator.failed",
+                {},
+                {"primary_node": _VALIDATOR_NODE, "related_nodes": [_CHANGE_NODE]},
+                {"related_nodes": []},
+                id="proposed-change",
+            ),
+        ],
+    )
+    async def test_is_skipped_and_reported(  # noqa: PLR0913, PLR0917
+        self,
+        infrahub: FakeInfrahub,
+        clock: Clock,
+        caplog: pytest.LogCaptureFixture,
+        name: str,
+        arguments: dict[str, Any],
+        valid: dict[str, Any],
+        change: dict[str, Any],
+    ) -> None:
+        async with _connect(clock) as subscribe:
+            subscription = subscribe(name, **arguments)
+            await subscription.start()
+            unexpected = infrahub.add(name, ago(40), **{**valid, **change})
+            event_id = infrahub.add(name, ago(20), **valid)
+            result = await subscription.poll()
+            clock.advance(_POLL_INTERVAL)
+            quiet = await subscription.poll()
+
+        assert (_ids(result), result.truncated) == ([event_id], True)
+        assert (quiet.events, quiet.truncated) == ([], False)
+        assert f"events_poll_skipped event={name} id={unexpected} reason=" in caplog.text
+
+    async def test_with_an_invalid_value_is_skipped(
+        self, infrahub: FakeInfrahub, clock: Clock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The filter of the branch would not let this event through.
+        monkeypatch.setattr(fake_infrahub_events, "_matches", lambda *_: True)
+        async with _connect(clock) as subscribe:
+            subscription = subscribe(_CREATED, kind=DEVICE)
+            await subscription.start()
+            infrahub.add_node_event(ago(40), branch=None)
+            event_id = infrahub.add_node_event(ago(20))
+            result = await subscription.poll()
+
+        assert (_ids(result), result.truncated) == ([event_id], True)
+
+    async def test_is_reported_after_the_last_event_of_max_events(self, infrahub: FakeInfrahub, clock: Clock) -> None:
+        async with _connect(clock) as subscribe:
+            subscription = subscribe(_CREATED, kind=DEVICE)
+            await subscription.start()
+            events = [infrahub.add_node_event(ago(50))]
+            infrahub.add(_CREATED, ago(40))
+            events.append(infrahub.add_node_event(ago(30)))
+            results = [await subscription.poll(max_events=1), await subscription.poll(max_events=1)]
+
+        assert [_ids(result) for result in results] == [[event] for event in events]
+        assert [(result.truncated, result.has_more) for result in results] == [(True, True), (False, False)]
 
 
 class TestArguments:

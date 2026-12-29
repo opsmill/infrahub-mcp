@@ -475,8 +475,16 @@ async def _poll(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments
         start = await start_cursor(client, filters, now=now)
         return EventBatch(cursor=start.encode(), truncated=poll.cursor is not None)
 
+    skipped: list[str] = []
+
     async def select(event: StoredEvent) -> Event | None:
-        data = payload.from_infrahub(event.fields)
+        try:
+            data = payload.from_infrahub(event.fields)
+        except (LookupError, TypeError, ValueError) as exc:
+            # Another version of Infrahub can give an event other fields. Raising here would end every later poll too.
+            logger.warning("events_poll_skipped event=%s id=%s reason=%r", name, event.id, str(exc))
+            skipped.append(event.id)
+            return None
         if kinds is not None and not await kinds.includes(event.fields["primary_node"]["kind"]):
             return None
         # Infrahub has no filter for the branch of these events.
@@ -487,4 +495,9 @@ async def _poll(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments
     read = await read_events(
         client, filters, cursor, now=now, select=select, max_age_ms=poll.max_age_ms, max_events=poll.max_events
     )
-    return EventBatch(events=read.events, cursor=read.cursor.encode(), truncated=read.truncated, has_more=read.has_more)
+    return EventBatch(
+        events=read.events,
+        cursor=read.cursor.encode(),
+        truncated=read.truncated or bool(skipped),
+        has_more=read.has_more,
+    )
