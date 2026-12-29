@@ -89,7 +89,7 @@ Three facts limit the design:
   while it runs as a task. The waiting tools therefore limit the size of their
   results and translate connection errors themselves, and the audit log and
   `/metrics` record the call but not its result.
-- The server requires FastMCP 4.2.11 or later. [Version 4.2.0](https://gofastmcp.com/changelog#v4-2-0)
+- The tasks require FastMCP 4.2.11 or later. [Version 4.2.0](https://gofastmcp.com/changelog#v4-2-0)
   added the setting that keeps a finished result for more than 15 minutes.
   [Version 4.2.11](https://gofastmcp.com/changelog#v4-2-11) contains security
   fixes for tasks, and restarts a task worker that stops unexpectedly. Before
