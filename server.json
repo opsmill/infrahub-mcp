@@ -220,6 +220,13 @@
           "isSecret": false
         },
         {
+          "name": "INFRAHUB_MCP_SKILLS_ENABLED",
+          "description": "Serve agent skills to MCP clients that support the MCP Skills extension; in read-only mode, the skill for changes is left out (default: false).",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
           "name": "INFRAHUB_MCP_TASK_TIMEOUT",
           "description": "Longest time in seconds that a tool call running as an MCP task waits for Infrahub, 60 to 86400 (default: 3600).",
           "isRequired": false,
