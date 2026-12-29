@@ -67,13 +67,14 @@ async def _find_peers(
     client: InfrahubClient, relationship: RelationshipSchemaAPI, references: list[str], branch: str
 ) -> list[str]:
     """Return the ID of each peer, or raise when Infrahub has no such node of the kind that the relationship accepts."""
-    not_found = f"Peer not found for the relationship {relationship.name!r} to {relationship.peer}."
     ids: dict[str, str] = {}
     for reference in references:
         try:
             peer = await resolve_node_ref(client, reference, branch=branch)
         except NodeResolutionError as exc:
-            msg = f"{not_found} {exc} {_PEER_FORMAT}."
+            msg = (
+                f"Invalid peer for the relationship {relationship.name!r} to {relationship.peer}. {exc} {_PEER_FORMAT}."
+            )
             raise InvalidFieldError(msg) from exc
         ids[reference] = peer if isinstance(peer, str) else str(peer.id)
 
@@ -85,7 +86,10 @@ async def _find_peers(
     found = {node["id"] for node in edges(data, relationship.peer)}
     missing = [reference for reference, peer_id in ids.items() if peer_id not in found]
     if missing:
-        msg = f"{not_found} No {relationship.peer} node matches {', '.join(missing)} on branch {branch!r}."
+        msg = (
+            f"Peer not found for the relationship {relationship.name!r} to {relationship.peer}. "
+            f"No {relationship.peer} node matches {', '.join(missing)} on branch {branch!r}."
+        )
         raise InvalidFieldError(msg)
     return peer_ids
 

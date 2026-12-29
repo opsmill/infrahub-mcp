@@ -142,3 +142,14 @@ def infrahub_error_message(exc: BaseException) -> tuple[int, str] | None:
             reason = str(exc).rstrip(".") or type(exc).__name__
             return _UNAVAILABLE, _URL_CREDENTIALS.sub("", message.format(exc=exc, reason=reason))
     return _status_message(exc)
+
+
+def find_infrahub_error(exc: BaseException) -> tuple[BaseException, int, str] | None:
+    """Return the first of ``exc`` and its cause that has a message, with its JSON-RPC code and that message.
+
+    FastMCP and the tools raise a ``ToolError`` from an error of the SDK, which is then only the cause.
+    """
+    for error in (exc, exc.__cause__):
+        if error is not None and (found := infrahub_error_message(error)) is not None:
+            return error, *found
+    return None

@@ -59,7 +59,7 @@ from infrahub_mcp.constants import (
     AUTH_MODE_TOKEN_PASSTHROUGH,
     PASSTHROUGH_AUTH_MODES,
 )
-from infrahub_mcp.infrahub_errors import infrahub_error_message
+from infrahub_mcp.infrahub_errors import find_infrahub_error
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -388,12 +388,9 @@ class InfrahubConnectionMiddleware(Middleware):
         except MCPError:
             raise
         except Exception as exc:
-            for original in (exc, exc.__cause__):
-                if original is not None and (found := infrahub_error_message(original)) is not None:
-                    break
-            else:
+            if (found := find_infrahub_error(exc)) is None:
                 raise
-            code, message = found
+            original, code, message = found
             if context.method == "tools/call":
                 raise ToolError(message) from original
             raise MCPError(code=code, message=message) from original

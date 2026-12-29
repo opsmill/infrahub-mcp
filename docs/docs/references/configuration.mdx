@@ -78,10 +78,10 @@ When the MCP server cannot connect to Infrahub, for example during a restart, it
 
 The server makes a new attempt when both conditions are true:
 
-- The request reads a resource, or calls a tool that only reads data. A write tool, such as `node_upsert`, runs once. So do `wait_for_task`, `wait_for_proposed_change_checks` and `get_branch_diff`: they already continue when the connection is lost during their wait, and a new attempt would start the wait of up to 50 seconds again.
+- The request reads a resource, or calls a tool that only reads data. A write tool, such as `node_upsert`, runs once. So do `wait_for_task`, `wait_for_proposed_change_checks` and `get_branch_diff`: once they have started to wait, they already [continue when Infrahub is unavailable for up to two minutes](./methods.mdx#diffs-tasks-and-checks), and a new attempt would start the wait of up to 50 seconds again.
 - The connection to Infrahub is refused, is lost, or is not established within `INFRAHUB_CONNECT_TIMEOUT` seconds (10 by default).
 
-When Infrahub accepts the connection but does not answer within `INFRAHUB_TIMEOUT` seconds, or answers with an HTTP error other than 429, your agent receives the error at once. When Infrahub answers with HTTP 429 (too many requests), the Infrahub SDK sends the request again up to 10 times, whatever the value of `INFRAHUB_MCP_RETRY_MAX_ATTEMPTS`.
+For the resources and all the other tools, when Infrahub accepts the connection but does not answer within `INFRAHUB_TIMEOUT` seconds, or answers with an HTTP error other than 429, your agent receives the error at once. When Infrahub answers with HTTP 429 (too many requests), the Infrahub SDK sends the request again up to 10 times, whatever the value of `INFRAHUB_MCP_RETRY_MAX_ATTEMPTS`.
 
 With `INFRAHUB_MCP_RETRY_MAX_ATTEMPTS=3`, the delays are 1, 2 and 4 seconds. When nothing answers at the address of Infrahub, each connection of an attempt can also take up to `INFRAHUB_CONNECT_TIMEOUT` seconds. One attempt can open more than one connection, for example one to check the cached schema and one for the query. Choose values that keep the total below the time that your MCP client waits for an answer.
 

@@ -262,9 +262,10 @@ _KEY = f"a: 1}}) {{ count }} }} mutation M {{ {_MERGE} }} query Q {{ DcimDevice(
 async def test_refuses_a_peer_that_infrahub_would_read_as_graphql(node_id: str | None, name: str, peer: object) -> None:
     infrahub = FakeInfrahub()
 
-    with pytest.raises(ToolError, match=r"(?s)Nothing was saved"):
+    with pytest.raises(ToolError, match=r"(?s)Nothing was saved") as raised:
         await node_upsert(ctx=_ctx(infrahub), kind=_DEVICE, id=node_id, data={"name": "leaf-1", name: peer})
 
+    assert "not found" not in str(raised.value)  # the agent could create a second peer
     assert infrahub.mutations == []
     assert not any("Merge" in document for document in infrahub.documents)
 

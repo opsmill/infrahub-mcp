@@ -135,6 +135,11 @@ def _basic(username: str, password: str) -> dict[str, str]:
     return {"Authorization": f"Basic {base64.b64encode(f'{username}:{password}'.encode()).decode()}"}
 
 
+def _caused_by(error: Exception, cause: Exception) -> Exception:
+    error.__cause__ = cause
+    return error
+
+
 def _token_passthrough() -> AppContext:
     return make_app_context(config=ServerConfig(auth_mode="token-passthrough"))
 
@@ -527,6 +532,11 @@ class TestErrorsInATask:
             ),
             pytest.param(
                 ToolError("Infrahub has no task with this ID."), "Infrahub has no task with this ID.", id="tool-error"
+            ),
+            pytest.param(
+                _caused_by(ToolError("The default branch is not known."), ServerNotReachableError(address=_ADDRESS)),
+                f"Infrahub is unreachable at {_ADDRESS}. Check that the instance is running.",
+                id="unreachable-as-the-cause-of-a-tool-error",
             ),
         ],
     )

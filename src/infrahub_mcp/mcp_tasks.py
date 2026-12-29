@@ -34,7 +34,7 @@ from mcp_types import INVALID_PARAMS
 from infrahub_mcp.auth import get_caller_identity, passthrough_credentials
 from infrahub_mcp.connection import get_client, is_passthrough
 from infrahub_mcp.context import get_app_context, get_published_app_context, runs_as_task
-from infrahub_mcp.infrahub_errors import infrahub_error_message, is_outage
+from infrahub_mcp.infrahub_errors import find_infrahub_error, is_outage
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
@@ -156,9 +156,10 @@ async def infrahub_client(ctx: Context) -> AsyncGenerator[InfrahubClient]:
         try:
             yield get_client(ctx)
         except Exception as exc:
-            if (found := infrahub_error_message(exc)) is None:
+            if (found := find_infrahub_error(exc)) is None:
                 raise
-            raise ToolError(found[1]) from exc
+            original, _, message = found
+            raise ToolError(message) from original
 
 
 class Wait:
