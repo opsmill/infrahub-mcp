@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 import pytest
+from fastmcp_events import poll_events_mcp
 from fastmcp_tasks import call_tool_task
 
 if TYPE_CHECKING:
     from fastmcp import Client
+    from fastmcp_events import EventOccurrence, PollEventsResult
     from infrahub_sdk import InfrahubClient
 
 # Without it, an operation that never ends would use the whole time of the CI job.
@@ -30,6 +32,51 @@ async def run_as_task(client: Client, tool: str, arguments: dict[str, Any]) -> d
     async with asyncio.timeout(_MAX_WAIT_SECONDS):
         handle = await call_tool_task(client, tool, arguments)
         return (await handle.result()).data
+
+
+class Subscription:
+    """A subscription to one event type, which polls as an MCP client does and keeps the events."""
+
+    def __init__(self, client: Client, name: str, arguments: dict[str, Any]) -> None:
+        self._client = client
+        self._name = name
+        self._arguments = arguments
+        self.cursor: str | None = None
+        self.events: list[EventOccurrence] = []
+
+    @classmethod
+    async def start(cls, client: Client, name: str, **arguments: Any) -> Self:
+        """Return a subscription to the changes that are made after this call."""
+        subscription = cls(client, name, arguments)
+        first = await subscription.poll()
+        assert first.events == []
+        return subscription
+
+    def copy(self) -> Subscription:
+        """Return another subscription that continues from the same cursor."""
+        copy = Subscription(self._client, self._name, self._arguments)
+        copy.cursor = self.cursor
+        return copy
+
+    async def poll(self, **options: Any) -> PollEventsResult:
+        """Send one poll."""
+        result = await poll_events_mcp(self._client, self._name, self._arguments, cursor=self.cursor, **options)
+        assert result.truncated is False
+        self.cursor = result.cursor
+        self.events += result.events
+        return result
+
+    async def wait_for(self, **fields: Any) -> list[dict[str, Any]]:
+        """Poll until the payload of an event has these fields, and return the payloads of all the events so far.
+
+        The events arrive in the order of the changes, so the result also has an event of an earlier
+        change that the subscription must not return.
+        """
+        async with asyncio.timeout(_MAX_WAIT_SECONDS):
+            while not any(fields.items() <= event.data.items() for event in self.events):
+                if not (await self.poll()).has_more:
+                    await asyncio.sleep(1)
+        return [event.data for event in self.events]
 
 
 def tool_text(result: Any) -> str:

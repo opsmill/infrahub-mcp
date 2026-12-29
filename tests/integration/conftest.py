@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from fastmcp import Client
+from fastmcp_events import EventsClientExtension
 from infrahub_sdk import Config, InfrahubClient
 from infrahub_testcontainers import __version__ as testcontainers_version
 from infrahub_testcontainers.container import PROJECT_ENV_VARIABLES, InfrahubDockerCompose
@@ -256,7 +257,7 @@ async def mcp_client(seeded_infrahub: dict[str, object]) -> AsyncIterator[Client
     """
     from infrahub_mcp.server import mcp  # noqa: PLC0415 - import after seeded_infrahub sets env
 
-    async with Client(mcp) as client:
+    async with Client(mcp, extensions=[EventsClientExtension()]) as client:
         yield client
 
 

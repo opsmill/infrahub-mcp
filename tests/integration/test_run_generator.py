@@ -17,7 +17,7 @@ from fastmcp.exceptions import ToolError
 from infrahub_sdk import Config, InfrahubClient
 from infrahub_sdk.testing.repository import GitRepo
 
-from tests.integration._util import require_infrahub, run_as_task
+from tests.integration._util import Subscription, require_infrahub, run_as_task
 from tests.integration.conftest import ADMIN_TOKEN
 from tests.integration.fixtures.seed import WIDGET_KIND
 
@@ -112,6 +112,37 @@ async def test_failed_generator_returns_the_reason_for_each_node(
     created = await infrahub_client.filters(kind="BuiltinTag", name__value="generated-alpha", branch=task["branch"])
     assert len(created) == 1, f"the generator did not run for {alpha_id}"
     assert widget.data["branch"] == task["branch"]
+
+
+@pytest.mark.parametrize(("color", "result"), [("green", "passed"), (None, "failed")], ids=["passed", "failed"])
+@pytest.mark.usefixtures("alpha_id")
+async def test_agent_is_told_the_result_of_a_validator(
+    session_client: Client, infrahub_client: InfrahubClient, color: str | None, result: str
+) -> None:
+    """The checks of a proposed change run the generator, which fails for a widget without a color."""
+    await require_infrahub(infrahub_client, _NODE_NAMES_VERSION)
+    definition = await infrahub_client.get(kind="CoreGeneratorDefinition", name__value=_GENERATOR)
+    await session_client.call_tool(
+        "node_upsert",
+        {"kind": "CoreGeneratorDefinition", "id": definition.id, "data": {"execute_in_proposed_change": True}},
+    )
+    name = f"widget-{uuid4().hex[:8]}"
+    widget = {"name": name, "color": color, "member_of_groups": _GROUP}
+    await session_client.call_tool("node_upsert", {"kind": WIDGET_KIND, "data": widget})
+    proposed_change = (await session_client.call_tool("propose_changes", {"title": name})).data["id"]
+    subscription = await Subscription.start(
+        session_client, f"infrahub.validator.{result}", proposed_change_id=proposed_change
+    )
+
+    kind = "CoreGeneratorValidator"
+    events = await subscription.wait_for(validator_kind=kind)
+    assert {event["proposed_change_id"] for event in events} == {proposed_change}
+    # The other validators send events too: the one of the repository also passes.
+    assert [event["validator_kind"] for event in events].count(kind) == 1
+    checks = await run_as_task(
+        session_client, "wait_for_proposed_change_checks", {"proposed_change_id": proposed_change}
+    )
+    assert checks["result"] == result, checks
 
 
 async def test_generator_does_not_run_for_a_node_outside_its_group(
