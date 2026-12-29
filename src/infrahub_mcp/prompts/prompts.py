@@ -136,30 +136,42 @@ Follow these steps in order:
 Read `infrahub://schema/{kind_ref}` to confirm:
 - Required vs optional attributes
 - Valid attribute names and types
-- Relationship structure
+- Relationship names, the kind of their peers, and their cardinality
 
 {catalog_hint}
 
 ### Step 2 — Apply the change
 - To **create or update** a node: call `node_upsert(kind="{kind_ref}", data={{...}})`.
   - Omit `id`/`hfid` to create; supply one to update an existing node.
+  - `data` contains attributes and relationships. Name a peer by its ID, or by its kind and human-friendly ID, \
+such as `LocationSite__atl1`.
 - To **delete** a node: call `node_delete(kind="{kind_ref}", id=... or hfid=...)`.
   - **Always confirm with the user before deleting.**
+- To create nodes with a **generator**: call `get_generators()` to find it, `run_generator(generator=...)` to start \
+it, then `wait_for_task` with the returned `task_id`.
 
 ### Step 3 — Verify the change
 Call `get_session_info` to get the session branch name, then read back the affected nodes with \
 `get_nodes(kind="{kind_ref}", branch=<session branch>)` to confirm the change was applied correctly. \
-Without `branch`, `get_nodes` reads the default branch, which does not contain the change yet.
+Without `branch`, `get_nodes` reads the default branch, which does not contain the change yet. \
+To list every node that changed on the session branch, call `get_branch_diff`.
 
 ### Step 4 — Propose for review
 Call `propose_changes(title=..., description=...)` to open a proposed change for human review.
 
+### Step 5 — Wait for the checks
+Call `wait_for_proposed_change_checks(proposed_change_id=<id returned by propose_changes>)`, then tell the user \
+whether the checks passed and why any of them failed. `finished: false` is not a success: follow the `message` of \
+the result.
+
 ### Safety reminders
 {branch_reminder}
 - The default branch is **never modified directly**.
-- You can continue making changes after calling `propose_changes`.
-- Only scalar attributes are supported in `node_upsert` data — \
-use `mutate_graphql` for relationship mutations."""
+- **Never merge** the proposed change, even when its checks passed: a human reviews it and merges it in Infrahub.
+- You can continue making changes after calling `propose_changes`, but Infrahub does not run the checks again \
+until you start them: see `wait_for_proposed_change_checks`.
+- `node_upsert` adds peers to a relationship of cardinality many, and never removes one: \
+use `mutate_graphql` to remove a peer."""
 
     return [Message(body)]
 

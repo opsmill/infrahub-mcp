@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
 import pytest
+from httpx import LocalProtocolError
 from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError, ServerNotResponsiveError
 from starlette.testclient import TestClient
 
@@ -100,6 +101,29 @@ class TestHealthEndpoint:
             data = response.json()
             assert data["status"] == "unhealthy"
             assert "invalid token" in data["reason"].lower()
+
+    def test_refused_header_does_not_show_the_token(self) -> None:
+        """Anybody can read this endpoint, and httpx writes the header that it refuses in the text of the error."""
+        mock_client = MagicMock()
+        refused = LocalProtocolError("Illegal header value b'secret-token\\n'")
+        mock_client.get_version = AsyncMock(side_effect=refused)
+
+        with patch("infrahub_mcp.connection.InfrahubClient", return_value=mock_client):
+            response = TestClient(mcp.http_app()).get("/health")
+
+        assert response.status_code == 503
+        assert "secret-token" not in response.text
+        assert "Check that the credentials have no space or line break" in response.json()["reason"]
+
+    def test_error_without_a_known_cause_gives_no_reason(self) -> None:
+        mock_client = MagicMock()
+        mock_client.get_version = AsyncMock(side_effect=ValueError("internal detail"))
+
+        with patch("infrahub_mcp.connection.InfrahubClient", return_value=mock_client):
+            response = TestClient(mcp.http_app()).get("/health")
+
+        assert response.status_code == 503
+        assert response.json() == {"status": "unhealthy"}
 
     def test_unhealthy(self) -> None:
         mock_client = MagicMock()

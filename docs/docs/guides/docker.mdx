@@ -68,6 +68,12 @@ services:
 
 Replace `infrahub-server` with the service name of your Infrahub instance.
 
+## Run one container, or send each client to the same container
+
+The MCP server keeps its [MCP tasks](../use-cases/generators-and-checks.mdx#what-you-experience-while-infrahub-works) and the session branch of each caller in the memory of one container, and containers do not share them. Run one container. If you run several behind a load balancer, configure the load balancer to always send a client to the same container. Otherwise tasks fail, and a write can create a second session branch.
+
+When the container restarts, the tasks that are running end. The work continues in Infrahub, and the agent can call the same tool again to get the result, with the same Infrahub ID or, for `get_branch_diff`, with the name of the branch.
+
 ## Connect your MCP client
 
 Once the container is running, point your MCP client at the HTTP endpoint instead of running a local subprocess:

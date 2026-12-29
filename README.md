@@ -45,6 +45,7 @@ infrahub-mcp --transport streamable-http --host 0.0.0.0 --port 8001
 - **Explore your schema without leaving the conversation** — the server exposes your catalog, per-kind attribute/filter maps, and the GraphQL SDL as MCP resources.
 - **Make changes on isolated branches** — every write targets a session branch that the server creates on the first write (named `mcp/session-YYYYMMDD-<hex>` unless you set `INFRAHUB_MCP_BRANCH_PATTERN`); the default branch is never touched directly.
 - **Submit changes for human review** — call `propose_changes` to open a Proposed Change for approval before merging.
+- **Run Generators and follow the checks** — the agent runs a Generator on the session branch, lists what changed with `get_branch_diff`, and tells you whether the checks of the proposed change passed. With a client that supports [MCP tasks](https://modelcontextprotocol.io/extensions/tasks/overview), the agent continues to work while it waits for Infrahub.
 - **Run arbitrary GraphQL** — execute any query or mutation against the Infrahub API when you need full control.
 
 ## Documentation
@@ -52,6 +53,7 @@ infrahub-mcp --transport streamable-http --host 0.0.0.0 --port 8001
 Full documentation, including client configuration for Cursor, VS Code, Claude Desktop, and Claude Code, is available at the [Infrahub MCP Server docs site](https://docs.infrahub.app/mcp).
 
 - [Installation and client setup](https://docs.infrahub.app/mcp/getting-started/installation)
+- [Run a Generator and wait for the checks](https://docs.infrahub.app/mcp/use-cases/generators-and-checks)
 - [Docker / sidecar deployment](https://docs.infrahub.app/mcp/guides/docker-compose)
 - [Authentication modes](https://docs.infrahub.app/mcp/references/authentication)
 - [Configuration reference](https://docs.infrahub.app/mcp/references/configuration)
