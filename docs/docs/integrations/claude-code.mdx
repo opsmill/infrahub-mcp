@@ -93,6 +93,30 @@ Invoke the `infrahub_agent` system prompt directly:
 
 The prompt teaches Claude the schema-discovery pattern, the session-branch write workflow, and when to use each tool. It dynamically reflects read-only mode — if the server is running with `INFRAHUB_MCP_READ_ONLY=true`, the prompt tells the model that write paths are unavailable.
 
+## Using the agent skills
+
+With the [agent skills](../references/configuration.mdx#agent-skills) of the server, Claude loads the steps to answer a question about your infrastructure data, or to make a change, when your request matches them. You do not select a prompt first.
+
+To turn the skills on, add `"INFRAHUB_MCP_SKILLS_ENABLED": "true"` to the `env` block of the server in `.mcp.json`, then restart Claude Code. For a [remote server](#remote-server), the operator sets this variable on the server.
+
+Ask your question as usual, or type the name of a skill as `<server>:<skill>`. With the server name `infrahub` from this page:
+
+```text
+/infrahub:answer-infra-question How many devices are in the site atl1?
+```
+
+You need Claude Code v2.1.331 or later. Your plan and your organization's settings decide whether skills from MCP servers are on. These skills do not load in:
+
+- `claude -p`, GitHub Actions and the Claude Agent SDK.
+- The **Code** tab of the Claude desktop app, when the server comes from `claude_desktop_config.json`.
+
+The Claude Code documentation has the [current requirements and the other cases](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers).
+
+### Other prompts and skills for the same request
+
+- The `/` menu also lists the `answer_infra_question` and `make_infra_change` prompts. Use the skill when it is available, because it has steps that the prompt does not have. For example, the skill tells Claude not to report the first page of a long list as the full list, and to check the session branch before the first write.
+- If you also installed the plugin from [opsmill/infrahub-skills](https://github.com/opsmill/infrahub-skills), its `infrahub-analyzing-data` skill covers the same questions as `answer-infra-question`. Claude Code can list both, and which one Claude loads is not known. To choose, type the name of the skill.
+
 ## CLAUDE.md conventions
 
 If you're adding the MCP server to a shared repository, document the expected workflow in `CLAUDE.md` so collaborators' sessions behave consistently. Example snippet:

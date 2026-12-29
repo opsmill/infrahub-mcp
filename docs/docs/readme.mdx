@@ -40,6 +40,7 @@ All writes are branch-isolated and require human approval before merging — age
   - `answer_infra_question` gives an agent the steps to answer a question from Infrahub data.
   - `make_infra_change` gives an agent the steps to make a change and open a Proposed Change.
   - `explore_schema` gives an agent the steps to read the schema of the instance or of one kind.
+- **Agent skills** (off by default): your agent loads the steps to answer a question or to make a change when they match your request, without a prompt that you select. See [Agent skills](./references/configuration.mdx#agent-skills).
 - **Middleware** — 17-layer production middleware stack with rate limiting, retry with exponential backoff, response caching, scope-based auth, OpenTelemetry tracing, Prometheus metrics, and read-only mode — all opt-in via environment variables.
 - **Infrastructure** — Dockerfile for container deployment, Docker Compose sidecar configuration, Streamable HTTP transport support, `/health` and `/metrics` endpoints.
 
