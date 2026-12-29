@@ -10,8 +10,8 @@ it needs longer when its task manager was stopped. An event can therefore appear
 of a caller. Two rules find it without a delay for the other events:
 
 - A read returns all the events that Infrahub has stored.
-- The next read starts again ``LATE_EVENTS`` before the start of this one. The cursor names the
-  events of this period that the caller already has.
+- The next read starts again at the first time that was less than ``LATE_EVENTS`` ago when this one
+  passed it. The cursor names the events from this time on that the caller already has.
 
 A read can take several polls, because each poll has a limit. The cursor then also says where the
 next poll continues.
@@ -184,11 +184,11 @@ async def _start_poll(
     client: InfrahubClient, cursor: Cursor, *, now: datetime, max_age_ms: int | None
 ) -> tuple[datetime, datetime, bool]:
     """Return the start of the next read, the position of this poll, and whether it misses events."""
-    time, position = cursor.time, cursor.position
-    if position is None:
-        # This read misses an event that Infrahub stores from now on with a time before its position. The next read
-        # finds it, because its start is counted from now, and not from the end of this read, which can be much later.
-        time, position = max(time, now - LATE_EVENTS), time
+    time, position = cursor.time, cursor.position or cursor.time
+    if position <= time:
+        # Each event before ``position`` was more than ``LATE_EVENTS`` old when this read passed it, so Infrahub had
+        # stored it. This is not certain once ``position`` is after ``time``: ``time`` then stays until the read ends.
+        time = max(time, now - LATE_EVENTS)
     # A ``timedelta`` cannot hold every number that a client can send, so the ages are compared as numbers.
     if max_age_ms is not None and (now - position) / timedelta(milliseconds=1) > max_age_ms:
         position = now - timedelta(milliseconds=max_age_ms)

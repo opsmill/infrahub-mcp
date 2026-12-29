@@ -208,6 +208,19 @@ class TestLateEvent:
         assert (second.events, second.has_more) == (others[2:], False)
         assert third.events == [late]
 
+    async def test_long_read_does_not_make_the_next_one_long(self, infrahub: FakeInfrahub) -> None:
+        """The next read leaves out the events that were more than two minutes old when this read passed them."""
+        for number in range(2 * MAX_PAGES * PAGE_SIZE):
+            infrahub.add_node_event(ago(3000 - number))
+        cursor, polls = _from(ago(3000)), 0
+        while not polls or cursor.position is not None:
+            now = NOW + polls * timedelta(seconds=100)
+            cursor = (await _read(infrahub, cursor, now=now)).cursor
+            polls += 1
+
+        assert polls == 3
+        assert cursor == Cursor(time=now - LATE_EVENTS, read_until=now)
+
     @pytest.mark.parametrize(("max_events", "seed"), [(None, 0), (None, 1), (50, 2), (50, 3), (7, 4), (7, 5), (1, 6)])
     async def test_random_changes(self, infrahub: FakeInfrahub, max_events: int | None, seed: int) -> None:
         """Each event is returned once, whatever its delay, the time of the polls and the replica that answers."""
@@ -471,3 +484,9 @@ class TestStart:
 
         assert not read.truncated
         assert len(infrahub.queries) == 1
+
+    async def test_checks_the_oldest_event_from_one_hour_on(self, infrahub: FakeInfrahub) -> None:
+        read = await _read(infrahub, _from(ago(3601)))
+
+        assert read.truncated
+        assert len(infrahub.queries) == 2
