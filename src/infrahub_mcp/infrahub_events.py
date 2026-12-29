@@ -36,10 +36,6 @@ PAGE_SIZE = 50
 MAX_PAGES = 10
 # A cursor of a client that reads regularly is newer than this, and Infrahub keeps its events for days.
 _CHECK_RETENTION_AFTER = timedelta(hours=1)
-# When more than a page of events have the same time, their order can change from one page to the next, so that
-# no page has one of them. Reading them again with another page size finds it. If the last size does not, the
-# read says that an event may be missing.
-_SAME_TIME_PAGE_SIZES = range(PAGE_SIZE, 20, -3)
 _TICK = timedelta(microseconds=1)
 
 # Never the value of an attribute: Infrahub does not check here that the account can view the node.
@@ -52,7 +48,6 @@ query Events(
   $since: DateTime
   $until: DateTime
   $limit: Int
-  $offset: Int
 ) {
   InfrahubEvent(
     event_type: $event_type
@@ -63,9 +58,7 @@ query Events(
     until: $until
     order: ASC
     limit: $limit
-    offset: $offset
   ) {
-    count
     edges {
       node {
         id
@@ -154,41 +147,16 @@ class _Page:
     is_complete: bool = True
 
 
-async def _query(  # noqa: PLR0913  # pylint: disable=too-many-arguments
-    client: InfrahubClient,
-    filters: EventFilters,
-    *,
-    since: datetime,
-    until: datetime,
-    limit: int = PAGE_SIZE,
-    offset: int = 0,
-) -> tuple[list[StoredEvent], int]:
-    """Return one page of the events from ``since`` to ``until``, both included, and the number of all of them."""
+async def _query(
+    client: InfrahubClient, filters: EventFilters, *, since: datetime, until: datetime
+) -> list[StoredEvent]:
+    """Return the first page of the events from ``since`` to ``until``, both included."""
     period = {"since": since.isoformat(), "until": until.isoformat()}
-    data = await client.execute_graphql(
-        query=_EVENTS_QUERY, variables={**filters, **period, "limit": limit, "offset": offset}
-    )
-    events = [
+    data = await client.execute_graphql(query=_EVENTS_QUERY, variables={**filters, **period, "limit": PAGE_SIZE})
+    return [
         StoredEvent(id=node["id"], time=datetime.fromisoformat(node["occurred_at"]), fields=node)
         for node in edges(data, "InfrahubEvent")
     ]
-    return events, data["InfrahubEvent"]["count"]
-
-
-async def _read_same_time(
-    client: InfrahubClient, filters: EventFilters, time: datetime
-) -> tuple[list[StoredEvent], bool]:
-    """Return all the events of ``time``, which are more than a page, and whether none is missing."""
-    found: dict[str, StoredEvent] = {}
-    for limit in _SAME_TIME_PAGE_SIZES:
-        offset, count = 0, 1
-        while offset < count:
-            events, count = await _query(client, filters, since=time, until=time, limit=limit, offset=offset)
-            found |= {event.id: event for event in events}
-            offset += limit
-        if len(found) >= count:
-            return list(found.values()), True
-    return list(found.values()), False
 
 
 async def _next_page(client: InfrahubClient, filters: EventFilters, cursor: Cursor, until: datetime) -> _Page:
@@ -196,15 +164,16 @@ async def _next_page(client: InfrahubClient, filters: EventFilters, cursor: Curs
 
     The position after them is always later than ``cursor``, so the caller cannot read the same page for ever.
     """
-    events, _ = await _query(client, filters, since=cursor.time, until=until)
+    events = await _query(client, filters, since=cursor.time, until=until)
     if len(events) < PAGE_SIZE:
         return _Page(events=events, after=Cursor(time=until + _TICK), is_last=True)
     last = events[-1].time
     if last > cursor.time:
         # More events can have the time of the last one, so the next page starts at that time again.
         return _Page(events=events, after=Cursor(time=last, seen=frozenset(e.id for e in events if e.time == last)))
-    events, is_complete = await _read_same_time(client, filters, cursor.time)
-    return _Page(events=events, after=Cursor(time=cursor.time + _TICK), is_complete=is_complete)
+    # Infrahub gives each event its own time in microseconds, so a page of events with one time is not expected.
+    # No query can return the rest of them, if there are more.
+    return _Page(events=events, after=Cursor(time=cursor.time + _TICK), is_complete=False)
 
 
 async def _stores_events_until(client: InfrahubClient, time: datetime) -> bool:

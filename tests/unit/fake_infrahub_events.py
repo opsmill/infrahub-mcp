@@ -80,7 +80,7 @@ type Branch {{
 type Query {{
   Branch: [Branch!]!
   InfrahubEvent(
-    limit: Int offset: Int event_type: [String!] primary_node__ids: [String!] related_node__ids: [String!]
+    limit: Int event_type: [String!] primary_node__ids: [String!] related_node__ids: [String!]
     since: DateTime until: DateTime branches: [String!] order: EventSortOrder = DESC
   ): Events!
 }}
@@ -130,8 +130,6 @@ class FakeInfrahub:
         self.requests: Counter[str] = Counter()
         self.tokens: list[str | None] = []
         self.failure: Callable[[str], httpx.Response | Exception | None] = lambda _: None
-        # IDs of the events that Infrahub counts but does not return.
-        self.hidden: set[str] = set()
 
     def add(self, event_type: str, time: datetime, **fields: Any) -> str:
         """Store an event, and return its ID."""
@@ -228,21 +226,18 @@ class FakeInfrahub:
             for name in self.branches
         ]
 
-    def _resolve_events(
-        self, _info: Any, *, order: str, limit: int = 10, offset: int = 0, **filters: Any
-    ) -> dict[str, Any]:
+    def _resolve_events(self, _info: Any, *, order: str, limit: int = 10, **filters: Any) -> dict[str, Any]:
         if limit > 50:
             msg = "The parameter 'limit' can't be above 50"
             raise ValueError(msg)
-        self.queries.append({"limit": limit, "offset": offset, **filters})
+        self.queries.append({"limit": limit, **filters})
         found = [event for event in self.events if _matches(event, filters)]
         if len(self.queries) % 2:
             found.reverse()
         found.sort(key=itemgetter("occurred_at"), reverse=order == "DESC")
-        page = [event for event in found if event["id"] not in self.hidden][offset : offset + limit]
         return {
             "count": len(found),
-            "edges": [{"node": {**event, "occurred_at": event["occurred_at"].isoformat()}} for event in page],
+            "edges": [{"node": {**event, "occurred_at": event["occurred_at"].isoformat()}} for event in found[:limit]],
         }
 
 

@@ -115,7 +115,6 @@ class TestQuery:
                 "since": ago(60).isoformat(),
                 "until": ago(15).isoformat(),
                 "limit": PAGE_SIZE,
-                "offset": 0,
             }
         ]
 
@@ -186,10 +185,9 @@ class TestSameTime:
         assert events[-len(after) :] == after
         assert all(max_events is None or len(read.events) <= max_events for read in reads)
 
-    @pytest.mark.parametrize("count", [PAGE_SIZE - 1, PAGE_SIZE, PAGE_SIZE + 1, _MANY])
     @pytest.mark.parametrize("max_events", [None, 1, 30])
-    async def test_more_than_a_page(self, infrahub: FakeInfrahub, count: int, max_events: int | None) -> None:
-        same = [infrahub.add_node_event(ago(100)) for _ in range(count)]
+    async def test_one_less_than_a_page(self, infrahub: FakeInfrahub, max_events: int | None) -> None:
+        same = [infrahub.add_node_event(ago(100)) for _ in range(PAGE_SIZE - 1)]
         after = infrahub.add_node_event(ago(90))
 
         events, reads = await _read_all(infrahub, Cursor(time=ago(200)), max_events=max_events)
@@ -198,15 +196,21 @@ class TestSameTime:
         assert events[-1] == after
         assert not any(read.truncated for read in reads)
 
-    async def test_events_that_infrahub_never_returns_are_reported(self, infrahub: FakeInfrahub) -> None:
-        same = [infrahub.add_node_event(ago(100)) for _ in range(_MANY)]
-        infrahub.hidden = {same[0]}
+    @pytest.mark.parametrize("count", [PAGE_SIZE, _MANY])
+    @pytest.mark.parametrize("max_events", [None, 1, 30])
+    async def test_page_with_one_time_is_reported(
+        self, infrahub: FakeInfrahub, count: int, max_events: int | None
+    ) -> None:
+        """No query can return the rest of these events, so the read continues after them."""
+        same = {infrahub.add_node_event(ago(100)) for _ in range(count)}
         after = infrahub.add_node_event(ago(90))
 
-        events, reads = await _read_all(infrahub, Cursor(time=ago(100)))
+        events, reads = await _read_all(infrahub, Cursor(time=ago(200)), max_events=max_events)
 
-        assert sorted(events) == sorted([*same[1:], after])
-        assert [read.truncated for read in reads] == [True]
+        assert events[-1] == after
+        assert len(events) == len(set(events)) > PAGE_SIZE
+        assert set(events[:-1]) <= same
+        assert any(read.truncated for read in reads)
 
 
 class TestLimits:
