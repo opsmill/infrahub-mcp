@@ -6,7 +6,8 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     # 4.2.11 restarts a task worker that stops unexpectedly; before it, the server kept
-    # accepting tasks that never ended. mcp_tasks.py also needs execution_ttl (4.2.0).
+    # accepting tasks that never ended. mcp_tasks.py also needs execution_ttl (4.2.0),
+    # and the skills need 4.2.2 (ADR 0014).
     "fastmcp[tasks]>=4.2.11",
     "mcp>=2.0",
     "infrahub-sdk==1.25.0",

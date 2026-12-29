@@ -17,7 +17,8 @@ The server is built on **FastMCP** and follows its composition pattern:
 4. `configure_middleware(mcp, config)` attaches the middleware stack.
 5. `InfrahubTasksExtension` is added, so that a tool can run as an MCP task.
 6. Sub-applications are mounted (resources, prompts, read tools, then
-   write tools unless read-only mode is on).
+   write tools unless read-only mode is on, then the agent skills if
+   `INFRAHUB_MCP_SKILLS_ENABLED` is on).
 7. ASGI middleware wraps the app for HTTP-level concerns.
 
 ### Lifespan
@@ -258,6 +259,42 @@ Prompts in `src/infrahub_mcp/prompts/`:
 | `prompts.py` | Workflow prompts (`answer_infra_question`, `make_infra_change`, `explore_schema`) |
 
 The `infrahub_agent` system prompt is defined in `server.py`.
+
+## Skill Organization
+
+Agent skills in `src/infrahub_mcp/skills/`, served through the MCP Skills
+extension when `INFRAHUB_MCP_SKILLS_ENABLED` is on:
+
+| Folder | Skills in the folder |
+| -------- | --------- |
+| `read/` | Skills that name no write tool (`answer-infra-question`) |
+| `write/` | Skills that name a write tool (`make-infra-change`) |
+
+Each skill is a folder that holds a `SKILL.md` file. The folder name must
+equal `name` in the frontmatter. Otherwise FastMCP raises a `ValueError` and
+the server does not start, even when skills are off, because `server.py`
+always imports the skills.
+
+`skills.py` creates one sub-application for each folder:
+
+- `read_mcp` serves `read/` in every access mode.
+- `write_mcp` serves `write/`. The server does not mount it in read-only mode.
+  Its `WriteTag` transform adds the `"write"` tag to every file, because
+  `SkillsDirectoryProvider` cannot set tags. `AuthMiddleware` then withholds
+  the skill from OIDC callers without the write scopes.
+  `ReadOnlyMiddleware` only checks tools, so it does not protect skills.
+
+Import `SkillsDirectoryProvider` from `fastmcp.skills.provider`. The class with
+the same name in `fastmcp.server.providers.skills` is deprecated.
+
+`AuditMiddleware` logs the read of a skill file, but not `skills/list` and
+`skills/get`.
+
+A skill repeats the workflow of a prompt, so a correction to one of them is
+also needed in the other. `tests/unit/test_skills.py` checks that the tools,
+parameters and result fields that a skill names exist, and that the server
+accepts its GraphQL examples, not that its statements are correct. See
+[ADR 0014](../adr/0014-agent-skills-served-by-the-server.md).
 
 ## Authentication Modes
 

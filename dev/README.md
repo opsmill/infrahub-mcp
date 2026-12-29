@@ -19,10 +19,12 @@ Internal documentation for infrahub-mcp contributors. For user-facing docs, see 
 - **guidelines/**: Prescriptive rules. How code should be written.
 - **knowledge/**: Descriptive reference. How the system works.
 
-Agent skills live at the repository root under `.agents/skills/`. They come from the speckit collection and the OpsMill speckit extension (in `.specify/extensions/opsmill/`). The repository keeps no agent commands of its own:
+Agent skills for work on this repository live at the repository root under `.agents/skills/`. They come from the speckit collection and the OpsMill speckit extension (in `.specify/extensions/opsmill/`). The repository keeps no agent commands of its own:
 
 - To extract ADRs, knowledge and guidelines from completed specs, use the `speckit-opsmill-extract` skill.
 - To open an issue, open a pull request or rebase a branch, use the OpsMill skills `opsmill-product-creating-issues`, `opsmill-product-pr` and `opsmill-product-rebase`. This repository does not keep its own copy of them.
+
+The skills that the MCP server serves to its clients are separate: they are in `src/infrahub_mcp/skills/`, see [ADR 0014](adr/0014-agent-skills-served-by-the-server.md).
 
 ## Document Lifecycle
 
@@ -56,3 +58,4 @@ Mark deprecated docs clearly. Don't delete — update with pointers to replaceme
 - [0011](adr/0011-core-module-ownership.md) - One Owner for Each Core MCP Concern
 - [0012](adr/0012-mcp-tasks-for-long-operations.md) - MCP Tasks for Operations That Wait for Infrahub
 - [0013](adr/0013-node-upsert-adds-peers.md) - `node_upsert` Adds Peers Without Removing the Others
+- [0014](adr/0014-agent-skills-served-by-the-server.md) - Agent Skills Served by the MCP Server (proposed)
