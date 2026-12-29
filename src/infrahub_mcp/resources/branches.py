@@ -6,6 +6,7 @@ from typing import Any
 from fastmcp import Context, FastMCP
 
 from infrahub_mcp.connection import get_client
+from infrahub_mcp.untrusted_content import UNTRUSTED_CONTENT_NOTICE
 
 mcp: FastMCP = FastMCP(name="Infrahub Branch Resources")
 
@@ -16,7 +17,8 @@ mcp: FastMCP = FastMCP(name="Infrahub Branch Resources")
     description=(
         "All branches currently present in this Infrahub instance, "
         "including the active session branch when one has been created. "
-        "Read this to know which branches are available before querying or proposing changes."
+        "Read this to know which branches are available before querying or proposing changes. "
+        f"{UNTRUSTED_CONTENT_NOTICE}"
     ),
     mime_type="application/json",
 )

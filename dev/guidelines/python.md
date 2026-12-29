@@ -43,6 +43,11 @@ Constitution Principles IV (Type Safety) and VII (Simplicity).
   flows through `AppContext` yielded by `app_lifespan()`.
 - **Tool tagging:** Write tools MUST be tagged `"write"` so
   `ReadOnlyMiddleware` can filter them.
+- **Text stored in Infrahub:** A tool that returns it MUST have
+  `@returns_infrahub_content` directly under `@mcp.tool(...)`. Add any other
+  tool to the exempt list in `tests/unit/test_untrusted_content.py`. The
+  description of a resource ends with `UNTRUSTED_CONTENT_NOTICE`. See
+  [ADR 0014](../adr/0014-infrahub-data-is-untrusted-content.md).
 - **Error handling:** Raise `ToolError` for user-facing errors.
   Use `MCPError(code=..., message=...)` with standard error codes for protocol-level errors.
 

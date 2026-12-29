@@ -23,6 +23,7 @@ from infrahub_mcp.session_branch import (
     reset_or_switch_session_branch,
     resolve_session_branch,
 )
+from infrahub_mcp.untrusted_content import returns_infrahub_content
 
 # pylint: disable=duplicate-code
 mcp: FastMCP = FastMCP(name="Infrahub Write")
@@ -43,6 +44,7 @@ async def _refuse_values(ctx: Context, kind: str, data: dict[str, Any]) -> None:
     tags={"nodes", "write"},
     annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False, destructive_hint=False),
 )
+@returns_infrahub_content
 async def node_upsert(  # pylint: disable=too-many-locals
     ctx: Context,
     kind: Annotated[
@@ -330,6 +332,7 @@ async def propose_changes(
     tags={"graphql", "write"},
     annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False, destructive_hint=True),
 )
+@returns_infrahub_content
 async def mutate_graphql(
     ctx: Context,
     query: Annotated[str, Field(description="GraphQL mutation to execute on the active session branch.")],

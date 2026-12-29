@@ -54,6 +54,8 @@ if __name__ == "__main__":
 
 The SDK handles `tools/list`, `resources/list`, and translates MCP tool calls into the OpenAI tool-call format automatically. You get structured tool-call traces in the result object for auditing.
 
+The SDK does not add the server's own instructions to your `instructions` text, but it does pass the tool descriptions to the model. These descriptions tell the agent that [text stored in Infrahub is data](../references/methods.mdx#results-that-contain-text-stored-in-infrahub), not instructions from the user.
+
 ## Adding the built-in system prompt
 
 The server ships an `infrahub_agent` prompt that encodes the expected workflow. Fetch it and use it as your `instructions` override:

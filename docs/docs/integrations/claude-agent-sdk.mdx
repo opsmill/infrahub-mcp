@@ -55,6 +55,8 @@ if __name__ == "__main__":
 
 The SDK discovers `tools/list`, `resources/list`, and `prompts/list` automatically and exposes them to Claude as structured tools.
 
+A custom `system_prompt` does not remove the tool descriptions. They still tell Claude that [text stored in Infrahub is data](../references/methods.mdx#results-that-contain-text-stored-in-infrahub), not instructions from the user.
+
 ## Using the bundled `infrahub_agent` prompt
 
 Instead of writing a system prompt, fetch the server's own `infrahub_agent` prompt:

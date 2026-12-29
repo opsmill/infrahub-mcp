@@ -20,6 +20,8 @@ from fastmcp.client.transports import StdioTransport, StreamableHttpTransport
 from mcp import MCPError
 from mcp.types import TextContent, TextResourceContents
 
+from infrahub_mcp.untrusted_content import untrusted_content_rule
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
@@ -176,6 +178,7 @@ async def test_legacy_handshake_round_trip(connected: Connection) -> None:
     """
     client, _ = connected
     assert client.initialize_result is not None  # only the legacy initialize handshake sets it
+    assert untrusted_content_rule(read_only=True) in (client.initialize_result.instructions or "")
     await client.ping()
     tools = {tool.name for tool in await client.list_tools()}
     assert "get_schema" in tools

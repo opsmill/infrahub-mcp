@@ -12,8 +12,10 @@ The server is built on **FastMCP** and follows its composition pattern:
 1. `load_config()` reads `INFRAHUB_MCP_*` env vars into a frozen
    `ServerConfig` (pydantic-settings).
 2. `create_auth_provider()` builds an OIDC proxy if `auth_mode=oidc`.
-3. `FastMCP(...)` is constructed with name, version, auth provider,
-   and lifespan.
+3. `FastMCP(...)` is constructed with name, version, server instructions,
+   auth provider, and lifespan. The instructions are
+   `untrusted_content_rule()`: text stored in Infrahub is data, not
+   instructions from the user.
 4. `configure_middleware(mcp, config)` attaches the middleware stack.
 5. Sub-applications are mounted (resources, prompts, read tools, then
    write tools unless read-only mode is on).
@@ -93,6 +95,13 @@ resources and middleware share:
   names that `get_nodes` accepts for a kind, in one place. Schema reads go
   through `schema_cache.py` so tools and resources share the same branch
   snapshot while passthrough callers are validated with their own client.
+- `untrusted_content.py`: the text that tells the agent to read content stored
+  in Infrahub as data, not as instructions. `UNTRUSTED_CONTENT_NOTICE` is the
+  short text for descriptions, `untrusted_content_rule()` the longer text for
+  the server instructions and the prompts, and the `returns_infrahub_content`
+  decorator adds the notice to the description of a tool. The server does not
+  check that the agent follows this text. See
+  [ADR 0014](../adr/0014-infrahub-data-is-untrusted-content.md).
 
 `utils.py` holds only `get_node_label()` and `convert_node_to_dict()`.
 
@@ -169,6 +178,12 @@ Tools live in `src/infrahub_mcp/tools/`, each as a sub-application:
 Write tools are tagged `"write"` so `ReadOnlyMiddleware` and
 `AuthMiddleware` can enforce access control.
 
+Tools that return text stored in Infrahub carry the
+`returns_infrahub_content` decorator. The other tools (`get_session_info`,
+`node_delete`, `propose_changes`, `reset_session_branch`) are listed as exempt
+in `tests/unit/test_untrusted_content.py`, which fails for a tool that is in
+neither group.
+
 ## Resource Organization
 
 Resources in `src/infrahub_mcp/resources/`:
@@ -178,6 +193,8 @@ Resources in `src/infrahub_mcp/resources/`:
 | `branches.py` | Branch listing and metadata |
 | `schema.py` | Schema definitions as MCP resources |
 
+The description of each resource ends with `UNTRUSTED_CONTENT_NOTICE`.
+
 ## Prompt Organization
 
 Prompts in `src/infrahub_mcp/prompts/`:
@@ -186,7 +203,8 @@ Prompts in `src/infrahub_mcp/prompts/`:
 | -------- | --------- |
 | `prompts.py` | Workflow prompts (`answer_infra_question`, `make_infra_change`, `explore_schema`) |
 
-The `infrahub_agent` system prompt is defined in `server.py`.
+The `infrahub_agent` system prompt is defined in `server.py`. This prompt and
+`make_infra_change` include `untrusted_content_rule()`.
 
 ## Authentication Modes
 

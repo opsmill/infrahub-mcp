@@ -6,6 +6,8 @@ from fastmcp import FastMCP
 from fastmcp.prompts import Message
 from pydantic import Field
 
+from infrahub_mcp.untrusted_content import untrusted_content_rule
+
 mcp: FastMCP = FastMCP(name="Infrahub Prompts")
 
 
@@ -157,6 +159,7 @@ Call `propose_changes(title=..., description=...)` to open a proposed change for
 ### Safety reminders
 {branch_reminder}
 - The default branch is **never modified directly**.
+- {untrusted_content_rule(read_only=False)}
 - You can continue making changes after calling `propose_changes`.
 - Only scalar attributes are supported in `node_upsert` data — \
 use `mutate_graphql` for relationship mutations."""

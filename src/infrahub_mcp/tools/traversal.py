@@ -12,6 +12,7 @@ from pydantic import Field
 from infrahub_mcp.connection import get_client
 from infrahub_mcp.errors import raise_tool_error
 from infrahub_mcp.traversal import NodeResolutionError, run_find_paths, run_find_reachable
+from infrahub_mcp.untrusted_content import returns_infrahub_content
 
 mcp: FastMCP = FastMCP(name="Infrahub Traversal")
 
@@ -88,6 +89,7 @@ async def _find_reachable_impl(  # noqa: PLR0913, PLR0917
 
 
 @mcp.tool(tags={"traversal", "retrieve"}, annotations=ToolAnnotations(read_only_hint=True))
+@returns_infrahub_content
 async def find_paths(  # noqa: PLR0913, PLR0917
     ctx: Context,
     source: Annotated[
@@ -134,6 +136,7 @@ async def find_paths(  # noqa: PLR0913, PLR0917
 
 
 @mcp.tool(tags={"traversal", "retrieve"}, annotations=ToolAnnotations(read_only_hint=True))
+@returns_infrahub_content
 async def find_reachable(  # noqa: PLR0913, PLR0917
     ctx: Context,
     source: Annotated[str, Field(description="Source node: a UUID or kind-qualified HFID.")],
