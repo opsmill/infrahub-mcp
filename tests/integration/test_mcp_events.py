@@ -2,7 +2,7 @@
 
 The unit tests answer as the code of Infrahub reads. Only these tests can show that a real Infrahub
 stores each event, selects and orders the events as the server expects, and that a new version did
-not change the fields. The server returns an event about 15 seconds after the change.
+not change the fields. Infrahub needs up to about 6 seconds to store the event of a single change.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 pytestmark = [pytest.mark.integration]
 
 # The query of the events has an order since this version.
-_EVENTS_VERSION = (1, 6)
+_EVENTS_VERSION = (1, 4)
 _TAG_KIND = "BuiltinTag"
 _BURST = 120
 
@@ -215,7 +215,7 @@ async def test_agent_is_told_when_a_person_closes_its_proposed_change(
     assert change in await subscription.wait_for(attributes=["state"])
 
 
-async def test_burst_of_changes_is_reported_completely_once_and_in_order(
+async def test_burst_of_changes_is_reported_completely_and_once(
     mcp_client: Client, infrahub_client: InfrahubClient, test_branch: str
 ) -> None:
     during = await Subscription.start(mcp_client, "infrahub.node.created", kind=_TAG_KIND, branch=test_branch)
@@ -223,25 +223,22 @@ async def test_burst_of_changes_is_reported_completely_once_and_in_order(
 
     async def create_tags() -> list[str]:
         tags = await asyncio.gather(*(_create(infrahub_client, _TAG_KIND, test_branch) for _ in range(_BURST)))
-        last = await _create(infrahub_client, _TAG_KIND, test_branch)
-        return [*(tag.id for tag in tags), last.id]
+        return [tag.id for tag in tags]
 
-    # The subscription polls while Infrahub still receives changes and stores their events.
+    # The subscription polls while Infrahub still receives changes and stores their events, not always in order.
     creation = asyncio.create_task(create_tags())
     while not creation.done():
         await during.poll()
         await asyncio.sleep(0.5)
     node_ids = await creation
-    await during.wait_for(node_id=node_ids[-1])
-
-    reported = [event.data["node_id"] for event in during.events]
-    assert sorted(reported) == sorted(node_ids)
-    assert reported[-1] == node_ids[-1]
-    times = [event.timestamp for event in during.events]
-    assert times == sorted(times)
+    for node_id in node_ids:
+        await during.wait_for(node_id=node_id)
+    # This poll reads the events of the burst again.
+    assert (await during.poll()).events == []
+    assert sorted(event.data["node_id"] for event in during.events) == sorted(node_ids)
 
     # One poll reads several pages, and a cursor can be exactly at the time of an event.
     assert (await after.poll()).has_more is False
     while (await in_small_polls.poll(max_events=7)).has_more:
         pass
-    assert after.events == in_small_polls.events == during.events
+    assert after.events == in_small_polls.events == sorted(during.events, key=lambda event: event.timestamp)

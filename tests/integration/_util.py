@@ -69,8 +69,8 @@ class Subscription:
     async def wait_for(self, **fields: Any) -> list[dict[str, Any]]:
         """Poll until the payload of an event has these fields, and return the payloads of all the events so far.
 
-        The events arrive in the order of the changes, so the result also has an event of an earlier
-        change that the subscription must not return.
+        Infrahub stores the events of single changes in their order, so the result also has an event of
+        an earlier change that the subscription must not return.
         """
         async with asyncio.timeout(_MAX_WAIT_SECONDS):
             while not any(fields.items() <= event.data.items() for event in self.events):
