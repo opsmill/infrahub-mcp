@@ -54,7 +54,7 @@ The server keeps its tasks in memory, so a restart ends the tasks that are runni
 
 ## MCP events
 
-A client that supports [MCP events](https://modelcontextprotocol.io/extensions/events/overview) can subscribe to the changes in Infrahub, such as an update of a node or the merge of a proposed change. The client then polls the MCP server for each of its subscriptions, and your agent receives the changes made since the previous poll.
+A client that supports [MCP events](https://modelcontextprotocol.io/extensions/events/overview) can subscribe to the changes in Infrahub, such as an update of a node or the merge of a proposed change. The client then polls the MCP server for each of its subscriptions, and your agent receives the changes made since the previous poll. [React to changes in Infrahub](../use-cases/react-to-changes.mdx) describes the workflow and the clients that support it, and the [Methods reference](./methods.mdx#events) lists the event types. Events require Infrahub 1.6.0 or later.
 
 | Variable | Description | Default |
 | --- | --- | --- |
@@ -64,9 +64,15 @@ Your agent learns about a change after at least 15 seconds and at most this time
 
 The value also decides how long a subscription continues while Infrahub is unavailable: this time plus 5 minutes. After that, the poll returns an error, and the client can subscribe again from where it stopped.
 
+Synchronize the clock of the MCP server with the clock of Infrahub, for example with NTP. When the MCP server is more than about 10 seconds ahead, a subscription can miss an event, because Infrahub stores an event up to about 5 seconds after the change.
+
+The server keeps no subscription. It can restart, and it can run with several replicas behind a load balancer. No event is lost when the client continues from its last position.
+
 ## Rate limiting
 
-Token bucket rate limiter that protects the server from abuse. Disabled by default. Requests that read or cancel an [MCP task](#mcp-tasks) are not counted.
+Token bucket rate limiter that protects the server from abuse. Disabled by default. The limit applies to all callers together. Requests that read or cancel an [MCP task](#mcp-tasks) are not counted.
+
+Each poll of a subscription to [MCP events](#mcp-events) (`events/poll`) counts as one request. For example, 60 subscriptions with the default interval of 30 seconds send 2 requests per second. Set a limit that leaves room for the tool calls of your agents too.
 
 | Variable | Description | Default |
 | --- | --- | --- |
@@ -264,7 +270,7 @@ The server applies middleware in registration order. The full stack when all fea
 | 10 | **AuthMiddleware** — scope-based write tool authorization (HTTP only) | no |
 | 11 | **TokenPassthroughMiddleware** — fail-closed gate for token/basic passthrough modes | no |
 | 12 | **ReadOnlyMiddleware** — tag-based write tool blocking | no |
-| 13 | **AuditMiddleware** — structured audit trail for tool/resource access | yes |
+| 13 | **AuditMiddleware** — structured audit trail for tool calls, resource reads and polls of MCP events | yes |
 | 14 | **ResponseCachingMiddleware** — TTL-based response caching (schema URIs excluded when the [schema cache](#schema-cache) is on) | no |
 | 15 | **DereferenceRefsMiddleware** — inline `$ref` in JSON schemas | no |
 | 16 | **PingMiddleware** — periodic keepalive pings | no |

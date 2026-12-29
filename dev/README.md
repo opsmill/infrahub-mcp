@@ -56,3 +56,4 @@ Mark deprecated docs clearly. Don't delete — update with pointers to replaceme
 - [0011](adr/0011-core-module-ownership.md) - One Owner for Each Core MCP Concern
 - [0012](adr/0012-mcp-tasks-for-long-operations.md) - MCP Tasks for Operations That Wait for Infrahub
 - [0013](adr/0013-node-upsert-adds-peers.md) - `node_upsert` Adds Peers Without Removing the Others
+- [0014](adr/0014-mcp-events-by-polling.md) - MCP Events by Polling

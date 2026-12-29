@@ -46,6 +46,7 @@ infrahub-mcp --transport streamable-http --host 0.0.0.0 --port 8001
 - **Make changes on isolated branches** — every write targets a session branch that the server creates on the first write (named `mcp/session-YYYYMMDD-<hex>` unless you set `INFRAHUB_MCP_BRANCH_PATTERN`); the default branch is never touched directly.
 - **Submit changes for human review** — call `propose_changes` to open a Proposed Change for approval before merging.
 - **Run Generators and follow the checks** — the agent runs a Generator on the session branch, lists what changed with `get_branch_diff`, and tells you whether the checks of the proposed change passed. With a client that supports [MCP tasks](https://modelcontextprotocol.io/extensions/tasks/overview), the agent continues to work while it waits for Infrahub.
+- **React to changes in Infrahub** — with a client that supports [MCP events](https://modelcontextprotocol.io/extensions/events/overview), the agent continues its work when a proposed change is merged, or when a node is created, updated or deleted.
 - **Run arbitrary GraphQL** — execute any query or mutation against the Infrahub API when you need full control.
 
 ## Documentation
@@ -54,10 +55,11 @@ Full documentation, including client configuration for Cursor, VS Code, Claude D
 
 - [Installation and client setup](https://docs.infrahub.app/mcp/getting-started/installation)
 - [Run a Generator and wait for the checks](https://docs.infrahub.app/mcp/use-cases/generators-and-checks)
+- [React to changes in Infrahub](https://docs.infrahub.app/mcp/use-cases/react-to-changes)
 - [Docker / sidecar deployment](https://docs.infrahub.app/mcp/guides/docker-compose)
 - [Authentication modes](https://docs.infrahub.app/mcp/references/authentication)
 - [Configuration reference](https://docs.infrahub.app/mcp/references/configuration)
-- [Methods reference — tools](https://docs.infrahub.app/mcp/references/methods)
+- [Methods reference — tools and event types](https://docs.infrahub.app/mcp/references/methods)
 
 ## About Infrahub
 

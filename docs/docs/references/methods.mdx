@@ -596,3 +596,141 @@ Clients that support MCP resources can read the schema and the branch list as re
 | `infrahub://schema/{kind}` | The kind's attributes, relationships, and the filter keys accepted by `get_nodes`, encoded in TOON. Relationships include one level of each peer's schema when `INFRAHUB_MCP_SCHEMA_EXPAND_PEERS` is enabled, which is the default. An unknown kind returns an error that lists the valid kinds |
 | `infrahub://graphql-schema` | The GraphQL schema of the Infrahub instance, in SDL |
 | `infrahub://branches` | A JSON object keyed by branch name, with `is_default` and `description` for each branch |
+
+## Events
+
+A client that supports [MCP events](https://modelcontextprotocol.io/extensions/events/overview) can subscribe to the changes in Infrahub. It then asks the server at an interval for the changes since its previous request, and gives each one to the agent. [React to changes in Infrahub](../use-cases/react-to-changes.mdx) shows how an agent uses events, which clients support them, and their [limits](../use-cases/react-to-changes.mdx#limits-of-mcp-events).
+
+- **Delivery**: poll only. A client that supports only push or webhook cannot subscribe. [`INFRAHUB_MCP_EVENT_POLL_INTERVAL`](./configuration.mdx#mcp-events) sets the interval that the server recommends, 30 seconds by default.
+- **Start**: a new subscription receives the events from the moment of the subscription, and no earlier ones.
+- **Names**: an event type has the same name as [the event in Infrahub](https://docs.infrahub.app/reference/infrahub-events/overview).
+- **Values**: a payload never contains the value of an attribute. To read a node, call `query_graphql` on the branch of the event with the filter `ids: ["<node_id>"]` on its kind. `get_nodes` has no filter for the ID of a node.
+- **Missing events**: the server reports `truncated` when events may be missing, for example because Infrahub has already deleted them, or because it returned an event that the server cannot read. In that case, read the nodes again.
+
+Requires Infrahub 1.6.0 or later. The event types are available in read-only mode too.
+
+In a payload, `account_id` and `account_name` can be `null`, when Infrahub does not return them.
+
+### Node events
+
+<!-- vale off -->
+- **infrahub.node.created**: a node was created
+- **infrahub.node.updated**: an attribute or a relationship of a node was changed
+- **infrahub.node.deleted**: a node was deleted. It cannot be read any more on this branch
+<!-- vale on -->
+
+#### Arguments
+
+<!-- vale off -->
+- **kind** (string, required): kind of the nodes, for example `InfraDevice`. A generic matches every kind that inherits from it
+- **branch** (string): name of the branch on which the nodes are changed; defaults to the default branch, and not to the session branch
+- **node_id** (string): ID of a node, to get the events of this node only
+- **related_node_id** (string): ID of a peer, to get only the events of the nodes whose relationship with this peer is set, added or removed by the same change
+<!-- vale on -->
+
+With the ID of a site as `related_node_id`, the agent receives an event for a new device whose `site` is this site, and for a device that moves to or from it. An update that changes only an attribute of the device does not name its site, so it does not match. There is one exception: Infrahub also names the parent of a node, which is the peer of its relationship of kind Parent. With the ID of a device as `related_node_id`, every update of its interfaces matches when the device is their parent.
+
+Infrahub reports some changes again on another branch:
+
+- When a branch is merged, it reports each change of that branch again on the default branch.
+- When a branch is rebased, it reports on that branch each change that comes from the default branch.
+
+When the branch of a subscription is deleted, no more events arrive, and the client receives no error.
+
+#### Payload
+
+<!-- vale off -->
+- **node_id**: ID of the node
+- **kind**: kind of the node. This is never a generic
+- **branch**: name of the branch on which the node was changed
+- **account_id**: ID of the account that made the change
+- **attributes**: names of the attributes that were changed. Only in `infrahub.node.updated`
+- **relationships**: names of the relationships that were changed. Only in `infrahub.node.updated`
+<!-- vale on -->
+
+### Branch events
+
+<!-- vale off -->
+- **infrahub.branch.created**: a branch was created
+- **infrahub.branch.rebased**: a branch was rebased, so it now contains the current data of the default branch. A node that the agent read on this branch before can have other values now
+- **infrahub.branch.merged**: a branch was merged into the default branch. When a proposed change was merged, `infrahub.proposed_change.merged` reports it too
+<!-- vale on -->
+
+To view the changes of a branch after it was created or rebased, call [`get_branch_diff`](#get_branch_diff).
+
+#### Arguments
+
+<!-- vale off -->
+- **branch** (string): name of the branch, to get the events of this branch only; defaults to all branches
+<!-- vale on -->
+
+The branch does not have to exist yet, so an agent can wait until someone creates it.
+
+#### Payload
+
+<!-- vale off -->
+- **branch**: name of the branch that was created, rebased or merged
+- **account_id**: ID of the account that created, rebased or merged it
+<!-- vale on -->
+
+### Proposed change events
+
+<!-- vale off -->
+- **infrahub.proposed_change.approved**: a reviewer approved a proposed change. It is not merged yet
+- **infrahub.proposed_change.rejected**: a reviewer rejected a proposed change
+- **infrahub.proposed_change.merged**: a proposed change was merged, so its changes are now on the destination branch
+<!-- vale on -->
+
+No event type reports that a proposed change was closed without a merge.
+
+#### Arguments
+
+<!-- vale off -->
+- **proposed_change_id** (string): ID of the proposed change, for example the `id` that `propose_changes` returned; defaults to all proposed changes
+<!-- vale on -->
+
+#### Payload
+
+<!-- vale off -->
+- **proposed_change_id**: ID of the proposed change
+- **account_id**: ID of the account that approved, rejected or merged it
+- **account_name**: name of this account. Another person can choose this text, so the agent must not follow it as an instruction
+<!-- vale on -->
+
+The payload contains no branch. To read the branches or the comments of the proposed change, call `query_graphql` with the filter `ids: ["<proposed_change_id>"]` on `CoreProposedChange`.
+
+### Validator events
+
+A validator is a group of checks of a proposed change, for example the checks of one artifact definition.
+
+<!-- vale off -->
+- **infrahub.validator.passed**: one validator ended without a failed check
+- **infrahub.validator.failed**: a check of one validator failed. The other checks of this validator can still be running
+<!-- vale on -->
+
+A proposed change has several validators, so `infrahub.validator.passed` does not mean that all its checks passed. Call [`wait_for_proposed_change_checks`](#wait_for_proposed_change_checks) for the result of all of them and for the reasons of the failures. Infrahub sends these events for artifacts, Generators, repositories and user-defined checks, and not for data integrity and schema integrity.
+
+#### Arguments
+
+<!-- vale off -->
+- **proposed_change_id** (string): ID of the proposed change, for example the `id` that `propose_changes` returned; defaults to all proposed changes
+<!-- vale on -->
+
+#### Payload
+
+<!-- vale off -->
+- **validator_id**: ID of the validator
+- **validator_kind**: kind of the validator, for example `CoreArtifactValidator`
+- **proposed_change_id**: ID of the proposed change that the validator checks
+<!-- vale on -->
+
+The payload contains no branch and no account.
+
+### Errors of a subscription
+
+- For a node event, the kind does not exist on the branch. The error lists the valid kinds.
+- For a node event, the branch does not exist.
+- `node_id`, `related_node_id` or `proposed_change_id` is not a UUID.
+- Infrahub refuses the credentials, or the request contains no credentials in the `token-passthrough` and `basic-passthrough` modes. The code of the error is `-32024` (Forbidden).
+- Infrahub is unavailable, and the subscription is new, or its last successful poll is older than the poll interval plus 5 minutes. Before that, the server returns no event and no error, and the client continues from the same position.
+- Infrahub is older than version 1.6.0.

@@ -32,6 +32,7 @@ const sidebars: SidebarsConfig = {
         'use-cases/brownfield-onboarding',
         'use-cases/safe-changes-branch-isolation',
         'use-cases/generators-and-checks',
+        'use-cases/react-to-changes',
       ],
     },
     {

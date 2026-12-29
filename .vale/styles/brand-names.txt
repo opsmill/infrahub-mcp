@@ -33,6 +33,8 @@ Jotai
 Keycloak
 kubectl
 markdownlint
+Mastra
+MCPJam
 memgraph
 Nautobot
 Neo4j

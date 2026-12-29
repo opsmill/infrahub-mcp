@@ -15,7 +15,8 @@ The server is built on **FastMCP** and follows its composition pattern:
 3. `FastMCP(...)` is constructed with name, version, auth provider,
    and lifespan.
 4. `configure_middleware(mcp, config)` attaches the middleware stack.
-5. `InfrahubTasksExtension` is added, so that a tool can run as an MCP task.
+5. `InfrahubTasksExtension` is added, so that a tool can run as an MCP task, and
+   `InfrahubEventsExtension`, so that a client can subscribe to MCP events.
 6. Sub-applications are mounted (resources, prompts, read tools, then
    write tools unless read-only mode is on).
 7. ASGI middleware wraps the app for HTTP-level concerns.
@@ -127,6 +128,11 @@ resources and middleware share:
   tool call waits and reports its progress.
 - `infrahub_tasks.py`: the state, last message and error lines of a task of
   Infrahub's task manager. These tasks are not MCP tasks.
+- `mcp_events.py`: the MCP event types, the arguments and the payload of each one,
+  and the answer to a poll. `InfrahubEventsExtension` says what an error of
+  Infrahub means for a subscription.
+- `infrahub_events.py`: reading the events that Infrahub stores, in pages and in
+  the order of time, from the `Cursor` of the client.
 - `proposed_change_checks.py`: when the checks of a proposed change have ended,
   and their result.
 - `branch_diff.py`: updating the diff of a branch, and one page of it in a
@@ -164,6 +170,42 @@ A tool that can run as a task follows these rules:
   such as `run_generator`, returns the Infrahub ID and does not wait.
 
 See [ADR 0012](../adr/0012-mcp-tasks-for-long-operations.md).
+
+## MCP events
+
+A client that supports `io.modelcontextprotocol/events` subscribes to an event
+type, such as `infrahub.node.created`, and sends `events/poll` at the interval
+that `event_poll_interval` sets. Push and webhook are not offered. For each poll:
+
+1. The middleware runs as for any other request, so the poll is authenticated,
+   counted by the rate limiter and logged by `AuditMiddleware`.
+2. `mcp_events.py` gets the client of the caller with `get_client(ctx)`, and
+   translates the arguments of the subscription to the filters of the GraphQL
+   query `InfrahubEvent`. For a node event, the first poll also checks that the
+   kind and the branch exist.
+3. `infrahub_events.py` reads the events after the cursor, and leaves those of
+   the last 15 seconds (`SETTLE_TIME`) for the next poll. Infrahub can store an
+   event after a later one.
+4. `mcp_events.py` drops the node events of other kinds and the branch events of
+   other branches, because Infrahub has no filter for them, and returns the
+   payloads with the new cursor.
+
+An event type follows these rules:
+
+- Its name is the name of the event in Infrahub.
+- Its payload never contains the value of an attribute, because Infrahub does not
+  check view permissions for events. `_EVENTS_QUERY` does not ask for values
+  either.
+- Its docstring is the description that the agent reads. It says how to get the
+  data that the payload does not contain.
+- A class in `_EVENT_TYPES` defines it. When Infrahub uses a different field name
+  in each event for the same data, `_EVENTS_QUERY` gives these fields one alias.
+
+The server keeps nothing between two polls: the position is in the cursor, and
+the client keeps it. An error of Infrahub leaves the reader as an `MCPError`
+without its cause. With the cause, `SafeRetryMiddleware` would repeat the poll.
+
+See [ADR 0014](../adr/0014-mcp-events-by-polling.md).
 
 ## Middleware Stack
 
@@ -210,8 +252,9 @@ conditional are recorded in
   the error says the change was applied and the tool must not be called
   again
 - `ReadOnlyMiddleware` — blocks tools tagged `"write"` in read-only mode
-- `AuditMiddleware` — logs every tool call (tool name and user) and
-  resource read (URI and user); its records do not carry the request ID
+- `AuditMiddleware` — logs every tool call (tool name and user), resource
+  read (URI and user) and poll of MCP events (event type and user); its
+  records do not carry the request ID
 - `InfrahubConnectionMiddleware` — translates Infrahub SDK connection and
   authentication exceptions, including ones wrapped in a `ToolError`, to
   messages with a remediation hint: an `isError` result on `tools/call`,
@@ -300,6 +343,6 @@ HTTP-level middleware in `server.py` (wraps the FastMCP ASGI app):
 - Env prefix: `INFRAHUB_MCP_`
 - Frozen (immutable after construction)
 - Key groups: read-only mode, branch patterns, logging, rate limiting,
-  retry, caching, MCP tasks, observability (OTEL, Prometheus), auth (OIDC
-  fields, passthrough header).
+  retry, caching, MCP tasks, MCP events, observability (OTEL, Prometheus),
+  auth (OIDC fields, passthrough header).
 - OIDC fields are validated as a complete set at `load_config()` time.

@@ -1,0 +1,194 @@
+---
+title: React to changes in Infrahub
+---
+
+An agent can continue its work when something changes in Infrahub, without a new message from you. For example, it updates a file in your repository after a colleague has merged its proposed change, or it checks each new device in a site. The agent subscribes to [MCP events](https://modelcontextprotocol.io/extensions/events/overview): your MCP client asks the Infrahub MCP server at an interval what was changed, and gives each change to the agent.
+
+Follow this guide when your agent waits for another person, or for another system that writes to Infrahub. When it waits for work that it started itself, such as a Generator or the checks of a proposed change, follow [Run a Generator and wait for the checks](./generators-and-checks.mdx) instead.
+
+## Prerequisites
+
+- You have completed [Your first agent run](../getting-started/first-agent-run.mdx), and for the first example [Make a change through an agent](../getting-started/make-a-change.mdx).
+- Your MCP client supports MCP events, and it can poll. See [Clients that can subscribe](#clients-that-can-subscribe).
+- Infrahub is version 1.6.0 or later.
+
+The Infrahub MCP server needs no setting for events. It offers them over stdio and HTTP, in every authentication mode, and in read-only mode.
+
+## Clients that can subscribe
+
+The MCP specification defines three ways to deliver an event to a client: poll, push and webhook. The Infrahub MCP server offers only poll. The [client matrix](https://modelcontextprotocol.io/extensions/client-matrix) of the MCP project, which its community maintains, listed these clients, among others, on 2026-12-29:
+
+| Client | Ways to receive an event | Can subscribe to this server |
+| --- | --- | --- |
+| Claude Code | Poll, push | Yes |
+| MCP Inspector, MCPJam, Postman | Poll, push, webhook | Yes, to test the server |
+| FastMCP, Mastra, MCP TypeScript SDK | Poll, push, webhook | Yes, in an agent that you build |
+| fast-agent | Poll, push | Yes, in an agent that you build |
+| mcp-use | Poll, webhook | Yes, in an agent that you build |
+| ChatGPT, Hermes Agent, OpenClaw | Webhook | No |
+| Docker Agent, OpenCode | Push | No |
+
+With a client that cannot subscribe, ask the agent to read Infrahub again when you want to know what was changed.
+
+## Turn on events in Claude Code
+
+MCP events are in public beta in Claude Code. The section [Subscribe to events from an MCP server](https://code.claude.com/docs/en/mcp#subscribe-to-events-from-an-mcp-server) of its documentation gives these requirements, which may change:
+
+- **Version**: Claude Code v2.1.345 or later.
+- **Account**: a claude.ai sign-in on a Pro, Max, or Ultra plan.
+- **Session**: a local, interactive terminal session with [Code Mode](https://code.claude.com/docs/en/code-mode) off.
+- **Connection**: no [LLM gateway](https://code.claude.com/docs/en/llm-gateway), and [feature-flag fetching](https://code.claude.com/docs/en/env-vars#features-that-need-feature-flag-fetching) on.
+- **Model**: one that [supports auto mode](https://code.claude.com/docs/en/permission-modes#eliminate-prompts-with-auto-mode).
+- **Permission mode**: Claude cannot subscribe in some modes, such as `bypassPermissions` and `dontAsk`.
+- **Server**: an HTTP or stdio server that you add to Claude Code, for example with `claude mcp add` or in `.mcp.json`. A claude.ai connector is not supported yet. The server must support the protocol revision 2026-07-28, which the Infrahub MCP server does.
+
+To turn on events:
+
+1. Add the Infrahub MCP server to Claude Code, as described in [Claude Code](../integrations/claude-code.mdx).
+
+2. Start Claude Code with this variable:
+
+   ```bash
+   CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS=1 claude
+   ```
+
+   In Windows PowerShell:
+
+   ```powershell
+   $env:CLAUDE_CODE_EXPERIMENTAL_MCP_EVENTS = "1"
+   claude
+   ```
+
+3. Ask Claude which MCP events it can subscribe to. The answer contains the event types of Infrahub, such as `infrahub.proposed_change.merged`.
+
+When Claude subscribes to an event, approve the permission prompt. Keep the session open while you wait: the subscription ends when you exit Claude Code or run `/clear`. Claude stops responding to events after 20 responses without a message from you, and continues when you send a message.
+
+## Continue after a proposed change is merged
+
+Tell the agent what to do after the merge when you ask it to open the proposed change:
+
+> Open a proposed change titled "Add site atl2". When it is merged, update `inventory/atl2.yml` in this repository with the devices of this site.
+
+The agent should:
+
+1. **Open the proposed change**, with `propose_changes`. The tool returns the `id` of the proposed change.
+
+2. **Subscribe to its merge**, with the event type `infrahub.proposed_change.merged` and this argument:
+
+   ```json
+   {"proposed_change_id": "18a4c2b7-6f0a-4d7e-a1f4-9d3b6c8e1f05"}
+   ```
+
+3. **Wait.** Your colleague reviews the proposed change and merges it in Infrahub. The agent cannot merge it.
+
+4. **Receive the event**, less than one minute after the merge with the default settings:
+
+   ```json
+   {
+     "proposed_change_id": "18a4c2b7-6f0a-4d7e-a1f4-9d3b6c8e1f05",
+     "account_id": "18a4bf02-5e7b-4a39-8d11-3c9a6b2f7e40",
+     "account_name": "maria"
+   }
+   ```
+
+5. **Update the file.** The agent reads the devices with `get_nodes`, which reads the default branch, and writes them to the file.
+
+A reviewer can also reject the proposed change. To let the agent correct the data in that case, ask for it:
+
+> When a reviewer rejects it, read the comments, correct the data, and tell me what you changed.
+
+The agent adds a subscription to `infrahub.proposed_change.rejected` with the same argument, and reads the comments with `query_graphql`. The session branch is still the source branch, so the correction becomes part of the same proposed change. Then ask the agent to [run the checks again](./generators-and-checks.mdx#5-fix-the-data-and-run-the-checks-again).
+
+When someone closes the proposed change without a merge, the agent receives no event. Tell the agent to stop the subscription.
+
+## React to a new device in a site
+
+Ask the agent to watch one site, and tell it what to do with each new device:
+
+> When a new device is added to the site `atl1`, check that it has a rack and a primary address, and tell me what is missing.
+
+The agent should:
+
+1. **Find the ID of the site**, with `search_nodes(query="atl1", kind="LocationSite")`.
+
+2. **Subscribe to the new devices of this site**, with the event type `infrahub.node.created` and these arguments:
+
+   ```json
+   {"kind": "DcimDevice", "related_node_id": "18a4bf10-3c1d-4d0c-9f55-5b0f7a2e8c33"}
+   ```
+
+   `kind` can also be a generic, which matches every kind that inherits from it. `related_node_id` is the ID of a peer: the agent then receives an event only for the devices that were created with this site.
+
+3. **Receive an event for each new device:**
+
+   ```json
+   {
+     "node_id": "18a4c201-0a3f-4a58-b8a2-6c1c5a1d7e42",
+     "kind": "DcimDevice",
+     "branch": "main",
+     "account_id": "18a4bf02-5e7b-4a39-8d11-3c9a6b2f7e40"
+   }
+   ```
+
+4. **Read the device**, with `query_graphql`, because the event contains no values:
+
+   ```graphql
+   query {
+     DcimDevice(ids: ["18a4c201-0a3f-4a58-b8a2-6c1c5a1d7e42"]) {
+       edges {
+         node {
+           display_label
+           rack { node { display_label } }
+           primary_address { node { display_label } }
+         }
+       }
+     }
+   }
+   ```
+
+The agent subscribes to the default branch unless it passes `branch`. When a colleague creates a device on another branch, the agent therefore receives the event when that branch is merged.
+
+For the devices that move to or from the site, ask the agent to subscribe to `infrahub.node.updated` too, with the same arguments. The event contains the names of the attributes and relationships that were changed. An update that changes only an attribute of a device, such as its description, does not name the site, so the agent does not receive it. To follow all the updates of one device, the agent passes `node_id` instead of `related_node_id`.
+
+The [Methods reference](../references/methods.mdx#events) lists all the event types, for nodes, branches, proposed changes and validators.
+
+## Contents and security of an event
+
+An event contains IDs, kinds and names, and never the value of an attribute. Infrahub does not check whether an account can view the node of an event, so the agent reads the values with a tool, where Infrahub checks the permissions. See [who can receive an event](../references/authentication.mdx#who-can-receive-an-event).
+
+:::warning
+
+An event can contain text that other people wrote: the name of the account that approved, rejected or merged a proposed change, and the name of a branch. The nodes and comments that the agent reads afterwards contain such text too. Someone can write a text that gives instructions to your agent, which is known as [prompt injection](https://code.claude.com/docs/en/security#protect-against-prompt-injection).
+
+The documentation of Claude Code advises to subscribe only to events from servers that you trust, because "Claude can act on an event with your current permissions while you're away". Give the agent only the permissions that its reaction needs. When it only reads Infrahub, connect it to a server in [read-only mode](../references/authentication.mdx#read-only-mode).
+
+:::
+
+## Limits of MCP events
+
+- **An event arrives at least 15 seconds after the change.** With the default settings, it arrives after 45 seconds at most, when the client polls at the interval that the server recommends. An administrator can change this interval with [`INFRAHUB_MCP_EVENT_POLL_INTERVAL`](../references/configuration.mdx#mcp-events).
+- **The subscription is kept by the client, and not by the MCP server.** A restart of the MCP server or of Infrahub loses no event when the client continues from its last position. When the client ends, for example when you exit Claude Code, the subscription ends too.
+- **Infrahub keeps its events for 7 days by default.** When a client continues after a longer time, the server tells it that events may be missing. Ask the agent to read the nodes again.
+- **The agent receives one event for each node.** When a colleague merges a branch with 200 new devices, an agent that subscribes to new devices receives 200 events. To react once, ask the agent to subscribe to `infrahub.branch.merged` or `infrahub.proposed_change.merged`, and to read the devices then.
+- **Infrahub reports a change again after a merge**, on the default branch. An agent that subscribes to a branch and to the default branch receives both events.
+- **The agent also receives the events of its own changes** when it subscribes to its session branch.
+- **A validator event is about one validator.** For the result of all the checks of a proposed change, the agent calls [`wait_for_proposed_change_checks`](./generators-and-checks.mdx#4-wait-for-the-checks).
+
+## Troubleshooting
+
+| Symptom | Likely cause | Fix |
+| --- | --- | --- |
+| Claude has no tool for events | A requirement of Claude Code is not met | Check the [requirements](#turn-on-events-in-claude-code). When they are met, also set `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` to `0`, and start a new session. |
+| Claude has a tool for events, but does not list those of Infrahub | Claude Code connected to the server with an earlier revision of the protocol, for example because a stdio server took more than 3 seconds to start | View the page of the server under `/mcp`. When it has no **Protocol** row, use an installed `infrahub-mcp` as the command instead of `uvx infrahub-mcp`, and select **Reconnect**. The [documentation of Claude Code](https://code.claude.com/docs/en/mcp#mcp-client-runtimes) explains how it chooses the revision. |
+| The subscription fails with "Schema not found for kind" | The kind does not exist on the branch | Ask the agent to read `infrahub://schema` and to use the exact name of the kind. |
+| The subscription fails with "is not an ID of Infrahub" | The agent passed a name instead of an ID | Ask the agent to find the ID of the node with `search_nodes` first. |
+| The subscription fails with "Infrahub 1.6.0 or later is required" | Infrahub cannot return its events in the order of time | Upgrade Infrahub. |
+| No event arrives after a change | The change was made on another branch or on a node of another kind, or it did not set the relationship with the peer in `related_node_id` | Ask the agent which arguments it used, and view the event in the [activity log](https://docs.infrahub.app/deploy-manage/run-observe/activity-log) of Infrahub: it shows the branch and the related nodes. |
+| No event arrives for some changes, and the arguments are correct | The clock of the MCP server is more than 10 seconds ahead of the clock of Infrahub | Synchronize both clocks, for example with NTP. |
+| The subscription ends with an error about the credentials | Your token or password was changed or removed | Update the credentials in your client, then ask the agent to subscribe again. |
+
+## Next steps
+
+- [Methods reference](../references/methods.mdx#events) lists the event types with their arguments and payloads.
+- [Configuration reference](../references/configuration.mdx#mcp-events) describes the poll interval and how polls count for the rate limit.
+- [Safe changes via branch isolation](./safe-changes-branch-isolation.mdx) describes the session branch and the review of a proposed change.
