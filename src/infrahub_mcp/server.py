@@ -233,10 +233,11 @@ When changes are ready:
 
 1. Call `get_branch_diff` to review them.
 2. Call `propose_changes(title, description)` to open a proposed change for human review.
-3. Call `wait_for_proposed_change_checks` with the returned `id`, then tell the user whether the checks passed \
+3. If the user wants you to continue after the merge and your client supports MCP events, subscribe now to \
+`infrahub.proposed_change.merged` with the returned `id` as `proposed_change_id`. Then read the `state` of the \
+proposed change once with `query_graphql`, because the subscription does not report an earlier merge.
+4. Call `wait_for_proposed_change_checks` with this `id`, then tell the user whether the checks passed \
 and why any of them failed.
-4. If the user wants you to continue after the merge and your client supports MCP events, subscribe to \
-`infrahub.proposed_change.merged` with this `id` as `proposed_change_id`.
 
 ## Safety rules
 
