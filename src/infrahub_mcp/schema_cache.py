@@ -12,6 +12,9 @@ and checks it against the schema hash from ``GET /api/schema/summary``:
   triggers a full refetch.
 - A transient failure serves the stale entry until a circuit-break threshold
   is reached. After a failure, upstream attempts are throttled per branch.
+  When the server retries failed requests, a cold fetch or an SDL fetch that
+  could not connect to Infrahub starts no throttle: it fails only the callers
+  that waited for it.
   A 404 from ``/api/schema/summary`` (endpoint not available) is not a
   failure: one ``/api/schema`` fetch under the branch lock replaces the probe.
   A validated caller pays that fetch only past the skip-window. A passthrough
@@ -51,7 +54,12 @@ from urllib.parse import urlencode
 
 import httpx
 from fastmcp.exceptions import ToolError
-from infrahub_sdk.exceptions import AuthenticationError, BranchNotFoundError, SchemaNotFoundError
+from infrahub_sdk.exceptions import (
+    AuthenticationError,
+    BranchNotFoundError,
+    SchemaNotFoundError,
+    ServerNotReachableError,
+)
 
 from infrahub_mcp.connection import get_default_branch, resolve_client
 from infrahub_mcp.constants import PASSTHROUGH_AUTH_MODES
@@ -66,6 +74,7 @@ if TYPE_CHECKING:
     from infrahub_sdk.schema import BranchSchema, MainSchemaTypesAPI
 
     from infrahub_mcp.config import ServerConfig
+    from infrahub_mcp.keyed_locks import Turn
 
 logger = logging.getLogger("infrahub_mcp.schema_cache")
 
@@ -111,6 +120,8 @@ class CachedSchemaEntry:  # pylint: disable=too-many-instance-attributes
     """
     circuit_break_recorded: bool = False
     """Whether the ``circuit_break`` metric was already recorded for the current failure streak."""
+    last_failure_unreachable: bool = False
+    """Whether the last failed attempt could not connect to Infrahub."""
     graphql_sdl_last_failure_monotonic: float | None = None
     """Monotonic time of the last failed SDL fetch, or ``None``.
 
@@ -239,6 +250,15 @@ def _recovery_probe_seconds(config: ServerConfig) -> int:
     return min(config.schema_cache_ttl, _MAX_RECOVERY_PROBE_SECONDS)
 
 
+def _is_retried(exc: Exception, config: ServerConfig) -> bool:
+    """Return True when the server can send the request again after *exc*.
+
+    Such a failure must not start the probe-throttle window, which would reject
+    the next attempt without contacting Infrahub.
+    """
+    return config.retry_max_attempts > 0 and isinstance(exc, ServerNotReachableError)
+
+
 _FORCED_REVALIDATE_DEBOUNCE_SECONDS = 2
 """Debounce, in seconds, on the revalidations that a missing kind forces.
 
@@ -253,7 +273,7 @@ def _is_forced_probe_debounced(entry: CachedSchemaEntry, *, now: float) -> bool:
     return _within_window(entry.last_attempt_monotonic, window_seconds=_FORCED_REVALIDATE_DEBOUNCE_SECONDS, now=now)
 
 
-def _branch_lock(app_ctx: AppContext, branch: str) -> AbstractAsyncContextManager[None]:
+def _branch_lock(app_ctx: AppContext, branch: str) -> AbstractAsyncContextManager[Turn]:
     """Hold *branch*'s structured-schema lock for the block.
 
     Makes the full fetch of a branch single-flight. The SDL fetch uses a separate
@@ -411,6 +431,7 @@ def _note_failure(
     entry: CachedSchemaEntry,
     metrics: Any,
     now: float,
+    exc: Exception,
 ) -> CachedSchemaEntry:
     """Store *entry* with one more failure, and record the breaker trip if this failure caused it.
 
@@ -427,6 +448,7 @@ def _note_failure(
         consecutive_failures=entry.consecutive_failures + 1,
         last_attempt_monotonic=now,
         failing_since_monotonic=failing_since,
+        last_failure_unreachable=isinstance(exc, ServerNotReachableError),
     )
     if metrics is not None:
         metrics.record_schema_cache_event("revalidate_failure")
@@ -500,7 +522,7 @@ def _note_transient_failure(
     if _is_auth_error(exc):
         _raise_auth_error(exc, branch=entry.branch)
     entry = _entry_after_await(app_ctx, entry)
-    new_entry = _note_failure(app_ctx=app_ctx, entry=entry, metrics=metrics, now=_now())
+    new_entry = _note_failure(app_ctx=app_ctx, entry=entry, metrics=metrics, now=_now(), exc=exc)
     logger.warning(
         "%s branch=%s exception=%r",
         event,
@@ -515,12 +537,14 @@ async def _cold_fetch_under_lock(
     app_ctx: AppContext,
     client: InfrahubClient,
     branch: str,
+    turn: Turn,
 ) -> CachedSchemaEntry:
-    """Fetch and store *branch*, which has no entry. The caller holds the branch lock.
+    """Fetch and store *branch*, which has no entry. The caller holds the branch lock, as *turn*.
 
     A failure other than ``BranchNotFoundError`` or a rejected credential is
     recorded in ``AppContext.schema_cache_cold_failures`` before it is raised, so
-    reads inside the probe-throttle window fail fast.
+    reads inside the probe-throttle window fail fast. A failure that the server
+    retries (:func:`_is_retried`) is only shared with the callers that wait.
 
     When ``/api/schema`` returns no hash, the entry stores ``""``. A hash fetched
     from ``/summary`` after the content could be newer than the content and hide
@@ -535,9 +559,12 @@ async def _cold_fetch_under_lock(
     except Exception as exc:
         if _is_auth_error(exc):
             _raise_auth_error(exc, branch=branch)
-        failed_at = _now()
-        _sweep_cold_failures(app_ctx, now=failed_at)
-        app_ctx.schema_cache_cold_failures[branch] = failed_at
+        if _is_retried(exc, app_ctx.config):
+            turn.share_failure()
+        else:
+            failed_at = _now()
+            _sweep_cold_failures(app_ctx, now=failed_at)
+            app_ctx.schema_cache_cold_failures[branch] = failed_at
         logger.warning(
             "schema_cache_cold_fetch_failure branch=%s exception=%r",
             branch,
@@ -695,9 +722,21 @@ _UNREACHABLE_HINT = "The Infrahub server may be unreachable; check server health
 _CIRCUIT_BREAK_MSG = f"circuit-break threshold reached. {_UNREACHABLE_HINT}"
 
 
+def _schema_unavailable(branch: str, msg_suffix: str) -> ToolError:
+    return ToolError(f"Schema temporarily unavailable for branch {branch!r}: {msg_suffix}")
+
+
 def _raise_schema_unavailable(branch: str, msg_suffix: str) -> NoReturn:
-    msg = f"Schema temporarily unavailable for branch {branch!r}: {msg_suffix}"
-    raise ToolError(msg)
+    raise _schema_unavailable(branch, msg_suffix)
+
+
+def _connection_failure(client: InfrahubClient, entry: CachedSchemaEntry) -> ServerNotReachableError | None:
+    """Return the cause of *entry*'s last failure when it could not connect to Infrahub.
+
+    A new error, because the original one holds the request and so the
+    credential of the caller that sent it.
+    """
+    return ServerNotReachableError(address=client.address) if entry.last_failure_unreachable else None
 
 
 def _raise_if_attempt_throttled(
@@ -877,12 +916,12 @@ def _fail_unvalidated_probe(app_ctx: AppContext, branch: str, exc: Exception, me
     """
     current = app_ctx.schema_cache.get(branch)
     if current is not None:
-        _note_failure(app_ctx=app_ctx, entry=current, metrics=metrics, now=_now())
+        _note_failure(app_ctx=app_ctx, entry=current, metrics=metrics, now=_now(), exc=exc)
     logger.warning("schema_cache_revalidate_failure branch=%s exception=%r", branch, exc)
-    _raise_schema_unavailable(
+    raise _schema_unavailable(
         branch,
         f"schema revalidation failed and this caller's credential could not be checked. {_UNREACHABLE_HINT}",
-    )
+    ) from exc
 
 
 async def _validate_caller_outside_lock(
@@ -972,11 +1011,24 @@ def _raise_if_failed_while_queued(
         return
     if _attempt_state(entry) == attempt_before_lock:
         return
-    _raise_schema_unavailable(
+    raise _schema_unavailable(
         branch,
         "another request's schema revalidation failed while this one waited, "
         f"and this caller's credential could not be checked. {_UNREACHABLE_HINT}",
-    )
+    ) from _connection_failure(client, entry)
+
+
+def _raise_if_unreachable_while_queued(client: InfrahubClient, branch: str, turn: Turn) -> None:
+    """Fail a caller when another caller could not connect to Infrahub while it waited for the lock.
+
+    Without this, every caller in the queue would wait for its own connection
+    timeout, one after the other.
+    """
+    if not turn.failed_while_queued:
+        return
+    raise _schema_unavailable(
+        branch, f"another request could not connect to Infrahub while this one waited. {_UNREACHABLE_HINT}"
+    ) from ServerNotReachableError(address=client.address)
 
 
 async def _ensure_entry(
@@ -1025,7 +1077,7 @@ async def _ensure_entry(
         return validated_entry
 
     attempt_before_lock = _attempt_state(app_ctx.schema_cache.get(resolved_branch))
-    async with _branch_lock(app_ctx, resolved_branch):
+    async with _branch_lock(app_ctx, resolved_branch) as turn:
         # Re-read after acquiring the branch lock — another waiter may have populated.
         hot_entry = _try_serve_from_cache(
             app_ctx=app_ctx,
@@ -1042,12 +1094,14 @@ async def _ensure_entry(
             app_ctx, client, resolved_branch, entry=entry, attempt_before_lock=attempt_before_lock
         )
         if entry is None:
+            _raise_if_unreachable_while_queued(client, resolved_branch, turn)
             if metrics is not None:
                 metrics.record_schema_cache_event("miss")
             new_entry = await _cold_fetch_under_lock(
                 app_ctx=app_ctx,
                 client=client,
                 branch=resolved_branch,
+                turn=turn,
             )
         else:
             new_entry = await _revalidate_under_lock(
@@ -1070,10 +1124,10 @@ async def _ensure_entry(
         # own probe, so its credential is still unchecked. It is not handed
         # the stale entry, and its client stays unprimed, so a further read
         # in this request probes again with its own credential.
-        _raise_schema_unavailable(
+        raise _schema_unavailable(
             resolved_branch,
             f"schema revalidation failed and this caller's credential could not be checked. {_UNREACHABLE_HINT}",
-        )
+        ) from _connection_failure(client, new_entry)
     _install_into_client(client, new_entry)
     return new_entry
 
@@ -1154,25 +1208,28 @@ async def _fill_graphql_sdl(*, app_ctx: AppContext, client: InfrahubClient, bran
     is stored only if the entry still holds the same ``BranchSchema``
     (:func:`_same_snapshot`). A failure is raised and stamped on the entry, so
     SDL reads fail fast for the probe-throttle window. It does not count toward
-    the circuit breaker. A rejected credential stamps nothing.
+    the circuit breaker. A rejected credential stamps nothing, and neither does a
+    failure that the server retries (:func:`_is_retried`).
     """
     config = app_ctx.config
     entry = app_ctx.schema_cache.get(branch)
     if entry is not None:
         _raise_if_sdl_fill_throttled(entry, config=config, now=_now())
-    async with app_ctx._schema_sdl_locks.hold(branch):  # noqa: SLF001
+    async with app_ctx._schema_sdl_locks.hold(branch) as turn:  # noqa: SLF001
         entry = app_ctx.schema_cache.get(branch)
         if entry is not None:
             if entry.graphql_sdl is not None:
                 return entry.graphql_sdl
             _raise_if_sdl_fill_throttled(entry, config=config, now=_now())
+        _raise_if_unreachable_while_queued(client, branch, turn)
         try:
             sdl = await _fetch_graphql_sdl(client, branch)
         except Exception as exc:
             if _is_auth_error(exc):
                 _raise_auth_error(exc, branch=branch)
-            current = _same_snapshot(app_ctx, branch, entry)
-            if current is not None:
+            if _is_retried(exc, config):
+                turn.share_failure()
+            elif (current := _same_snapshot(app_ctx, branch, entry)) is not None:
                 _store_entry(app_ctx, replace(current, graphql_sdl_last_failure_monotonic=_now()))
             logger.warning("schema_cache_sdl_fill_failure branch=%s exception=%r", branch, exc)
             raise

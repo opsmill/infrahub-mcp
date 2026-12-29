@@ -18,9 +18,10 @@ from datetime import UTC, datetime
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
+import httpx
 from fastmcp.exceptions import ToolError
 from infrahub_sdk.branch import BranchStatus
-from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError
+from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError, ServerNotReachableError
 
 from infrahub_mcp.auth import get_caller_identity, get_user_from_token
 from infrahub_mcp.connection import get_client, get_default_branch
@@ -59,6 +60,10 @@ class SessionBranches:
         self._locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
         # Number of tasks holding or waiting for each key's lock; a key is absent when unused.
         self._lock_users: dict[str, int] = {}
+        self._default_branch: str | None = None
+        self._default_branch_lock = asyncio.Lock()
+        # A new error for each lookup that could not connect; only its identity and address are used.
+        self._last_unreachable: ServerNotReachableError | None = None
 
     @property
     def cached_count(self) -> int:
@@ -133,6 +138,30 @@ class SessionBranches:
                 del users[key]
                 self._trim_branches()
                 self._trim_locks()
+
+    async def default_branch(self, lookup: Callable[[], Awaitable[str | None]]) -> str:
+        """Return the cached default branch, calling ``lookup`` until it reports one.
+
+        ``lookup`` returns ``None`` when Infrahub reports no default branch. The
+        ``main`` fallback is then returned but not cached, so the next call looks
+        the default branch up again. When a lookup cannot connect to Infrahub, the
+        callers that waited for it fail too, so they do not wait for their own
+        connection timeouts one after the other. A connection that is lost after
+        it was established fails only its own caller.
+        """
+        unreachable_before_lock = self._last_unreachable
+        async with self._default_branch_lock:
+            if self._default_branch is None:
+                if self._last_unreachable is not unreachable_before_lock:
+                    msg = "The default branch is not known: another request could not connect to Infrahub."
+                    raise ToolError(msg) from self._last_unreachable
+                try:
+                    self._default_branch = await lookup()
+                except ServerNotReachableError as exc:
+                    if isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)):
+                        self._last_unreachable = ServerNotReachableError(address=exc.address)
+                    raise
+            return self._default_branch or _FALLBACK_DEFAULT_BRANCH
 
 
 def _state(ctx: Context) -> tuple[AppContext, SessionBranches]:
@@ -264,7 +293,7 @@ def assert_writable_branch(branch: str, *, default_branch: str) -> None:
         msg = (
             f"Writes to the default branch {branch!r} are not allowed. "
             "Use the auto-created session branch or a feature branch; "
-            "merge via propose_changes."
+            "open a proposed change with propose_changes, which a person merges."
         )
         raise ValueError(msg)
 
@@ -503,7 +532,8 @@ async def reset_or_switch_session_branch(ctx: Context, branch: str | None) -> di
                 await raise_tool_error(
                     ctx=ctx,
                     error=f"Branch {branch!r} resolves to the instance default branch; writes to it are not allowed.",
-                    remediation="Use the session branch or a feature branch; merge via propose_changes.",
+                    remediation="Use the session branch or a feature branch, then open a proposed change with "
+                    "propose_changes, which a person merges.",
                 )
             if existing.status in _UNWRITABLE_STATUSES:
                 await raise_tool_error(

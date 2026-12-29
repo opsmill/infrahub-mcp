@@ -57,12 +57,23 @@ INFRAHUB_MCP_RATE_LIMIT_BURST=20
 
 ## Retry
 
-Automatic retry with exponential backoff for transient failures (`ConnectionError`, `TimeoutError`, `OSError`). Disabled by default.
+When the MCP server cannot connect to Infrahub, for example during a restart, it can send the request again before your agent receives an error. Disabled by default.
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `INFRAHUB_MCP_RETRY_MAX_ATTEMPTS` | Max retry attempts (`0` = disabled) | `0` |
-| `INFRAHUB_MCP_RETRY_BASE_DELAY` | Initial delay between retries in seconds | `1.0` |
+| `INFRAHUB_MCP_RETRY_MAX_ATTEMPTS` | Maximum number of new attempts after a request that fails (`0` = disabled) | `0` |
+| `INFRAHUB_MCP_RETRY_BASE_DELAY` | Delay in seconds before the first new attempt. Each following delay is twice as long as the one before, and no delay is longer than 60 seconds | `1.0` |
+
+The server makes a new attempt when both conditions are true:
+
+- The request reads a resource, or calls a tool that only reads data. A write tool, such as `node_upsert`, runs once.
+- The connection to Infrahub is refused, is lost, or is not established within `INFRAHUB_CONNECT_TIMEOUT` seconds (10 by default).
+
+When Infrahub accepts the connection but does not answer within `INFRAHUB_TIMEOUT` seconds, or answers with an HTTP error other than 429, your agent receives the error at once. When Infrahub answers with HTTP 429 (too many requests), the Infrahub SDK sends the request again up to 10 times, whatever the value of `INFRAHUB_MCP_RETRY_MAX_ATTEMPTS`.
+
+With `INFRAHUB_MCP_RETRY_MAX_ATTEMPTS=3`, the delays are 1, 2 and 4 seconds. When nothing answers at the address of Infrahub, each connection of an attempt can also take up to `INFRAHUB_CONNECT_TIMEOUT` seconds. One attempt can open more than one connection, for example one to check the cached schema and one for the query. Choose values that keep the total below the time that your MCP client waits for an answer.
+
+FastMCP can write a formatted traceback to the log when an attempt fails, and the server answers no other request while it formats the traceback. Set `FASTMCP_ENABLE_RICH_TRACEBACKS=false` to write plain tracebacks, which take less time.
 
 ## Response caching
 
@@ -94,7 +105,9 @@ Within a configurable skip-window, repeat schema reads serve from cache without 
 
 When either threshold is crossed, reads return a `Schema temporarily unavailable` error to the agent. The cache still tries to heal itself: a read against a tripped entry attempts one revalidation and only fails closed if that attempt also fails, and a success resets both counters. Upstream probes are throttled to one every `min(INFRAHUB_MCP_SCHEMA_CACHE_TTL, 30)` seconds per branch from the first failure onward, so a failing branch costs one upstream timeout per window rather than one per request: reads that arrive inside the window are served the stale schema while the entry is still under both thresholds, and fail fast once it has tripped. A failed fetch against an empty cache is remembered for the same window, so reads for that branch fail fast instead of each queueing for its own upstream timeout. The 30-second ceiling keeps recovery prompt even when the skip-window is set much wider to cut steady-state load. The GraphQL SDL behind `infrahub://graphql-schema` is fetched only when that resource is read, and separately from the structured schema, so a slow or failing `/schema.graphql` endpoint never affects the schema and node tools. Before it fetches the SDL, the cache confirms with `/api/schema/summary` that its structured schema is still current, so the two always describe the same schema version. If that fetch fails too, further reads of the resource fail fast for the same `min(INFRAHUB_MCP_SCHEMA_CACHE_TTL, 30)`-second window before the SDL is tried again.
 
-In `token-passthrough` and `basic-passthrough`, a cache hit validates the caller first. The skip-window applies within a request only: the first schema read of each request probes `GET /api/schema/summary` with the caller's own credential before anything is served from cache, so an invalid token is rejected with the same `401` it received before the cache existed, and, with a positive `INFRAHUB_MCP_SCHEMA_CACHE_TTL`, later reads in that request are served from cache without another upstream call. With the TTL set to `0` there is no skip-window in any auth mode: every schema read probes `/summary`, and a hash match still avoids the full re-fetch. A caller whose credential could not be checked is never served stale schema: during an Infrahub outage, passthrough reads fail with `Schema temporarily unavailable`, while the shared-credential modes (`none`, `oidc`) keep serving the cached schema until a circuit-break threshold trips. The cost is one `/summary` probe per passthrough request.
+When `INFRAHUB_MCP_RETRY_MAX_ATTEMPTS` is set and the server cannot connect to Infrahub, a failed fetch of a schema or of the SDL that is not in the cache does not start this window, so a new attempt can contact Infrahub. Each new attempt that fails to check a cached schema counts toward `INFRAHUB_MCP_SCHEMA_CACHE_MAX_CONSECUTIVE_FAILURES`. After a threshold is crossed, a request that needs the schema of that branch is not sent again. A request that already waits for its next attempt receives the error after that attempt.
+
+In `token-passthrough` and `basic-passthrough`, a cache hit validates the caller first. The skip-window applies within a request only: the first schema read of each request probes `GET /api/schema/summary` with the caller's own credential before anything is served from cache, so an invalid token is rejected with the same `401` it received before the cache existed, and, with a positive `INFRAHUB_MCP_SCHEMA_CACHE_TTL`, later reads in that request are served from cache without another upstream call. With the TTL set to `0` there is no skip-window in any auth mode: every schema read probes `/summary`, and a hash match still avoids the full re-fetch. A caller whose credential could not be checked is never served stale schema: during an Infrahub outage, passthrough reads fail, while the shared-credential modes (`none`, `oidc`) keep serving the cached schema until a circuit-break threshold trips. The cost is one `/summary` probe per passthrough request.
 
 The cache holds one full schema for each branch it has served, plus the GraphQL SDL of the branches whose SDL was read, so `INFRAHUB_MCP_SCHEMA_CACHE_MAX_BRANCHES` bounds how much memory it can take. This matters most with the default `INFRAHUB_MCP_BRANCH_PATTERN`, which gives every session its own branch: without a limit, a long-running server would keep a schema for every session it ever served. When the limit is reached, the branch that has gone longest without a read is dropped, and the next read of that branch fetches its schema again. A branch with a fetch in flight is never dropped. Raise the limit if your agents work across more branches than that at once, or set it to `0` to remove it.
 
@@ -218,8 +231,8 @@ The server applies middleware in registration order. The full stack when all fea
 | 3 | **OTelTracingMiddleware** — OpenTelemetry spans | no |
 | 4 | **ToolResultErrorHandlingMiddleware** — exception-to-MCP-error mapping with error tracking; an error raised while a tool runs, invalid arguments and an OIDC scope denial return a result with `isError: true`, and an unknown tool returns JSON-RPC `-32602` outside OIDC and read-only mode | yes |
 | 5 | **InfrahubConnectionMiddleware** — errors with a remediation hint when Infrahub is unreachable, not responding or rejects the credentials; on a tool call they return a result with `isError: true` | yes |
-| 6 | **SafeRetryMiddleware** — exponential backoff for transient failures; retries only tools annotated as idempotent or read-only | no |
-| 7 | **RateLimitingMiddleware** — token bucket rate limiting | no |
+| 6 | **RateLimitingMiddleware** — token bucket rate limiting; a request counts once, whatever the number of attempts | no |
+| 7 | **SafeRetryMiddleware** — sends a request again, with exponential backoff, when the server cannot connect to Infrahub; retries only tools annotated as idempotent or read-only | no |
 | 8 | **StructuredLoggingMiddleware** — JSON logs with token estimates | yes |
 | 9 | **DetailedTimingMiddleware** — per-operation timing breakdown | yes |
 | 10 | **AuthMiddleware** — scope-based write tool authorization (HTTP only) | no |
