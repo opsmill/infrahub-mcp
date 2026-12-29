@@ -41,7 +41,7 @@ Key properties:
 
   When the request has neither, the key is the server process. With stdio this is one client. Unauthenticated HTTP clients without a session share one branch.
 - **`propose_changes` does not close the branch** — the session stays active, so the agent can keep iterating and the new writes land in the same proposed change.
-- **Merging is human-only** — no MCP tool merges branches; that happens in the Infrahub UI or API, under whatever approval policy your organization enforces.
+- **Merging is human-only** — no MCP tool merges a branch or a proposed change. `mutate_graphql` and `node_upsert` also refuse an attribute whose value is the text of a GraphQL mutation, such as the `query` of a `CoreGraphQLQuery`, because Infrahub could run it later. A person merges in the Infrahub UI or API, under whatever approval policy your organization enforces.
 
 ## Customizing the branch name
 

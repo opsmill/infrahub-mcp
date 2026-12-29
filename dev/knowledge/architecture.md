@@ -81,7 +81,14 @@ resources and middleware share:
   builds tool errors with an optional remediation hint, `kind_not_found()` and
   `resolve_kind_schema()` handle an unknown schema kind, and
   `check_graphql_document()` applies the GraphQL document policy of
-  `query_graphql` and `mutate_graphql`.
+  `query_graphql` and `mutate_graphql`. Both it and `refused_value()`, which
+  checks the values that `node_upsert` saves, refuse the merge of a proposed
+  change, because Infrahub merges when an update sets `state` to `merged`,
+  whichever tool sends it. They also refuse an attribute whose value is the text
+  of a mutation, which Infrahub could run later. `refuse_unquoted_text()`
+  refuses an identifier, a filter or a search text that starts with `$`,
+  because infrahub-sdk treats it as a GraphQL variable, and the key of an
+  object that is not a GraphQL name.
 - `schema.py`: `build_filter_list()` and `get_filter_list()` compute the filter
   names that `get_nodes` accepts for a kind, in one place. Schema reads go
   through `schema_cache.py` so tools and resources share the same branch

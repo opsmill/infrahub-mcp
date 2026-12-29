@@ -11,7 +11,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.connection import get_client
-from infrahub_mcp.errors import raise_tool_error, resolve_kind_schema
+from infrahub_mcp.errors import raise_tool_error, refuse_unquoted_text, resolve_kind_schema
 from infrahub_mcp.schema import get_filter_list
 from infrahub_mcp.utils import convert_node_to_dict, get_node_label
 
@@ -116,6 +116,8 @@ async def _validate_filters(  # pylint: disable=too-many-arguments,too-many-posi
             error=f"Filters contain reserved key(s): {sorted(reserved)}.",
             remediation=(f"Remove reserved key(s) and check infrahub://schema/{kind} for valid filter names."),
         )
+
+    await refuse_unquoted_text(ctx, list(filters.values()))
 
     # Same filter set as the one get_schema_detail returns
     valid_filters: set[str] = {f["filter"] for f in await get_filter_list(ctx, client, schema, branch)}
@@ -346,6 +348,7 @@ async def search_nodes(
             ctx=ctx,
             error="Search query must not be blank after stripping whitespace.",
         )
+    await refuse_unquoted_text(ctx, query)
     await ctx.info(f"Searching {kind} nodes: request_id={req_id!r}, branch={branch!r}, query_len={len(query)}")
 
     schema = await resolve_kind_schema(ctx, client, kind, branch)

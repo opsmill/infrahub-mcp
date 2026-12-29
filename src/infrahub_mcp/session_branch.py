@@ -295,7 +295,7 @@ def assert_writable_branch(branch: str, *, default_branch: str) -> None:
         msg = (
             f"Writes to the default branch {branch!r} are not allowed. "
             "Use the auto-created session branch or a feature branch; "
-            "merge via propose_changes."
+            "open a proposed change with propose_changes, which a person merges."
         )
         raise ValueError(msg)
 
@@ -552,7 +552,8 @@ async def reset_or_switch_session_branch(ctx: Context, branch: str | None) -> di
                 await raise_tool_error(
                     ctx=ctx,
                     error=f"Branch {branch!r} resolves to the instance default branch; writes to it are not allowed.",
-                    remediation="Use the session branch or a feature branch; merge via propose_changes.",
+                    remediation="Use the session branch or a feature branch, then open a proposed change with "
+                    "propose_changes, which a person merges.",
                 )
             if existing.status in _UNWRITABLE_STATUSES:
                 await raise_tool_error(
