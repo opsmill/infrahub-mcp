@@ -10,6 +10,7 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -24,7 +25,7 @@ from infrahub_mcp import mcp_events, schema_cache
 from infrahub_mcp.config import ServerConfig
 from infrahub_mcp.connection import MISSING_TOKEN_MSG
 from infrahub_mcp.context import AppContext, publish_app_context
-from infrahub_mcp.infrahub_events import Cursor
+from infrahub_mcp.infrahub_events import LATE_EVENTS, Cursor
 from infrahub_mcp.mcp_events import InfrahubEventsExtension
 from infrahub_mcp.middleware import configure_middleware
 from infrahub_mcp.server import mcp as infrahub_mcp_server
@@ -79,6 +80,7 @@ _OUTAGES = [
         httpx.Response(200, json={"errors": [{"message": "No answer", "extensions": {"http_status": 503}}]}),
         id="error-of-infrahub",
     ),
+    pytest.param(httpx.Response(200, json={"errors": [{"message": "No\nanswer"}]}), id="error-before-infrahub-1.10"),
 ]
 
 
@@ -162,7 +164,8 @@ def _ids(result: PollEventsResult) -> list[str]:
 
 
 def _cursor(time: datetime) -> str:
-    return Cursor(time=time).encode()
+    """Return the cursor of a client that polled at ``time``, a long time after it subscribed."""
+    return Cursor(time=time - LATE_EVENTS, read_until=time).encode()
 
 
 class TestEventTypes:
@@ -248,7 +251,7 @@ class TestPayload:
             pytest.param(
                 "infrahub.branch.rebased",
                 {},
-                {"branch": "feature", "rebased_branch": "feature"},
+                {"branch": "main", "rebased_branch": "feature"},
                 {"branch": "feature", "account_id": ACCOUNT_ID},
                 id="branch-rebased",
             ),
@@ -410,6 +413,51 @@ class TestArguments:
                 results.append(_ids(await subscription.poll()))
 
         assert results == [[on_branch], [other], [moved]]
+
+    async def test_node_events_without_a_branch_are_those_of_the_default_branch(
+        self, infrahub: FakeInfrahub, clock: Clock
+    ) -> None:
+        infrahub.add_node_event(ago(40), branch="feature")
+        on_default_branch = infrahub.add_node_event(ago(30), branch="main")
+
+        async with _connect(clock) as subscribe:
+            subscription = subscribe(_CREATED, kind=DEVICE)
+            await subscription.start()
+            result = await subscription.poll()
+
+        assert _ids(result) == [on_default_branch]
+
+    @pytest.mark.parametrize("form", ["{}", "{{{}}}", "urn:uuid:{}"])
+    async def test_other_forms_of_an_id_are_accepted(self, infrahub: FakeInfrahub, clock: Clock, form: str) -> None:
+        node_id, site_id, change_id = (str(UUID(int=0xABCDEF << 100 | number)) for number in range(3))
+        infrahub.add_node_event(ago(40), node_id=node_id, related_nodes=[{"id": site_id, "kind": SITE}])
+        change = {"id": change_id, "kind": "CoreProposedChange"}
+        infrahub.add("infrahub.proposed_change.merged", ago(30), primary_node=change, merged_by_account_name="alice")
+
+        async with _connect(clock) as subscribe:
+            for name, arguments in (
+                (_CREATED, {"kind": DEVICE, "node_id": node_id, "related_node_id": site_id}),
+                ("infrahub.proposed_change.merged", {"proposed_change_id": change_id}),
+            ):
+                other_form = {
+                    key: value if key == "kind" else form.format(value.upper()) for key, value in arguments.items()
+                }
+                subscription = subscribe(name, **other_form)
+                await subscription.start()
+
+                assert len((await subscription.poll()).events) == 1
+
+    @pytest.mark.parametrize("name", ["infrahub.branch.created", _CREATED])
+    async def test_empty_branch_is_the_same_as_none(self, infrahub: FakeInfrahub, clock: Clock, name: str) -> None:
+        kind = {"kind": DEVICE} if name == _CREATED else {}
+        infrahub.add(name, ago(20), created_branch="feature", primary_node=_DEVICE_NODE)
+
+        async with _connect(clock) as subscribe:
+            subscription = subscribe(name, branch="", **kind)
+            await subscription.start()
+            result = await subscription.poll()
+
+        assert len(result.events) == 1
 
     @pytest.mark.parametrize(
         ("name", "field"),
@@ -575,6 +623,18 @@ class TestKind:
 
         assert _ids(result) == [device]
 
+    async def test_event_of_a_kind_that_is_no_longer_in_the_schema_is_not_sent(
+        self, infrahub: FakeInfrahub, clock: Clock
+    ) -> None:
+        async with _connect(clock) as subscribe:
+            subscription = subscribe(_CREATED, kind=GENERIC)
+            await subscription.start()
+            infrahub.add_node_event(ago(40), kind="InfraRemoved")
+            device = infrahub.add_node_event(ago(30))
+            result = await subscription.poll()
+
+        assert (_ids(result), result.truncated) == ([device], False)
+
 
 class TestCursorOfTheClient:
     async def test_first_poll_starts_now(self, infrahub: FakeInfrahub, clock: Clock) -> None:
@@ -584,17 +644,17 @@ class TestCursorOfTheClient:
             subscription = subscribe(_CREATED, kind=DEVICE)
             first = await subscription.poll()
             after = infrahub.add_node_event(NOW + timedelta(seconds=1))
-            clock.advance(5)
-            too_early = await subscription.poll()
-            clock.advance(40)
-            result = await subscription.poll()
+            clock.advance(2)
+            second = await subscription.poll()
+            clock.advance(45)
+            third = await subscription.poll()
 
         assert (first.events, first.truncated, first.has_more, first.next_poll_ms) == ([], False, False, 45_000)
-        assert first.cursor == _cursor(NOW)
-        assert (too_early.events, too_early.cursor) == ([], first.cursor)
-        assert _ids(result) == [after]
+        assert (_ids(second), third.events) == ([after], [])
 
-    @pytest.mark.parametrize("cursor", ["not a cursor", "eyJ2ZXJzaW9uIjoyLCJ0aW1lIjoiMjAyNi0wMS0xMFQxMjowMDowMFoifQ=="])
+    @pytest.mark.parametrize(
+        "cursor", ["not a cursor", "eyJ2ZXJzaW9uIjoyLCJ0aW1lIjoxNzY4MDQ2NDAwLCJyZWFkX3VudGlsIjoxNzY4MDQ2NDAwfQ=="]
+    )
     async def test_unknown_cursor_starts_now_and_reports_a_gap(
         self, infrahub: FakeInfrahub, clock: Clock, cursor: str
     ) -> None:
@@ -605,7 +665,31 @@ class TestCursorOfTheClient:
             subscription.cursor = cursor
             result = await subscription.poll()
 
-        assert (result.events, result.truncated, result.cursor) == ([], True, _cursor(NOW))
+            infrahub.add_node_event(ago(10))
+            after = infrahub.add_node_event(NOW + timedelta(seconds=1))
+            clock.advance(2)
+            next_result = await subscription.poll()
+
+        assert (result.events, result.truncated) == ([], True)
+        assert (_ids(next_result), next_result.truncated) == ([after], False)
+
+    async def test_event_that_infrahub_stores_late_is_sent_once_by_another_server(
+        self, infrahub: FakeInfrahub, clock: Clock
+    ) -> None:
+        early = infrahub.add_node_event(NOW + timedelta(seconds=2))
+        late = infrahub.add_node_event(NOW + timedelta(seconds=1), stored=NOW + timedelta(seconds=100))
+        cursor: str | None = None
+        results = []
+        for _ in range(8):
+            infrahub.now = clock.now
+            async with _connect(clock) as subscribe:
+                subscription = subscribe(_CREATED, kind=GENERIC)
+                subscription.cursor = cursor
+                results.append(_ids(await subscription.poll()))
+                cursor = subscription.cursor
+            clock.advance(_POLL_INTERVAL)
+
+        assert results == [[], [early], [], [], [late], [], [], []]
 
     async def test_each_event_is_sent_once_with_max_events(self, infrahub: FakeInfrahub, clock: Clock) -> None:
         kinds = [SITE, DEVICE, DEVICE, SITE, DEVICE, DEVICE, DEVICE, SITE]
@@ -620,7 +704,7 @@ class TestCursorOfTheClient:
                 results.append(await subscription.poll(max_events=2))
 
         assert [len(result.events) for result in results] == [2, 2, 1]
-        assert sorted(event for result in results for event in _ids(result)) == devices
+        assert sorted(event for result in results for event in _ids(result)) == sorted(devices)
 
     async def test_maximum_age(self, infrahub: FakeInfrahub, clock: Clock) -> None:
         infrahub.add_node_event(ago(50))
@@ -665,8 +749,25 @@ class TestOutage:
             result = await subscription.poll()
 
         assert all((poll.events, poll.cursor, poll.truncated) == ([], cursor, False) for poll in during)
-        assert caplog.text.count(f"events_poll_postponed event={_CREATED}") == len(during)
+        lines = [line for line in caplog.messages if line.startswith(f"events_poll_postponed event={_CREATED}")]
+        assert len(lines) == len(during)
+        assert not any("\n" in line for line in lines)
         assert _ids(result) == [event]
+
+    @pytest.mark.parametrize("poll_interval", [_POLL_INTERVAL, 600])
+    async def test_outage_can_last_five_minutes_after_the_next_poll(
+        self, infrahub: FakeInfrahub, clock: Clock, poll_interval: int
+    ) -> None:
+        infrahub.failure = lambda _: ServerNotReachableError(address=ADDRESS)
+        async with _connect(clock, ServerConfig(event_poll_interval=poll_interval)) as subscribe:
+            subscription = subscribe(_CREATED, kind=DEVICE)
+            subscription.cursor = cursor = _cursor(ago(5 * 60 + poll_interval))
+            result = await subscription.poll()
+            clock.advance(1)
+            with pytest.raises(MCPError, match="Infrahub is unreachable"):
+                await subscription.poll()
+
+        assert (result.events, result.cursor) == ([], cursor)
 
     @pytest.mark.parametrize("failure", _OUTAGES)
     @pytest.mark.parametrize("cursor", [None, "not a cursor", _cursor(ago(5 * 60 + _POLL_INTERVAL + 1))])
@@ -720,13 +821,27 @@ class TestOutage:
 
         assert error.value.code == _FORBIDDEN
 
+    async def test_request_that_infrahub_refuses_ends_the_subscription(
+        self, infrahub: FakeInfrahub, clock: Clock
+    ) -> None:
+        refused = {"message": "Not allowed", "extensions": {"http_status": 422}}
+        infrahub.failure = lambda _: httpx.Response(200, json={"errors": [refused]})
+
+        async with _connect(clock) as subscribe:
+            subscription = subscribe(_MERGED)
+            subscription.cursor = _cursor(ago(30))
+            with pytest.raises(MCPError, match="Not allowed"):
+                await subscription.poll()
+
     async def test_version_of_infrahub_without_these_events(self, infrahub: FakeInfrahub, clock: Clock) -> None:
         """Infrahub uses the status 500 for a query that it does not know."""
         unknown = {"message": "Unknown argument 'order'", "extensions": {"http_status": 500}}
         infrahub.failure = lambda _: httpx.Response(200, json={"errors": [unknown]})
 
         async with _connect(clock) as subscribe:
-            with pytest.raises(MCPError, match=r"Unknown argument 'order'\. Infrahub 1\.6\.0 or later is required"):
+            with pytest.raises(
+                MCPError, match=r"Unknown argument 'order'\. If Infrahub is older than 1\.4\.0, upgrade"
+            ):
                 await subscribe(_MERGED).poll()
 
 

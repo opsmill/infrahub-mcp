@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -126,12 +126,12 @@ def _infrahub_events(variables: dict[str, Any]) -> dict[str, object]:
     The file stays when the server stops, as the events of Infrahub do.
     """
     stored = _EVENTS.with_name("infrahub-events.jsonl")
-    since, until = (datetime.fromisoformat(variables[name]) for name in ("since", "until"))
+    since = datetime.fromisoformat(variables["since"])
     nodes = [json.loads(line) for line in stored.read_text(encoding="utf-8").splitlines()] if stored.exists() else []
     edges = [
         {"node": node}
         for node in nodes
-        if node["event"] in variables["event_type"] and since <= datetime.fromisoformat(node["occurred_at"]) <= until
+        if node["event"] in variables["event_type"] and since <= datetime.fromisoformat(node["occurred_at"])
     ]
     return {"InfrahubEvent": {"count": len(edges), "edges": edges}}
 
@@ -168,13 +168,12 @@ class _SDK:
 
 
 def main() -> None:
-    """Keep CLI, lifespan, middleware and transport real; replace only the SDK and the times to wait for Infrahub."""
+    """Keep CLI, lifespan, middleware and transport real; replace only the SDK and the time to wait for Infrahub."""
     _record(f"pid:{os.getpid()}")
     try:
         with (
             patch("infrahub_mcp.connection.InfrahubClient", return_value=_SDK()),
             patch("infrahub_mcp.infrahub_tasks._FIRST_POLL_SECONDS", 0.05),
-            patch("infrahub_mcp.infrahub_events.SETTLE_TIME", timedelta(0)),
         ):
             _cli.main()
     except KeyboardInterrupt:

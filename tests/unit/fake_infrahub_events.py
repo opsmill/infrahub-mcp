@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from operator import itemgetter
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import httpx
 from graphql import build_schema
@@ -117,11 +117,13 @@ class FakeInfrahub:
     """Infrahub with events, a schema for each branch, and the failures that a test sets.
 
     Events with the same time are returned in the opposite order by each new query, because
-    Infrahub does not define their order.
+    Infrahub does not define their order. An event with a storage time is returned from this time
+    on, for a test that sets ``now``.
     """
 
     def __init__(self) -> None:
         self.events: list[dict[str, Any]] = []
+        self.now: datetime | None = None
         self.generics = {GENERIC: [DEVICE, INTERFACE]}
         self.kinds = [DEVICE, INTERFACE, SITE]
         self.branches = ["main", "feature"]
@@ -132,8 +134,8 @@ class FakeInfrahub:
         self.failure: Callable[[str], httpx.Response | Exception | None] = lambda _: None
 
     def add(self, event_type: str, time: datetime, **fields: Any) -> str:
-        """Store an event, and return its ID."""
-        event_id = str(UUID(int=0xE0000 + len(self.events)))
+        """Store an event, at the time ``stored`` if it is given, and return its ID."""
+        event_id = str(uuid5(NAMESPACE_URL, f"{ADDRESS}/{len(self.events)}"))
         defaults = {
             "branch": "main",
             "account_id": ACCOUNT_ID,
@@ -141,6 +143,7 @@ class FakeInfrahub:
             "related_nodes": [],
             "attributes": [],
             "relationships": [],
+            "stored": time,
         }
         self.events.append(
             {
@@ -231,7 +234,11 @@ class FakeInfrahub:
             msg = "The parameter 'limit' can't be above 50"
             raise ValueError(msg)
         self.queries.append({"limit": limit, **filters})
-        found = [event for event in self.events if _matches(event, filters)]
+        found = [
+            event
+            for event in self.events
+            if _matches(event, filters) and (self.now is None or max(event["stored"], event["occurred_at"]) <= self.now)
+        ]
         if len(self.queries) % 2:
             found.reverse()
         found.sort(key=itemgetter("occurred_at"), reverse=order == "DESC")

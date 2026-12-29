@@ -2,9 +2,9 @@
 
 A client that supports the ``io.modelcontextprotocol/events`` extension subscribes to an event
 type, such as ``infrahub.node.updated``, and polls this server for its events. Each poll is a
-normal request with the credentials of the caller: it reads the events that Infrahub stores after
-the cursor of the client. The server keeps nothing between two polls, so a subscription continues
-after a restart, and on another replica.
+normal request with the credentials of the caller: it reads the events that Infrahub stored since
+the previous poll. The server keeps nothing between two polls, because the cursor of the client
+contains all it needs, so a subscription continues after a restart, and on another replica.
 
 This module owns:
 
@@ -21,13 +21,13 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Self, override
+from uuid import UUID
 
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_context
 from fastmcp_events import Event, EventBatch, EventsExtension
 from httpx import HTTPError
 from infrahub_sdk.exceptions import BranchNotFoundError, Error, GraphQLError, SchemaNotFoundError
-from infrahub_sdk.utils import is_valid_uuid
 from mcp import MCPError
 from mcp_types import INTERNAL_ERROR, INVALID_PARAMS
 from pydantic import AfterValidator, BaseModel, Field
@@ -35,7 +35,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from infrahub_mcp.connection import get_client, get_default_branch
 from infrahub_mcp.errors import format_error, kind_not_found
 from infrahub_mcp.infrahub_errors import find_infrahub_error, is_auth_error, is_outage
-from infrahub_mcp.infrahub_events import Cursor, read_events, start_cursor
+from infrahub_mcp.infrahub_events import Cursor, UnreadableEventError, read_events, start_cursor
 from infrahub_mcp.schema_cache import get_cached_branch_schema, get_cached_kind
 
 if TYPE_CHECKING:
@@ -61,11 +61,12 @@ def _now() -> datetime:
 
 
 def _check_id(value: str) -> str:
-    # Infrahub would accept a name, and never return an event for it.
-    if not is_valid_uuid(value):
+    # Infrahub would accept a name, or another form of the UUID, and never return an event for it.
+    try:
+        return str(UUID(value))
+    except ValueError:
         msg = f"{value!r} is not an ID of Infrahub, which is a UUID"
-        raise ValueError(msg)
-    return value
+        raise ValueError(msg) from None
 
 
 _Id = Annotated[str, AfterValidator(_check_id)]
@@ -132,9 +133,10 @@ class _NodeEvent(_InfrahubEvent):
             str | None,
             Field(
                 description="Name of the branch on which the nodes are changed. Defaults to the default branch, "
-                "and not to the session branch. When a branch is merged, Infrahub reports each change of that "
-                "branch again, on the default branch. When the branch is deleted, no more events arrive, "
-                "without an error."
+                "and not to the session branch. After a merge, each node that differs has one more event, on the "
+                "default branch. After a rebase, each node that the branch changed has one more event, on that "
+                "branch, and the changes from the default branch have none. After the branch is deleted, no more "
+                "events arrive, without an error."
             ),
         ] = None,
         node_id: Annotated[  # noqa: ARG002
@@ -143,12 +145,9 @@ class _NodeEvent(_InfrahubEvent):
         related_node_id: Annotated[  # noqa: ARG002
             _Id | None,
             Field(
-                description="ID of a peer, to get only the events of the nodes whose relationship with this peer is "
-                "set, added or removed by the same change. For example, with the ID of a site: a new device whose "
-                "`site` is this site, or a device that moves to or from it. An update that changes only an attribute "
-                "of the device does not name its site, so it does not match. One exception: Infrahub also names "
-                "the parent of the node (its relationship of kind Parent), so with the ID of a device whose interfaces "
-                "have it as parent, every update of these interfaces matches."
+                description="ID of a peer, to get only the events of the nodes whose relationship with this peer was "
+                "set or changed. For example, with the ID of a site: a new device whose `site` is this site, or a "
+                "device that moves to or from it. An update of only an attribute may not match."
             ),
         ] = None,
     ) -> Self:
@@ -210,7 +209,7 @@ class _BranchEvent(_InfrahubEvent):
         ] = None,
     ) -> Self | None:
         """Return the event when it is about ``branch``."""
-        return self if branch in {None, self.branch} else None
+        return self if not branch or branch == self.branch else None
 
 
 class _BranchCreated(_BranchEvent):
@@ -399,7 +398,10 @@ def _to_mcp_error(exc: Exception) -> MCPError | None:
         return MCPError(code=code, message=message)
     if isinstance(exc, GraphQLError):
         reasons = "; ".join(str(error.get("message")) for error in exc.errors)
-        message = f"Infrahub did not return its events: {reasons or exc}. Infrahub 1.6.0 or later is required."
+        message = (
+            f"Infrahub did not return its events: {reasons or exc}. "
+            "If Infrahub is older than 1.4.0, upgrade it: MCP events need Infrahub 1.4.0 or later."
+        )
         return MCPError(code=INTERNAL_ERROR, message=message)
     return MCPError(code=INTERNAL_ERROR, message=str(exc)) if isinstance(exc, ToolError) else None
 
@@ -409,6 +411,9 @@ def _is_temporary(exc: Exception) -> bool:
     if isinstance(exc, ToolError):
         # Without a cause, the schema cache waits before it tries again after a failure.
         return exc.__cause__ is None or is_outage(exc.__cause__)
+    if isinstance(exc, GraphQLError) and not any("http_status" in (e.get("extensions") or {}) for e in exc.errors):
+        # Infrahub before 1.10.0 does not tell whether the error is a failure on its side.
+        return True
     return is_outage(exc)
 
 
@@ -444,8 +449,8 @@ class InfrahubEventsExtension(EventsExtension):
         except _READ_ERRORS as exc:
             if (error := _to_mcp_error(exc)) is None:
                 raise
-            if cursor is not None and now - cursor.time <= self._max_outage and _is_temporary(exc):
-                logger.warning("events_poll_postponed event=%s reason=%s", name, error)
+            if cursor is not None and now - cursor.read_until <= self._max_outage and _is_temporary(exc):
+                logger.warning("events_poll_postponed event=%s reason=%r", name, str(error))
                 return EventBatch(cursor=poll.cursor)
             # Without its cause, or the retry middleware would repeat the poll.
             raise error from None
@@ -475,19 +480,16 @@ async def _poll(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments
         start = await start_cursor(client, filters, now=now)
         return EventBatch(cursor=start.encode(), truncated=poll.cursor is not None)
 
-    skipped: list[str] = []
-
     async def select(event: StoredEvent) -> Event | None:
         try:
             data = payload.from_infrahub(event.fields)
         except (LookupError, TypeError, ValueError) as exc:
             # Another version of Infrahub can give an event other fields. Raising here would end every later poll too.
             logger.warning("events_poll_skipped event=%s id=%s reason=%r", name, event.id, str(exc))
-            skipped.append(event.id)
-            return None
+            raise UnreadableEventError from exc
         if kinds is not None and not await kinds.includes(event.fields["primary_node"]["kind"]):
             return None
-        # Infrahub has no filter for the branch of these events.
+        # Infrahub can filter the merges and rebases by this branch, but not the branches that were created.
         if isinstance(data, _BranchEvent) and data.for_subscription(**arguments) is None:
             return None
         return Event(data=data.model_dump(), event_id=event.id, timestamp=event.time)
@@ -495,9 +497,4 @@ async def _poll(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments
     read = await read_events(
         client, filters, cursor, now=now, select=select, max_age_ms=poll.max_age_ms, max_events=poll.max_events
     )
-    return EventBatch(
-        events=read.events,
-        cursor=read.cursor.encode(),
-        truncated=read.truncated or bool(skipped),
-        has_more=read.has_more,
-    )
+    return EventBatch(events=read.events, cursor=read.cursor.encode(), truncated=read.truncated, has_more=read.has_more)

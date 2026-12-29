@@ -104,7 +104,7 @@ class ServerConfig(BaseSettings):
             can call it again. A finished result stays available for one more hour, unless
             10,000 newer tasks have started in a passthrough mode.
         event_poll_interval: Time in seconds that a client subscribed to MCP events waits
-            between two polls. Almost every poll sends a query to Infrahub.
+            between two polls. Each poll sends at least one query to Infrahub.
     """
 
     model_config = SettingsConfigDict(
