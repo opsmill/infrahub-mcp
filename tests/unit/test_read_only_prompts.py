@@ -40,6 +40,7 @@ def _server_prompts(read_only: bool) -> dict[str, Any]:
         **{key: value for key, value in os.environ.items() if not key.startswith("INFRAHUB_")},
         "INFRAHUB_ADDRESS": "http://infrahub.invalid",
         "INFRAHUB_API_TOKEN": "unused",
+        "INFRAHUB_MCP_TELEMETRY_OPTOUT": "true",
         "INFRAHUB_MCP_READ_ONLY": "true" if read_only else "false",
     }
     result = subprocess.run(  # noqa: S603

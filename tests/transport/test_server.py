@@ -98,6 +98,7 @@ async def connected(
     env.update(
         {
             "INFRAHUB_MCP_ENV_FILE": "",
+            "INFRAHUB_MCP_TELEMETRY_OPTOUT": "true",
             "INFRAHUB_MCP_AUTH_MODE": "none",
             "INFRAHUB_MCP_READ_ONLY": "true",
             "INFRAHUB_MCP_OTEL_ENABLED": "true",
