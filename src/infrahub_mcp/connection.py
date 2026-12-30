@@ -15,13 +15,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import httpx
 from fastmcp.exceptions import ToolError
 from infrahub_sdk import Config
 from infrahub_sdk.client import InfrahubClient
+from infrahub_sdk.exceptions import ServerNotReachableError
 
 from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token
 from infrahub_mcp.constants import AUTH_MODE_TOKEN_PASSTHROUGH, PASSTHROUGH_AUTH_MODES
 from infrahub_mcp.context import get_app_context
+from infrahub_mcp.errors import explain_errors
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, MutableMapping
@@ -31,6 +34,9 @@ if TYPE_CHECKING:
     from infrahub_mcp.config import ServerConfig
 
 logger = logging.getLogger(__name__)
+
+_FALLBACK_DEFAULT_BRANCH = "main"
+READ_BRANCHES_HINT = "Check that your account can read the branches."
 
 MISSING_ADDRESS_MSG = (
     "INFRAHUB_ADDRESS is required. Set it to the URL of your Infrahub instance (e.g. http://localhost:8000)."
@@ -247,6 +253,35 @@ def get_client(ctx: Context) -> InfrahubClient:
         msg = "No Infrahub client available."
         raise ToolError(msg)
     return app_ctx.client
+
+
+async def get_default_branch(ctx: Context) -> str:
+    """Return the Infrahub default branch name, lazily resolved via the SDK and cached.
+
+    Queries ``client.branch.all()`` and picks the branch with ``is_default=True``.
+    The name is cached on ``AppContext`` for the lifetime of the server process,
+    so the round-trip happens once. When Infrahub reports no default branch, ``main``
+    is returned and nothing is cached, so the next call looks it up again. When a
+    lookup cannot connect to Infrahub, the callers that waited for it fail too, so
+    they do not wait for their own connection timeouts one after the other. A
+    connection that is lost after it was established fails only its own caller.
+    """
+    app_ctx = get_app_context(ctx)
+    unreachable_before_lock = app_ctx.default_branch_unreachable
+    async with app_ctx.default_branch_lock:
+        if app_ctx.default_branch is None:
+            if app_ctx.default_branch_unreachable is not unreachable_before_lock:
+                msg = "The default branch is not known: another request could not connect to Infrahub."
+                raise ToolError(msg) from app_ctx.default_branch_unreachable
+            try:
+                async with explain_errors(ctx, READ_BRANCHES_HINT):
+                    branches = await get_client(ctx).branch.all()
+            except ServerNotReachableError as exc:
+                if isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)):
+                    app_ctx.default_branch_unreachable = ServerNotReachableError(address=exc.address)
+                raise
+            app_ctx.default_branch = next((b.name for b in branches.values() if b.is_default), None)
+        return app_ctx.default_branch or _FALLBACK_DEFAULT_BRANCH
 
 
 def resolve_client(ctx: Context, client: InfrahubClient | None) -> InfrahubClient:

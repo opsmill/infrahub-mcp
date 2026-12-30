@@ -72,28 +72,36 @@ Three facts limit the design:
 
 - A restart of the server ends the tasks that are running and removes the
   finished results. The agent must call the tool again.
+
 - Tasks work with one replica only, unless the load balancer always sends a
   client to the same replica. Session branches have the same limit
   ([ADR 0009](0009-session-branch-key-without-mcp-sessions.md)).
+
 - In `none`, anyone who can reach the server and has the ID of a task can read
   its result or cancel it, because there is no identity to compare. The ID is a
   random string of 43 characters.
+
 - A passthrough caller who changes their token while a task runs can no longer
   read that task.
+
 - The server keeps the caller's headers in memory with the task until the task
   expires, also after the task has ended: by default, 2 hours and 15 minutes
   after the client last read it.
+
 - One server runs at most 200 tasks at the same time, for all callers together.
   Another task waits until one of them ends.
+
 - The middleware runs when the client starts a task, but not around the tool
   while it runs as a task. The waiting tools therefore limit the size of their
   results and translate connection errors themselves, and the audit log and
   `/metrics` record the call but not its result.
+
 - The server requires FastMCP 4.2.11 or later. [Version 4.2.0](https://gofastmcp.com/changelog#v4-2-0)
   added the setting that keeps a finished result for more than 15 minutes.
   [Version 4.2.11](https://gofastmcp.com/changelog#v4-2-11) contains security
   fixes for tasks, and restarts a task worker that stops unexpectedly. Before
   it, the server kept accepting tasks that never ended.
+
 - The code depends on details of Infrahub that are not a stable API. An Infrahub
   release that changes one of them needs a change here:
   - `proposed_change_checks.py`: the names and parameters of the workflows in
@@ -104,6 +112,7 @@ Three facts limit the design:
 
   The names of the workflows are the same in Infrahub 1.8.0 to 1.12.7, except
   `git-repository-check-import-status`, which exists from 1.12.0.
+
 - Infrahub does not say to which run the internal checks of a repository belong.
   When two runs start within a few seconds of each other and one of these checks
   crashes, the tool can attribute it to the wrong run.

@@ -14,7 +14,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.branch_diff import DiffNotReadError, read_page, update_diff
-from infrahub_mcp.connection import get_config
+from infrahub_mcp.connection import get_config, get_default_branch
 from infrahub_mcp.errors import explain_errors, raise_tool_error
 from infrahub_mcp.infrahub_tasks import FAILED_STATES, follow_task, read_outcomes
 from infrahub_mcp.mcp_tasks import RUNS_AS_TASK, Wait, infrahub_client
@@ -25,7 +25,7 @@ from infrahub_mcp.proposed_change_checks import (
     follow_checks,
     read_result,
 )
-from infrahub_mcp.session_branch import get_default_branch, get_session_branch
+from infrahub_mcp.session_branch import get_session_branch
 
 mcp: FastMCP = FastMCP(name="Infrahub Long-Running Operations")
 

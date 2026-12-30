@@ -386,17 +386,19 @@ class TestGetAsgiMiddleware:
         with patch("infrahub_mcp.server._config", ServerConfig(auth_mode="token-passthrough")):
             result = get_asgi_middleware()
         assert len(result) == 2
-        assert all(isinstance(m, StarletteMiddleware) for m in result)
-        assert result[0].cls is _CredentialsPassthroughASGI  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
-        assert result[1].cls is _OAuthDiscoveryInterceptASGI  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+        assert [m.cls for m in result if isinstance(m, StarletteMiddleware)] == [
+            _CredentialsPassthroughASGI,
+            _OAuthDiscoveryInterceptASGI,
+        ]
 
     def test_returns_both_middlewares_in_basic_passthrough_mode(self) -> None:
         with patch("infrahub_mcp.server._config", ServerConfig(auth_mode="basic-passthrough")):
             result = get_asgi_middleware()
         assert len(result) == 2
-        assert all(isinstance(m, StarletteMiddleware) for m in result)
-        assert result[0].cls is _CredentialsPassthroughASGI  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
-        assert result[1].cls is _OAuthDiscoveryInterceptASGI  # type: ignore[attr-defined]  # ty: ignore[unresolved-attribute]
+        assert [m.cls for m in result if isinstance(m, StarletteMiddleware)] == [
+            _CredentialsPassthroughASGI,
+            _OAuthDiscoveryInterceptASGI,
+        ]
 
     def test_returns_oauth_intercept_in_none_mode(self) -> None:
         with patch("infrahub_mcp.server._config", ServerConfig(auth_mode="none")):

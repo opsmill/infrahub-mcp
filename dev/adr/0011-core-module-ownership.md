@@ -3,6 +3,7 @@
 **Status:** Accepted
 **Date:** 2026-12-02
 **Author:** @bkohler
+**Updated:** 2026-12-30 — `connection.py` owns the default-branch lookup and `schema.py` owns the kind-not-found hints, so that no module imports another one in a cycle
 
 ## Context
 
@@ -22,23 +23,23 @@ Give each concern one owner and keep tools and resources as thin adapters:
   `SessionBranches` instance, while `AppContext` also holds the process-wide
   schema cache and its per-branch locks. The state types are imported for type
   checking only to avoid a module import cycle.
-- `session_branch.py` owns branch naming, creation, reuse, recovery, reset and
-  default-branch lookup. Other modules use its public functions and never
-  reach into its state. `propose_changes` uses that shared lookup. An observed
-  default branch is cached for the process lifetime; the `main` fallback is
-  returned without caching so a later lookup can discover the real default.
+- `session_branch.py` owns branch naming, creation, reuse, recovery and reset.
+  Other modules use its public functions and never reach into its state.
 - `connection.py` owns environment lookup, `.env` priming, startup validation,
-  credential messages and client creation. `resolve_client()` carries an
-  already-created request client through schema reads. In passthrough modes a
-  client is still created per request, so one caller's validated credential
-  cannot validate another caller's cache read.
+  credential messages, client creation and default-branch lookup.
+  `propose_changes` uses that shared lookup. An observed default branch is
+  cached for the process lifetime; the `main` fallback is returned without
+  caching so a later lookup can discover the real default. `resolve_client()`
+  carries an already-created request client through schema reads. In passthrough
+  modes a client is still created per request, so one caller's validated
+  credential cannot validate another caller's cache read.
 - `schema.py` builds filter names in `build_filter_list()`. Both schema detail
   and `get_nodes` validation use it. Peer schemas come from the same cached
   branch snapshot where possible; a missing peer can trigger cache
-  revalidation, as described in ADR 0010.
-- `errors.py` owns kind-not-found hints, tool error formatting and the GraphQL
-  document policy. Kind resolution uses the schema cache, and the same valid
-  kind list is available to tools and the schema resource.
+  revalidation, as described in ADR 0010. The module also owns the
+  kind-not-found hints. Kind resolution uses the schema cache, and the same
+  valid kind list is available to tools and the schema resource.
+- `errors.py` owns tool error formatting and the GraphQL document policy.
 
 The MCP tool, resource and prompt contracts stay the same. The intentional
 client-visible changes are the lowercase `infrahub_address` fix in

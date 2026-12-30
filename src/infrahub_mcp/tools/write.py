@@ -10,19 +10,18 @@ from infrahub_sdk.node import InfrahubNode
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from infrahub_mcp.connection import get_client
+from infrahub_mcp.connection import get_client, get_default_branch
 from infrahub_mcp.errors import (
     check_graphql_document,
     explain_errors,
     raise_tool_error,
     refuse_unquoted_text,
     refused_value,
-    resolve_kind_schema,
 )
 from infrahub_mcp.node_data import InvalidFieldError, NodeData, read_node_data
+from infrahub_mcp.schema import resolve_kind_schema
 from infrahub_mcp.session_branch import (
     explain_write_errors,
-    get_default_branch,
     get_session_branch,
     recover_after_write_error,
     reset_or_switch_session_branch,

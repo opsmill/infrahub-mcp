@@ -15,16 +15,9 @@ from infrahub_sdk.exceptions import (
     ServerNotReachableError,
 )
 
-from infrahub_mcp.errors import (
-    DEFAULT_KIND_NEXT_STEP,
-    check_graphql_document,
-    explain_errors,
-    format_error,
-    kind_not_found,
-    raise_tool_error,
-    resolve_kind_schema,
-)
+from infrahub_mcp.errors import check_graphql_document, explain_errors, format_error, raise_tool_error
 from infrahub_mcp.resources.schema import schema_kind_detail
+from infrahub_mcp.schema import DEFAULT_KIND_NEXT_STEP, kind_not_found, resolve_kind_schema
 from tests.unit.conftest import make_app_context
 
 
@@ -150,7 +143,7 @@ async def test_resolve_kind_schema_returns_schema() -> None:
     client = _fake_client()
     schema = MagicMock()
     ctx = _fake_ctx(client)
-    with patch("infrahub_mcp.errors.get_cached_kind", new_callable=AsyncMock, return_value=schema) as cached_kind:
+    with patch("infrahub_mcp.schema.get_cached_kind", new_callable=AsyncMock, return_value=schema) as cached_kind:
         assert await resolve_kind_schema(ctx, client, "InfraSite", "main") is schema
     cached_kind.assert_awaited_once_with(ctx, kind="InfraSite", branch="main", client=client)
 
@@ -159,7 +152,7 @@ async def test_resolve_kind_schema_unknown_kind_raises_tool_error() -> None:
     client = _fake_client()
     ctx = _fake_ctx(client)
     with (
-        patch("infrahub_mcp.errors.get_cached_kind", new_callable=AsyncMock) as cached_kind,
+        patch("infrahub_mcp.schema.get_cached_kind", new_callable=AsyncMock) as cached_kind,
         patch("infrahub_mcp.schema.get_cached_branch_schema", new_callable=AsyncMock) as branch_read,
     ):
         cached_kind.side_effect = SchemaNotFoundError(identifier="Unknown")

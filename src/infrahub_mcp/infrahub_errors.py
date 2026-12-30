@@ -34,8 +34,9 @@ ANSWER_LOST_ERRORS = (JsonDecodeError, KeyError, ServerNotReachableError, Server
 # For another key, ``KeyError`` can be a mistake in the code of a tool.
 _KEYS_READ_BY_THE_SDK = (("data",), ("access_token",))
 _NO_DATA_MSG = (
-    "The answer does not contain what Infrahub returns: a proxy answered in the place of Infrahub, or INFRAHUB_ADDRESS is the address of "
-    "another service. Check that INFRAHUB_ADDRESS is correct and that the instance is running."
+    "The answer does not contain what Infrahub returns: a proxy answered in the place of Infrahub, or "
+    "INFRAHUB_ADDRESS is the address of another service. "
+    "Check that INFRAHUB_ADDRESS is correct and that the instance is running."
 )
 _MESSAGES: tuple[tuple[type[Exception] | tuple[type[Exception], ...], str], ...] = (
     (ServerNotReachableError, "Infrahub is unreachable at {exc.address}. Check that the instance is running."),

@@ -77,13 +77,14 @@ resources and middleware share:
   the tool runs as an MCP task.
 - `session_branch.py`: the session-branch lifecycle. It keys each caller's
   branch, creates it on the first write, checks it before reuse, recovers it
-  after a merge or deletion, resets or switches it, and caches the default
-  branch. The state lives in `SessionBranches`.
+  after a merge or deletion, and resets or switches it. The state lives in
+  `SessionBranches`.
 - `connection.py`: the only module that reads `INFRAHUB_ADDRESS`,
   `INFRAHUB_API_TOKEN`, `INFRAHUB_USERNAME` and `INFRAHUB_PASSWORD` from the
   environment (`env_get()`, `infrahub_address()`). It also checks them at
   startup and returns the Infrahub client for a request (`get_client()`).
-  `resolve_client()` lets a schema read reuse that request's client.
+  `resolve_client()` lets a schema read reuse that request's client, and
+  `get_default_branch()` caches the name of the default branch on `AppContext`.
 - `infrahub_errors.py`: what each error of `infrahub-sdk` and `httpx` means.
   `infrahub_error_message()` returns the text of every error that has the same
   cause and the same next step in all tools: Infrahub does not answer, refuses
@@ -101,8 +102,7 @@ resources and middleware share:
   that Infrahub returns into a tool error with a remediation hint. For a write
   on the session branch, `explain_write_errors()` in `session_branch.py` also
   clears a session branch that was merged, so that the next write creates a new
-  one. `raise_tool_error()` raises the errors that the tool finds itself,
-  `kind_not_found()` and `resolve_kind_schema()` handle an unknown schema kind, and
+  one. `raise_tool_error()` raises the errors that the tool finds itself, and
   `check_graphql_document()` applies the GraphQL document policy of
   `query_graphql` and `mutate_graphql`. Both it and `refused_value()`, which
   checks the values that `node_upsert` saves, refuse the merge of a proposed
@@ -113,7 +113,8 @@ resources and middleware share:
   because infrahub-sdk treats it as a GraphQL variable, and the key of an
   object that is not a GraphQL name.
 - `schema.py`: `build_filter_list()` and `get_filter_list()` compute the filter
-  names that `get_nodes` accepts for a kind, in one place. Schema reads go
+  names that `get_nodes` accepts for a kind, in one place. `kind_not_found()` and
+  `resolve_kind_schema()` handle an unknown schema kind. Schema reads go
   through `schema_cache.py` so tools and resources share the same branch
   snapshot while passthrough callers are validated with their own client.
 - `node_data.py`: which entries of the `data` of `node_upsert` are attributes and

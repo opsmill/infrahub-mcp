@@ -27,12 +27,12 @@ from mcp.server.session import ServerSession
 
 from infrahub_mcp.auth import get_caller_identity, reset_passthrough_token, set_passthrough_token
 from infrahub_mcp.config import ServerConfig
+from infrahub_mcp.connection import get_default_branch
 from infrahub_mcp.session_branch import (
     SessionBranches,
     assert_writable_branch,
     branch_name_conforms,
     explain_write_errors,
-    get_default_branch,
     get_session_branch,
     recover_after_write_error,
     reset_or_switch_session_branch,
