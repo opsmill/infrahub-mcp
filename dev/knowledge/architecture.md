@@ -92,11 +92,11 @@ resources and middleware share:
   exist. `InfrahubConnectionMiddleware` replaces these errors with this text for
   a request, and `infrahub_client()` in `mcp_tasks.py` does it for an MCP task.
   A tool catches one of them only when its text must say more: `run_generator`
-  says that the generator may have started, and `get_branch_diff` says how to
-  read the diff later. The module also says after which errors a wait continues
-  (`is_outage()`), it is not known whether a mutation ran
-  (`ANSWER_LOST_ERRORS`), and Infrahub did not confirm the credentials
-  (`is_auth_error()`).
+  says that the generator may have started, `node_upsert` says which fields are
+  saved, and `get_branch_diff` says how to read the diff later. The module also
+  says after which errors a wait continues (`is_outage()`), it is not known
+  whether a mutation ran (`ANSWER_LOST_ERRORS`, `may_have_run()`), and Infrahub
+  did not confirm the credentials (`is_auth_error()`).
 - `errors.py`: the errors that need a next step from the tool.
   `explain_errors()` wraps the requests of a tool, and turns the GraphQL error
   that Infrahub returns into a tool error with a remediation hint. For a write

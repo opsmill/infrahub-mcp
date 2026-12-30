@@ -18,6 +18,7 @@ from infrahub_mcp.errors import (
     refuse_unquoted_text,
     refused_value,
 )
+from infrahub_mcp.infrahub_errors import ANSWER_LOST_ERRORS, may_have_run
 from infrahub_mcp.node_data import InvalidFieldError, NodeData, read_node_data
 from infrahub_mcp.schema import resolve_kind_schema
 from infrahub_mcp.session_branch import (
@@ -43,27 +44,63 @@ async def _refuse_values(ctx: Context, kind: str, data: dict[str, Any]) -> None:
             await raise_tool_error(ctx, f"{reason} Nothing was saved.", "Correct the value, and call the tool again.")
 
 
-async def _create_node(client: InfrahubClient, kind: str, fields: NodeData, branch: str) -> InfrahubNode:
+async def _create_node(ctx: Context, client: InfrahubClient, kind: str, fields: NodeData, branch: str) -> InfrahubNode:
     attributes = {name: {"value": value} for name, value in fields.attributes.items()}
     # Outside `node`, the SDK gives another meaning to some names, such as `id` and `node`.
     node = await client.create(kind=kind, branch=branch, data={"node": {**attributes, **fields.peer, **fields.peers}})
-    await node.save()
+    try:
+        await node.save()
+    except ANSWER_LOST_ERRORS as exc:
+        if may_have_run(client, exc):
+            await raise_tool_error(
+                ctx,
+                f"Infrahub did not confirm that it created the {kind} node ({type(exc).__name__}), so the node may "
+                f"exist on branch {branch!r}.",
+                "Do not call node_upsert again yet, because it can create a second node. Look for the node with "
+                f"get_nodes(kind={kind!r}, branch={branch!r}) and a filter on one of its values. If you find it, the "
+                "creation is complete. If not, look again after one minute, and create the node only if there is "
+                "still none.",
+            )
+        raise
     return node
 
 
-async def _update_node(node: InfrahubNode, fields: NodeData, saved: list[str]) -> None:
+async def _update_node(  # noqa: PLR0913, PLR0917
+    ctx: Context, client: InfrahubClient, node: InfrahubNode, fields: NodeData, branch: str, saved: list[str]
+) -> None:
     """Write ``fields`` on ``node``, and add the name of each field to ``saved`` once Infrahub has stored it."""
-    if fields.attributes or fields.peer:
-        for name, value in fields.attributes.items():
-            getattr(node, name).value = value
-        for name, peer_id in fields.peer.items():
-            setattr(node, name, peer_id)
-        await node.save()
-        saved += [*fields.attributes, *fields.peer]
-    for name, peer_ids in fields.peers.items():
-        # Saving the node with a list of peers would remove the peers that are not in the list.
-        await node.add_relationships(name, peer_ids)
-        saved.append(name)
+    sent: list[str] = []
+    try:
+        if fields.attributes or fields.peer:
+            for name, value in fields.attributes.items():
+                getattr(node, name).value = value
+            for name, peer_id in fields.peer.items():
+                setattr(node, name, peer_id)
+            sent = [*fields.attributes, *fields.peer]
+            await node.save()
+            saved += sent
+        for name, peer_ids in fields.peers.items():
+            # Saving the node with a list of peers would remove the peers that are not in the list.
+            sent = [name]
+            await node.add_relationships(name, peer_ids)
+            saved += sent
+    except ANSWER_LOST_ERRORS as exc:
+        unconfirmed = sent if may_have_run(client, exc) else []
+        if not (saved or unconfirmed):
+            raise
+        known = " ".join(
+            f"{state}: {', '.join(names)}."
+            for state, names in (("Already saved on the node", saved), ("May or may not be saved", unconfirmed))
+            if names
+        )
+        check = f"read the node on branch {branch!r} with query_graphql to learn which fields are saved, then "
+        await raise_tool_error(
+            ctx,
+            f"Infrahub did not confirm the whole update of the {node.get_kind()} node {node.id} "
+            f"({type(exc).__name__}). {known} No other field is saved.",
+            f"When Infrahub answers again, {check if unconfirmed else ''}call node_upsert with `id` {node.id!r} and "
+            "only the fields that are not saved.",
+        )
 
 
 async def _find_node(
@@ -177,11 +214,11 @@ async def node_upsert(
         fields = await read_node_data(client, schema, data, session_branch)
         if node is not None:
             await ctx.info(f"Updating {schema.kind} node on branch {session_branch}")
-            await _update_node(node, fields, saved)
+            await _update_node(ctx, client, node, fields, session_branch, saved)
         else:
             await _refuse_to_create(ctx, fields, schema.kind, names_hint)
             await ctx.info(f"Creating {schema.kind} node on branch {session_branch}")
-            node = await _create_node(client, schema.kind, fields, session_branch)
+            node = await _create_node(ctx, client, schema.kind, fields, session_branch)
     except InvalidFieldError as exc:
         await raise_tool_error(ctx, f"{exc} Nothing was saved.", names_hint)
     except GraphQLError as exc:
