@@ -310,7 +310,7 @@ To turn off both, set `INFRAHUB_TELEMETRY_OPTOUT=true` on the Infrahub server an
 
 The server sends each report as an HTTPS `POST` request to `https://telemetry.opsmill.cloud/infrahub-mcp`. If your firewall blocks outgoing connections and you want to send reports, allow the host `telemetry.opsmill.cloud` on TCP port 443 from the machine that runs the MCP server.
 
-The server sends the report through the proxy in the `HTTPS_PROXY` environment variable, unless `NO_PROXY` lists the host. It does not follow redirects.
+The server sends the report through the proxy in the `HTTPS_PROXY` environment variable, unless `NO_PROXY` lists the host. It does not follow redirects. The `User-Agent` header of each request is `infrahub-mcp`.
 
 ## Data that the endpoint adds
 

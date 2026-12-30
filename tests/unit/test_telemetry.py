@@ -277,6 +277,9 @@ class TestUsageCounter:
         counter.take()
         assert counter.take() == Usage(sessions_opened=0, tools={})
 
+        counter.record_tool_call("get_nodes", failed=False)
+        assert counter.take().tools == {"get_nodes": ToolUsage(calls=1, failed_calls=0)}
+
     def test_stdio_is_one_session_in_the_first_period(self) -> None:
         counter = UsageCounter("stdio")
         counter.record_session_opened()
@@ -346,8 +349,14 @@ class TestDeploymentId:
 
     @pytest.mark.parametrize(
         "content",
-        [b"", b"not a uuid", b"\xff\xfe\x00", b"6ba7b810-9dad-11d1-80b4-00c04fd430c8"],
-        ids=["empty", "text", "binary", "uuid1"],
+        [
+            b"",
+            b"not a uuid",
+            b"\xff\xfe\x00",
+            b"6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+            INFRAHUB_ID.encode() + b" " * 100,
+        ],
+        ids=["empty", "text", "binary", "uuid1", "too-long"],
     )
     def test_corrupt_file_is_replaced(self, identifier_file: Path, content: bytes) -> None:
         identifier_file.parent.mkdir(parents=True)
@@ -355,6 +364,17 @@ class TestDeploymentId:
         loaded = load_deployment_id(create=True)
         assert loaded.stored is True
         assert identifier_file.read_text(encoding="utf-8") == loaded.value
+
+    async def test_named_pipe_is_replaced(self, endpoint: LocalServer, identifier_file: Path) -> None:
+        """Opening a named pipe waits for another process, so no report would ever be sent."""
+        identifier_file.parent.mkdir(parents=True)
+        os.mkfifo(identifier_file)
+        reporter = _reporter(endpoint.url)
+        reporter.start()
+        await eventually(lambda: endpoint.requests)
+        await reporter.stop()
+        assert endpoint.reports[0]["mcp_deployment_id_stored"] is True
+        assert endpoint.reports[0]["mcp_deployment_id"] == load_deployment_id(create=False).value
 
     def test_file_written_by_an_operator_is_reported_in_canonical_form(self, identifier_file: Path) -> None:
         identifier = uuid4()
@@ -485,6 +505,7 @@ class TestSending:
         body = json.loads(request.body)
         assert request.path == "/infrahub-mcp"
         assert request.headers["content-type"] == "application/json"
+        assert request.headers["user-agent"] == "infrahub-mcp"
         assert set(request.headers) == {
             "host",
             "accept",

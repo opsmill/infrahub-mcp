@@ -25,6 +25,7 @@ import logging
 import os
 import re
 import signal
+import stat
 import sys
 import tempfile
 import threading
@@ -66,6 +67,7 @@ _PAYLOAD_FORMAT = "20261230"
 _MCP_VERSION = version("infrahub-mcp")
 _SEND_TIMEOUT_SECONDS = 10.0
 _STORE_ATTEMPTS = 5
+_MAX_IDENTIFIER_FILE_BYTES = 100
 _MAX_VERSION_LENGTH = 32
 # The normalized form of PEP 440 without the local part, for example ``1.13.0rc1`` or ``1.13.0.dev2``.
 _PUBLIC_VERSION = re.compile(r"[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?")
@@ -256,9 +258,18 @@ def _data_directory() -> Path:
 
 
 def _read_identifier(path: Path) -> str | None:
-    """Return the identifier in the file, or ``None`` when the file is missing or contains no version 4 UUID."""
+    """Return the identifier in the file, or ``None`` when the file is missing or contains no version 4 UUID.
+
+    Only a regular file is opened, because opening a named pipe waits until another process writes to it.
+    """
     try:
-        identifier = UUID(path.read_text(encoding="utf-8").strip())
+        if not stat.S_ISREG(path.stat().st_mode):
+            return None
+        with path.open("rb", buffering=0) as stream:
+            content = stream.read(_MAX_IDENTIFIER_FILE_BYTES + 1)
+        if len(content) > _MAX_IDENTIFIER_FILE_BYTES:
+            return None
+        identifier = UUID(content.decode().strip())
     except (FileNotFoundError, ValueError):
         return None
     return str(identifier) if identifier.version == 4 else None  # noqa: PLR2004
@@ -371,7 +382,7 @@ def _post(endpoint: str, body: str) -> str | None:
             "POST",
             endpoint,
             content=body,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "User-Agent": "infrahub-mcp"},
             timeout=_SEND_TIMEOUT_SECONDS,
             follow_redirects=False,
         ) as response:
