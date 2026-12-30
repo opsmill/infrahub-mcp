@@ -305,7 +305,7 @@ In all modes, when a read fails, the server reads the values again after a later
 The two values come from the system that answers at `INFRAHUB_ADDRESS`, so the server checks them before it reports them:
 
 - The deployment ID must be a UUID. An answer without a valid deployment ID is a failed read, and the server reports neither of its values.
-- The version must be a version number of at most 32 characters, such as `1.12.7` or `1.13.0rc1`. The server removes a `+` and the text after it. When the rest is not a version number, the server reports the deployment ID, and `infrahub_version` is `null`.
+- The version must be a version number with at most three numeric parts, such as `1.12.7` or `1.13.0rc1`, and at most 32 characters. The server removes a `+` and the text after it. When the rest is not a version number, the server reports the deployment ID, and `infrahub_version` is `null`.
 
 ## Turn off the reports of Infrahub
 

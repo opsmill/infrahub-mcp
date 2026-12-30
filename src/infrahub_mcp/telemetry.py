@@ -69,8 +69,9 @@ _SEND_TIMEOUT_SECONDS = 10.0
 _STORE_ATTEMPTS = 5
 _MAX_IDENTIFIER_FILE_BYTES = 100
 _MAX_VERSION_LENGTH = 32
-# The normalized form of PEP 440 without the local part, for example ``1.13.0rc1`` or ``1.13.0.dev2``.
-_PUBLIC_VERSION = re.compile(r"[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?")
+# The normalized form of PEP 440 without the local part, for example ``1.13.0rc1`` or ``1.13.0.dev2``. The
+# release has at most three numeric parts, as in Infrahub, so that an IPv4 address is not a version.
+_PUBLIC_VERSION = re.compile(r"[0-9]+(\.[0-9]+){0,2}((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?")
 
 
 def is_telemetry_active(config: ServerConfig) -> bool:

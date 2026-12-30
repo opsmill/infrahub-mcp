@@ -40,10 +40,11 @@ counts the tool calls and the sessions.
 - **The model checks the two values that come from Infrahub.** Any system can answer at
   `INFRAHUB_ADDRESS`, so these values could contain a name or an address. The model
   sends a deployment ID only when it is a UUID, and of the version only the public part of a
-  PEP 440 version, without the local part after `+`. It replaces any other value with
-  `null`. An answer without a valid deployment ID is a failed read, as an answer without a
-  deployment ID is: the server reports nothing from it and reads the values again after a later
-  successful tool call.
+  PEP 440 version, without the local part after `+`. The version can have at most three numeric
+  parts, because an IPv4 address has four and must not pass as a version. The model replaces any
+  other value with `null`. An answer without a valid deployment ID is a failed read, as an answer
+  without a deployment ID is: the server reports nothing from it and reads the values again after a
+  later successful tool call.
 - **The envelope is the one of Infrahub** (`kind`, `payload_format`, `data`, `checksum`), so the
   same endpoint service receives both products.
 - **The middleware is registered directly after `MetricsMiddleware`**, outside
