@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from importlib.metadata import version
 from typing import TYPE_CHECKING, Any
 
-from fastmcp import FastMCP
+from fastmcp import Context, FastMCP
 from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError, ServerNotResponsiveError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -36,6 +36,7 @@ from infrahub_mcp.prompts.prompts import mcp as prompts_mcp
 from infrahub_mcp.resources.branches import mcp as branches_resources_mcp
 from infrahub_mcp.resources.schema import mcp as schema_resources_mcp
 from infrahub_mcp.session_branch import SessionBranches
+from infrahub_mcp.telemetry import Transport, usage_reporting
 from infrahub_mcp.tools.gql import mcp as graphql_mcp
 from infrahub_mcp.tools.nodes import mcp as nodes_mcp
 from infrahub_mcp.tools.schema import mcp as schema_tools_mcp
@@ -53,12 +54,15 @@ _config: ServerConfig = load_config()
 
 
 @asynccontextmanager
-async def app_lifespan(server: FastMCP) -> AsyncGenerator[AppContext]:  # noqa: ARG001
-    """Manage the application lifecycle: load .env, validate config, create client, yield context."""
+async def app_lifespan(server: FastMCP) -> AsyncGenerator[AppContext]:
+    """Manage the application lifecycle: load .env, validate config, create client, report usage, yield context."""
     prime_env_from_dotenv()
     validate_startup(_config.auth_mode)
     client = create_shared_client(_config.auth_mode)
-    yield AppContext(client=client, config=_config, session_branches=SessionBranches())
+    # FastMCP sets the transport of an HTTP server per request, so it is not set here.
+    transport: Transport = "stdio" if Context(server).transport == "stdio" else "streamable-http"
+    async with usage_reporting(_config, transport, client) as telemetry:
+        yield AppContext(client=client, config=_config, session_branches=SessionBranches(), telemetry=telemetry)
 
 
 logger = logging.getLogger(__name__)

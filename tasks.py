@@ -280,7 +280,8 @@ def ui_dev(context: Context) -> None:
     """Launch the FastMCP inspector UI for interactive testing (HTTP transport on :6274)."""
     exec_cmd = "uv run fastmcp dev src/infrahub_mcp/server.py:mcp"
     with context.cd(MAIN_DIRECTORY_PATH):
-        context.run(exec_cmd)
+        # A development server is not an installation, so it sends no usage reports.
+        context.run(exec_cmd, env={"INFRAHUB_MCP_TELEMETRY_OPTOUT": "true"})
 
 
 @task(name="docs")

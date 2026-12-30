@@ -18,6 +18,7 @@ import contextvars
 import logging
 import secrets
 import time
+from contextlib import contextmanager
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, override
 
@@ -56,18 +57,21 @@ from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError
 from mcp import MCPError
 
 from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token, get_user_from_token
-from infrahub_mcp.connection import MISSING_BASIC_MSG, MISSING_TOKEN_MSG
+from infrahub_mcp.connection import MISSING_BASIC_MSG, MISSING_TOKEN_MSG, get_client
 from infrahub_mcp.constants import (
     AUTH_MODE_BASIC_PASSTHROUGH,
     AUTH_MODE_OIDC,
     AUTH_MODE_TOKEN_PASSTHROUGH,
     PASSTHROUGH_AUTH_MODES,
 )
+from infrahub_mcp.context import get_app_context, validated_session_id
+from infrahub_mcp.telemetry import is_telemetry_active
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Generator, Sequence
 
     import mcp.types as mt
+    from fastmcp import FastMCP
     from fastmcp.tools.base import Tool
 
     from infrahub_mcp.config import ServerConfig
@@ -656,6 +660,86 @@ class MetricsMiddleware(Middleware):
 
 
 # ---------------------------------------------------------------------------
+# Anonymous usage reports
+# ---------------------------------------------------------------------------
+
+
+class UsageTelemetryMiddleware(Middleware):
+    """Count the tool calls and the opened sessions for the anonymous usage reports.
+
+    One call from a client counts once, when it ends. It is a failed call when it ends with an
+    exception or with an ``isError`` result. This layer is outside the error handling, the retries and the
+    permission checks, so a refused call is a failed call and a retried call counts once.
+    A cancelled call has no result and is not counted.
+
+    An error in this class never reaches the client.
+    """
+
+    def __init__(self) -> None:
+        self._registered_tools: frozenset[str] | None = None
+
+    @override
+    async def on_initialize(
+        self,
+        context: MiddlewareContext[mt.InitializeRequest],
+        call_next: CallNext[mt.InitializeRequest, mt.InitializeResult | None],
+    ) -> mt.InitializeResult | None:
+        result = await call_next(context)
+        with self._log_errors():
+            ctx = context.fastmcp_context
+            telemetry = get_app_context(ctx).telemetry if ctx is not None else None
+            if ctx is not None and telemetry is not None and validated_session_id(ctx) is not None:
+                telemetry.usage.record_session_opened()
+        return result
+
+    @override
+    async def on_call_tool(
+        self,
+        context: MiddlewareContext[mt.CallToolRequestParams],
+        call_next: CallNext[mt.CallToolRequestParams, ToolResult],
+    ) -> ToolResult:
+        try:
+            result = await call_next(context)
+        except Exception:
+            await self._record_call(context, None)
+            raise
+        await self._record_call(context, result)
+        return result
+
+    async def _record_call(
+        self, context: MiddlewareContext[mt.CallToolRequestParams], result: ToolResult | None
+    ) -> None:
+        """Count one finished call. ``result`` is ``None`` when the call ended with an exception."""
+        ctx = context.fastmcp_context
+        with self._log_errors():
+            if ctx is None or (telemetry := get_app_context(ctx).telemetry) is None:
+                return
+            failed = result is None or result.is_error
+            # A client can send any text as the name of a tool, so only the names of registered tools are counted.
+            if context.message.name in await self._tool_names(ctx.fastmcp):
+                telemetry.usage.record_tool_call(context.message.name, failed=failed)
+            if validated_session_id(ctx) is None:
+                telemetry.usage.record_call_without_session_id()
+            if not failed:
+                telemetry.read_infrahub_if_due(lambda: get_client(ctx))
+
+    @staticmethod
+    @contextmanager
+    def _log_errors() -> Generator[None]:
+        try:
+            yield
+        except Exception:
+            logger.debug("A request could not be counted for the usage reports.", exc_info=True)
+
+    async def _tool_names(self, server: FastMCP) -> frozenset[str]:
+        """Return the names of the registered tools. They are listed once, because they never change."""
+        if self._registered_tools is None:
+            tools = await server.list_tools(run_middleware=False)
+            self._registered_tools = frozenset(tool.name for tool in tools)
+        return self._registered_tools
+
+
+# ---------------------------------------------------------------------------
 # OpenTelemetry tracing
 # ---------------------------------------------------------------------------
 
@@ -847,7 +931,7 @@ def get_caching_middleware() -> Any | None:
     return _caching_middleware
 
 
-def configure_middleware(mcp: Any, config: ServerConfig) -> None:  # pylint: disable=too-many-statements
+def configure_middleware(mcp: Any, config: ServerConfig) -> None:  # noqa: C901  # pylint: disable=too-many-statements
     """Register the full middleware stack on the FastMCP server.
 
     Middleware executes in registration order (first registered = outermost).
@@ -855,6 +939,8 @@ def configure_middleware(mcp: Any, config: ServerConfig) -> None:  # pylint: dis
 
     - **RequestIdMiddleware** — correlation ID (outermost)
     - **MetricsMiddleware** — request/error/latency counters
+    - **UsageTelemetryMiddleware** — tool call and session counters for the anonymous
+      usage reports (conditional)
     - **OTelTracingMiddleware** — OpenTelemetry spans (conditional)
     - **ToolResultErrorHandlingMiddleware** — exception → MCP error mapping;
       a tool call ``FastMCPError`` stays an ``isError`` tool result, and an
@@ -886,6 +972,11 @@ def configure_middleware(mcp: Any, config: ServerConfig) -> None:  # pylint: dis
     # Metrics — counts and latency for /metrics endpoint
     _metrics = MetricsMiddleware()
     mcp.add_middleware(_metrics)
+
+    # Anonymous usage reports — counts calls and sessions (conditional). Outside the error
+    # handling, so that it counts a refused call as failed and a retried call once.
+    if is_telemetry_active(config):
+        mcp.add_middleware(UsageTelemetryMiddleware())
 
     # OpenTelemetry tracing — spans for every request (conditional)
     if config.otel_enabled:
