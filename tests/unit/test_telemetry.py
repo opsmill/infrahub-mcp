@@ -12,13 +12,11 @@ import hashlib
 import json
 import logging
 import os
+import signal
 import socket
 import subprocess  # noqa: S404 - process exit and simultaneous starts need real processes
 import sys
-import threading
 import time
-from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -43,12 +41,15 @@ from infrahub_mcp.telemetry import (
     build_body,
     is_telemetry_active,
     load_deployment_id,
+    usage_reporting,
 )
+from tests.utils import INFRAHUB_ID, eventually, infrahub_information
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-INFRAHUB_ID = "17f0a3c2-0000-4000-8000-000000000001"
+    from tests.utils import LocalServer
+
 CALLER_TOKEN = "caller-token-17f0a3c2"  # noqa: S105
 # Far longer than any test: a step that is not triggered explicitly never happens.
 NEVER = 3600.0
@@ -72,82 +73,6 @@ REPORT_FIELDS = [
 # ---------------------------------------------------------------------------
 
 
-@dataclass
-class ReceivedRequest:
-    path: str
-    headers: dict[str, str]
-    body: str
-
-
-@dataclass
-class LocalServer:
-    """HTTP server on 127.0.0.1 that records each request and answers with ``status`` and ``content``.
-
-    It does not answer while ``answering`` is cleared.
-    """
-
-    status: int = 200
-    content: dict[str, Any] = field(default_factory=dict)
-    headers: dict[str, str] = field(default_factory=dict)
-    requests: list[ReceivedRequest] = field(default_factory=list)
-    answering: threading.Event = field(default_factory=threading.Event)
-    port: int = 0
-
-    @property
-    def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}"
-
-    @property
-    def reports(self) -> list[dict[str, Any]]:
-        """The ``data`` of each received report."""
-        return [json.loads(request.body)["data"] for request in self.requests]
-
-
-def _handler(local: LocalServer) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-            local.requests.append(ReceivedRequest(self.path, {k.lower(): v for k, v in self.headers.items()}, body))
-            local.answering.wait()
-            content = json.dumps(local.content).encode()
-            try:
-                self.send_response(local.status)
-                for name, value in local.headers.items():
-                    self.send_header(name, value)
-                self.send_header("Content-Length", str(len(content)))
-                self.end_headers()
-                self.wfile.write(content)
-            except OSError:
-                pass  # The client stopped waiting.
-
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - signature set by http.server
-            pass
-
-    return Handler
-
-
-@pytest.fixture
-def start_server() -> Iterator[Callable[..., LocalServer]]:
-    """Return a function that starts a ``LocalServer`` for the duration of the test."""
-    running: list[tuple[LocalServer, ThreadingHTTPServer]] = []
-
-    def start(**options: Any) -> LocalServer:
-        local = LocalServer(**options)
-        local.answering.set()
-        http_server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(local))
-        http_server.daemon_threads = True
-        local.port = http_server.server_address[1]
-        threading.Thread(target=http_server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-        running.append((local, http_server))
-        return local
-
-    yield start
-    for local, http_server in running:
-        local.answering.set()
-        http_server.shutdown()
-        http_server.server_close()
-
-
 @pytest.fixture
 def endpoint(start_server: Callable[..., LocalServer]) -> LocalServer:
     """The server that receives the usage reports."""
@@ -157,11 +82,7 @@ def endpoint(start_server: Callable[..., LocalServer]) -> LocalServer:
 @pytest.fixture
 def infrahub(start_server: Callable[..., LocalServer]) -> LocalServer:
     """A server that answers the version and deployment ID query of the SDK."""
-    return start_server(content=_infrahub_information())
-
-
-def _infrahub_information(deployment_id: str = INFRAHUB_ID, version: str = "1.12.7") -> dict[str, Any]:
-    return {"data": {"InfrahubInfo": {"version": version, "deployment_id": deployment_id}}}
+    return start_server(content=infrahub_information())
 
 
 @pytest.fixture(autouse=True)
@@ -202,14 +123,6 @@ def _reporter(
     values: dict[str, Any] = {"telemetry_optout": False, "telemetry_endpoint": endpoint, **settings}
     durations = {"report_interval": NEVER, "stop_budget": 30.0, **(timings or {})}
     return TelemetryReporter(ServerConfig(**values), transport, client, TelemetryTimings(**durations))
-
-
-async def _eventually(condition: Callable[[], object]) -> None:
-    async with asyncio.timeout(20):
-        while True:
-            if condition():
-                return
-            await asyncio.sleep(0.01)
 
 
 def _unused_port() -> int:
@@ -490,7 +403,7 @@ class TestSending:
     async def test_startup_and_last_report(self, endpoint: LocalServer) -> None:
         reporter = _reporter(f"{endpoint.url}/infrahub-mcp", read_only=True)
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         reporter.usage.record_tool_call("get_nodes", failed=True)
         await reporter.stop()
 
@@ -514,7 +427,7 @@ class TestSending:
         """The receiver gets a JSON body that passes its checksum, and no header that identifies the operator."""
         reporter = _reporter(f"{endpoint.url}/infrahub-mcp")
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         await reporter.stop()
 
         request = endpoint.requests[0]
@@ -536,7 +449,7 @@ class TestSending:
         reporter = _reporter(endpoint.url, timings={"report_interval": 0.05})
         reporter.usage.record_tool_call("get_nodes", failed=False)
         reporter.start()
-        await _eventually(lambda: len(endpoint.requests) >= 3)
+        await eventually(lambda: len(endpoint.requests) >= 3)
         await reporter.stop()
 
         usage = [report["usage"] for report in endpoint.reports]
@@ -550,7 +463,7 @@ class TestSending:
         monkeypatch.setenv("HTTP_PROXY", endpoint.url)
         reporter = _reporter("http://telemetry.invalid/infrahub-mcp")
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         await reporter.stop()
         assert endpoint.requests[0].path == "http://telemetry.invalid/infrahub-mcp"
 
@@ -558,7 +471,7 @@ class TestSending:
         caplog.set_level(logging.DEBUG, logger="infrahub_mcp.telemetry")
         reporter = _reporter(f"http://127.0.0.1:{_unused_port()}/")
         reporter.start()
-        await _eventually(lambda: "was not delivered: ConnectError" in caplog.text)
+        await eventually(lambda: "was not delivered: ConnectError" in caplog.text)
         await reporter.stop()
 
     async def test_error_status_is_not_retried(self, endpoint: LocalServer, caplog: pytest.LogCaptureFixture) -> None:
@@ -566,7 +479,7 @@ class TestSending:
         endpoint.status = 500
         reporter = _reporter(endpoint.url)
         reporter.start()
-        await _eventually(lambda: "was not delivered: the endpoint answered with HTTP status 500" in caplog.text)
+        await eventually(lambda: "was not delivered: the endpoint answered with HTTP status 500" in caplog.text)
         await reporter.stop()
         assert len(endpoint.requests) == 2, "one startup report and one last report"
 
@@ -579,7 +492,7 @@ class TestSending:
         endpoint.headers = {"Location": target.url}
         reporter = _reporter(endpoint.url)
         reporter.start()
-        await _eventually(lambda: "HTTP status 307" in caplog.text)
+        await eventually(lambda: "HTTP status 307" in caplog.text)
         await reporter.stop()
         assert not target.requests
 
@@ -589,7 +502,7 @@ class TestSending:
         caplog.set_level(logging.DEBUG, logger="infrahub_mcp.telemetry")
         reporter = _reporter(endpoint.url)
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         await reporter.stop()
         assert [f"Sending usage report: {request.body}" for request in endpoint.requests] == caplog.messages
 
@@ -663,7 +576,7 @@ class TestStartAndStop:
         caplog.set_level(logging.DEBUG, logger="infrahub_mcp.telemetry")
         reporter = _reporter(endpoint.url)
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         asyncio.get_running_loop().call_later(0.1, endpoint.answering.set)
         await reporter.stop()
         assert caplog.text.count("was not delivered: the endpoint answered with HTTP status 500") == 2
@@ -675,7 +588,7 @@ class TestStartAndStop:
         endpoint.answering.clear()
         reporter = _reporter(endpoint.url, timings={"stop_budget": 0.3})
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         started = time.monotonic()
         await reporter.stop()
         elapsed = time.monotonic() - started
@@ -687,7 +600,7 @@ class TestStartAndStop:
         reporter = _reporter(endpoint.url)
         with anyio.CancelScope() as scope:
             reporter.start()
-            await _eventually(lambda: endpoint.requests)
+            await eventually(lambda: endpoint.requests)
             scope.cancel()
             try:
                 await anyio.sleep(NEVER)
@@ -701,7 +614,7 @@ class TestStartAndStop:
         reporter = _reporter(endpoint.url, timings={"stop_budget": 0.3})
         with anyio.CancelScope() as scope:
             reporter.start()
-            await _eventually(lambda: endpoint.requests)
+            await eventually(lambda: endpoint.requests)
             scope.cancel()
             started = time.monotonic()
             await reporter.stop()
@@ -718,7 +631,7 @@ class TestStartAndStop:
             await reporter.stop()
 
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         stopping = asyncio.create_task(stop_when_cancelled())
         await asyncio.wait({stopping})
         assert stopping.cancelled()
@@ -728,7 +641,7 @@ class TestStartAndStop:
         endpoint.answering.clear()
         reporter = _reporter(endpoint.url, timings={"stop_budget": 0.3})
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         stopping = asyncio.create_task(reporter.stop())
         started = time.monotonic()
         asyncio.get_running_loop().call_later(0.1, stopping.cancel)
@@ -740,7 +653,7 @@ class TestStartAndStop:
         infrahub.answering.clear()
         reporter = _reporter(endpoint.url, client=_client(infrahub))
         reporter.start()
-        await _eventually(lambda: infrahub.requests)
+        await eventually(lambda: infrahub.requests)
         await reporter.stop()
         (report,) = endpoint.reports
         assert report["infrahub_deployment_id"] is None
@@ -767,7 +680,7 @@ class TestInfrahubInformation:
     async def test_read_before_the_startup_report(self, endpoint: LocalServer, infrahub: LocalServer) -> None:
         reporter = _reporter(endpoint.url, client=_client(infrahub))
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         await reporter.stop()
         assert endpoint.reports[0]["infrahub_deployment_id"] == INFRAHUB_ID
         assert endpoint.reports[0]["infrahub_version"] == "1.12.7"
@@ -778,7 +691,7 @@ class TestInfrahubInformation:
         infrahub.answering.clear()
         reporter = _reporter(endpoint.url, client=_client(infrahub), timings={"infrahub_read_timeout": 0.1})
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         await reporter.stop()
         assert endpoint.reports[0]["infrahub_deployment_id"] is None
 
@@ -787,11 +700,11 @@ class TestInfrahubInformation:
         client = _client(infrahub)
         reporter = _reporter(endpoint.url, client=client, timings={"infrahub_retry_delay": 0})
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
 
         infrahub.status = 200
         reporter.read_infrahub_if_due(lambda: client)
-        await _eventually(lambda: reporter.infrahub.known)
+        await eventually(lambda: reporter.infrahub.known)
         await reporter.stop()
 
         startup, last = endpoint.reports
@@ -803,7 +716,7 @@ class TestInfrahubInformation:
         client = _client(infrahub)
         reporter = _reporter(endpoint.url, client=client)
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         assert len(infrahub.requests) == 1
 
         reporter.read_infrahub_if_due(lambda: pytest.fail("a read started within the retry delay"))
@@ -820,11 +733,11 @@ class TestInfrahubInformation:
         reporter = _reporter(endpoint.url, auth_mode="token-passthrough", transport="streamable-http")
         for _ in range(5):
             reporter.read_infrahub_if_due(get_client)
-        await _eventually(lambda: infrahub.requests)
+        await eventually(lambda: infrahub.requests)
         reporter.read_infrahub_if_due(get_client)
         assert len(created) == 1
         infrahub.answering.set()
-        await _eventually(lambda: reporter.infrahub.known)
+        await eventually(lambda: reporter.infrahub.known)
         reporter.read_infrahub_if_due(get_client)
         assert len(created) == 1, "not read again once it is known"
         assert len(infrahub.requests) == 1
@@ -834,11 +747,11 @@ class TestInfrahubInformation:
     ) -> None:
         reporter = _reporter(endpoint.url, auth_mode="token-passthrough", transport="streamable-http")
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         assert not infrahub.requests
 
         reporter.read_infrahub_if_due(lambda: _client(infrahub, token=CALLER_TOKEN))
-        await _eventually(lambda: reporter.infrahub.known)
+        await eventually(lambda: reporter.infrahub.known)
         await reporter.stop()
 
         assert infrahub.requests[0].headers["x-infrahub-key"] == CALLER_TOKEN
@@ -853,7 +766,7 @@ class TestInfrahubInformation:
         infrahub.status = status
         reporter = _reporter(endpoint.url, auth_mode="token-passthrough", transport="streamable-http")
         reporter.read_infrahub_if_due(lambda: _client(infrahub, token=CALLER_TOKEN))
-        await _eventually(lambda: reporter.infrahub.known or "Could not read the deployment ID" in caplog.text)
+        await eventually(lambda: reporter.infrahub.known or "Could not read the deployment ID" in caplog.text)
         gc.collect()
         assert not [item for item in gc.get_objects() if isinstance(item, Config) and item.api_token == CALLER_TOKEN]
 
@@ -862,9 +775,9 @@ class TestInfrahubInformation:
     ) -> None:
         reporter = _reporter(endpoint.url, client=_client(infrahub), timings={"report_interval": 0.05})
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
-        infrahub.content = _infrahub_information(version="1.13.0")
-        await _eventually(lambda: endpoint.reports[-1]["infrahub_version"] == "1.13.0")
+        await eventually(lambda: endpoint.requests)
+        infrahub.content = infrahub_information(version="1.13.0")
+        await eventually(lambda: endpoint.reports[-1]["infrahub_version"] == "1.13.0")
         await reporter.stop()
         assert endpoint.reports[0]["infrahub_version"] == "1.12.7"
 
@@ -873,11 +786,11 @@ class TestInfrahubInformation:
     ) -> None:
         reporter = _reporter(endpoint.url, client=_client(infrahub), timings={"report_interval": 0.05})
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         infrahub.status = 401
         reads = len(infrahub.requests)
         # The first of these reads can have started before the change, the second one fails.
-        await _eventually(lambda: len(infrahub.requests) >= reads + 2)
+        await eventually(lambda: len(infrahub.requests) >= reads + 2)
         await reporter.stop()
         assert {report["infrahub_deployment_id"] for report in endpoint.reports} == {INFRAHUB_ID}
 
@@ -886,12 +799,12 @@ class TestInfrahubInformation:
     ) -> None:
         reporter = _reporter(endpoint.url, auth_mode="token-passthrough", timings={"report_interval": 0.05})
         reporter.read_infrahub_if_due(lambda: _client(infrahub))
-        await _eventually(lambda: reporter.infrahub.known)
+        await eventually(lambda: reporter.infrahub.known)
         reporter.start()
-        await _eventually(lambda: len(endpoint.requests) >= 3)
-        infrahub.content = _infrahub_information(version="1.13.0")
+        await eventually(lambda: len(endpoint.requests) >= 3)
+        infrahub.content = infrahub_information(version="1.13.0")
         reporter.read_infrahub_if_due(lambda: _client(infrahub))
-        await _eventually(lambda: endpoint.reports[-1]["infrahub_version"] == "1.13.0")
+        await eventually(lambda: endpoint.reports[-1]["infrahub_version"] == "1.13.0")
         await reporter.stop()
 
     async def test_error_of_get_client_does_not_reach_the_call(self, endpoint: LocalServer) -> None:
@@ -909,7 +822,7 @@ class TestInfrahubInformation:
         infrahub.status = 429
         reporter = _reporter(endpoint.url, client=_client(infrahub))
         reporter.start()
-        await _eventually(lambda: endpoint.requests)
+        await eventually(lambda: endpoint.requests)
         await reporter.stop()
         assert len(infrahub.requests) == 1
 
@@ -938,7 +851,7 @@ class TestOptOut:
         caplog.set_level(logging.DEBUG, logger="infrahub_mcp.telemetry")
         reporter = _reporter(endpoint.url, client=_client(infrahub), telemetry_optout=True, log_level="debug")
         reporter.start()
-        await _eventually(lambda: caplog.messages)
+        await eventually(lambda: caplog.messages)
         reporter.usage.record_tool_call("get_nodes", failed=False)
         await reporter.stop()
 
@@ -952,6 +865,138 @@ class TestOptOut:
         assert last["usage"]["tools"] == {"get_nodes": {"calls": 1, "failed_calls": 0}}
         assert not endpoint.requests
         assert not data_home.exists()  # noqa: ASYNC240  # nothing else runs in this event loop
+
+
+# ---------------------------------------------------------------------------
+# Lifetime of the server process
+# ---------------------------------------------------------------------------
+
+_STOP_BY_SIGTERM = """
+import asyncio, signal, sys
+from functools import partial
+from infrahub_mcp import telemetry
+from infrahub_mcp.config import ServerConfig
+
+endpoint, case = sys.argv[1:]
+if case == "no-interval-timer":
+    del signal.setitimer, signal.SIGALRM
+telemetry.TelemetryTimings = partial(telemetry.TelemetryTimings, stop_budget=0.3 if case == "blocked" else 30)
+
+async def main():
+    config = ServerConfig(telemetry_optout=False, telemetry_endpoint=endpoint)
+    async with telemetry.usage_reporting(config, "stdio", None) as reporter:
+        await asyncio.sleep(0)
+        if case == "already-stopping":
+            await reporter.stop()
+            signal.raise_signal(signal.SIGTERM)
+            return
+        signal.raise_signal(signal.SIGTERM)
+        while case == "blocked":
+            pass
+        await asyncio.sleep(60)
+
+asyncio.run(main())
+"""
+
+
+class TestUsageReporting:
+    @pytest.fixture(autouse=True)
+    def _separate_logger(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Use a logger that no handler of pytest receives lines from, as in a server process."""
+        self.logger = logging.Logger("infrahub_mcp.telemetry")  # noqa: LOG001 - a logger without a parent
+        monkeypatch.setattr(telemetry, "logger", self.logger)
+
+    @staticmethod
+    def _config(endpoint: LocalServer, **settings: Any) -> ServerConfig:
+        values: dict[str, Any] = {"telemetry_optout": False, "telemetry_endpoint": endpoint.url, **settings}
+        return ServerConfig(**values)
+
+    async def test_reports_while_the_context_is_open(self, endpoint: LocalServer, infrahub: LocalServer) -> None:
+        async with usage_reporting(self._config(endpoint), "stdio", _client(infrahub)) as reporter:
+            assert reporter is not None
+            await eventually(lambda: endpoint.requests)
+        assert [report["usage"] is None for report in endpoint.reports] == [True, False]
+        assert endpoint.reports[0]["infrahub_deployment_id"] == INFRAHUB_ID
+
+    async def test_opted_out(self, endpoint: LocalServer, capfd: pytest.CaptureFixture[str]) -> None:
+        on_sigterm = signal.getsignal(signal.SIGTERM)
+        async with usage_reporting(self._config(endpoint, telemetry_optout=True), "stdio", None) as reporter:
+            assert reporter is None
+            assert signal.getsignal(signal.SIGTERM) is on_sigterm
+        assert not endpoint.requests
+        assert capfd.readouterr() == ("", "")
+
+    @pytest.mark.parametrize(
+        ("log_level", "startup_lines", "has_report"),
+        [("debug", 1, True), ("info", 1, False), ("warning", 0, False), ("error", 0, False)],
+    )
+    async def test_lines_on_stderr_follow_the_log_level(
+        self,
+        endpoint: LocalServer,
+        capfd: pytest.CaptureFixture[str],
+        log_level: str,
+        startup_lines: int,
+        has_report: bool,
+    ) -> None:
+        async with usage_reporting(self._config(endpoint, log_level=log_level), "stdio", None):
+            pass
+        output = capfd.readouterr()
+        assert output.err.count("INFO infrahub_mcp.telemetry: Anonymous usage reporting is on.") == startup_lines
+        assert ("DEBUG infrahub_mcp.telemetry: Sending usage report: " in output.err) is has_report
+        assert not output.out
+
+    async def test_logging_of_the_host_program_is_used(
+        self, endpoint: LocalServer, capfd: pytest.CaptureFixture[str]
+    ) -> None:
+        lines: list[str] = []
+        handler = logging.Handler()
+        handler.emit = lambda record: lines.append(record.getMessage())  # type: ignore[method-assign]
+        self.logger.addHandler(handler)
+        async with usage_reporting(self._config(endpoint), "stdio", None):
+            pass
+        assert len(lines) == 1
+        assert self.logger.handlers == [handler]
+        assert not capfd.readouterr().err
+
+    async def test_earlier_signal_handlers_are_put_back(self, endpoint: LocalServer) -> None:
+        signals = (signal.SIGTERM, signal.SIGINT)
+        before = [signal.getsignal(number) for number in signals]
+        async with usage_reporting(self._config(endpoint), "stdio", None):
+            assert all(signal.getsignal(number) is not handler for number, handler in zip(signals, before, strict=True))
+        assert [signal.getsignal(number) for number in signals] == before
+
+    async def test_signals_of_the_host_program_are_not_changed(self, endpoint: LocalServer) -> None:
+        """For example, uvicorn handles both signals when an operator runs the server as an ASGI application."""
+
+        def handle(*_: object) -> None:
+            pytest.fail("no signal is sent")
+
+        before = signal.signal(signal.SIGTERM, handle)
+        on_sigint = signal.getsignal(signal.SIGINT)
+        try:
+            async with usage_reporting(self._config(endpoint), "streamable-http", None):
+                assert signal.getsignal(signal.SIGTERM) is handle
+                assert signal.getsignal(signal.SIGINT) is on_sigint
+        finally:
+            signal.signal(signal.SIGTERM, before)
+        assert endpoint.reports[-1]["usage"] is not None
+
+    async def test_outside_the_main_thread(self, endpoint: LocalServer) -> None:
+        async def serve() -> None:
+            async with usage_reporting(self._config(endpoint), "streamable-http", None):
+                pass
+
+        await asyncio.to_thread(asyncio.run, serve())
+        assert endpoint.reports[-1]["usage"] is not None
+
+    @pytest.mark.parametrize("case", ["blocked", "no-interval-timer", "already-stopping"])
+    async def test_sigterm_always_ends_the_process(self, endpoint: LocalServer, case: str) -> None:
+        """The event loop is blocked, the system has no interval timer (as Windows), or the server already stops."""
+        process = await asyncio.create_subprocess_exec(sys.executable, "-c", _STOP_BY_SIGTERM, endpoint.url, case)
+        assert await asyncio.wait_for(process.wait(), 20) == -signal.SIGTERM
+        # The startup report is sent too when it is ready before the signal takes effect.
+        last_reports = [report for report in endpoint.reports if report["usage"] is not None]
+        assert len(last_reports) == (0 if case == "blocked" else 1)
 
 
 # ---------------------------------------------------------------------------
@@ -972,7 +1017,7 @@ async def test_unexpected_error_does_not_reach_the_server(
     caplog.set_level(logging.DEBUG, logger="infrahub_mcp.telemetry")
     reporter = _reporter(endpoint.url)
     reporter.start()
-    await _eventually(lambda: caplog.messages)
+    await eventually(lambda: caplog.messages)
     reporter.read_infrahub_if_due(lambda: _client(endpoint))
     await reporter.stop()
     assert caplog.messages == [

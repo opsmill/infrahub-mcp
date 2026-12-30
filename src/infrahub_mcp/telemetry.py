@@ -23,12 +23,13 @@ import hashlib
 import json
 import logging
 import os
+import signal
 import sys
 import tempfile
 import threading
 import time
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from functools import partial
 from importlib.metadata import version
@@ -44,7 +45,8 @@ from pydantic import BaseModel, ConfigDict
 from infrahub_mcp.config import AuthMode  # noqa: TC001  # pydantic reads the annotation at run time
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import AsyncGenerator, Callable, Generator
+    from types import FrameType
 
     from infrahub_sdk import Config, InfrahubClient
     from infrahub_sdk.data import ServerInfo
@@ -55,6 +57,7 @@ logger = logging.getLogger(__name__)
 
 Transport = Literal["stdio", "streamable-http"]
 
+_DOCUMENTATION_URL = "https://docs.infrahub.app/mcp/references/telemetry"
 _REPORT_KIND = "infrahub-mcp"
 _PAYLOAD_FORMAT = "20261230"
 _MCP_VERSION = version("infrahub-mcp")
@@ -464,6 +467,7 @@ class TelemetryReporter:  # pylint: disable=too-many-instance-attributes  # join
         self._started_at = time.monotonic()
         self._deployment_id: asyncio.Future[DeploymentId] | None = None
         self._schedule: asyncio.Task[None] | None = None
+        self._stopping: asyncio.Task[None] | None = None
 
     def start(self) -> None:
         """Start the reporting schedule in the background and return immediately."""
@@ -484,27 +488,29 @@ class TelemetryReporter:  # pylint: disable=too-many-instance-attributes  # join
     async def stop(self) -> None:
         """Send the last report. Returns within the stop budget, also when the caller is cancelled.
 
-        When the startup report is not built yet, only the last report is sent: it has the same
-        fields and the usage.
+        A second call waits for the first one. When the startup report is not built yet, only the
+        last report is sent: it has the same fields and the usage.
         """
         if self._schedule is None:
             return
-        schedule, self._schedule = self._schedule, None
-        schedule.cancel()
-        deadline = time.monotonic() + self._timings.stop_budget
-        # A task of its own, so that a cancellation of the caller does not interrupt it.
-        sending = asyncio.create_task(self._send_last_report())
+        if self._stopping is None:
+            # A task of its own, so that a cancellation of the caller does not interrupt it.
+            self._stopping = asyncio.create_task(self._stop(self._schedule))
         with anyio.CancelScope(shield=True):
             try:
-                await asyncio.wait({sending, schedule}, timeout=self._timings.stop_budget)
+                await asyncio.wait({self._stopping})
             except asyncio.CancelledError:
                 # Ctrl+C cancels the main task of the server directly, which the scope does not prevent.
-                await asyncio.wait({sending, schedule}, timeout=max(0, deadline - time.monotonic()))
+                await asyncio.wait({self._stopping})
                 raise
-            finally:
-                if not sending.done():
-                    sending.cancel()
-                    logger.debug("The server stopped before the last usage report was delivered.")
+
+    async def _stop(self, schedule: asyncio.Task[None]) -> None:
+        schedule.cancel()
+        sending = asyncio.create_task(self._send_last_report())
+        await asyncio.wait({sending, schedule}, timeout=self._timings.stop_budget)
+        if not sending.done():
+            sending.cancel()
+            logger.debug("The server stopped before the last usage report was delivered.")
 
     async def _send_last_report(self) -> None:
         try:
@@ -563,3 +569,136 @@ class TelemetryReporter:  # pylint: disable=too-many-instance-attributes  # join
                 usage=self.usage.take() if with_usage else None,
             )
         )
+
+
+# ---------------------------------------------------------------------------
+# Lifetime of the server process
+# ---------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def usage_reporting(
+    config: ServerConfig, transport: Transport, client: InfrahubClient | None
+) -> AsyncGenerator[TelemetryReporter | None]:
+    """Send the usage reports while the server runs. Yields ``None`` when the server builds no reports.
+
+    ``client`` is the client shared by all requests, or ``None`` in the passthrough modes.
+    """
+    if not is_telemetry_active(config):
+        yield None
+        return
+    _log_to_stderr(config.log_level)
+    if not config.telemetry_optout:
+        logger.info(
+            "Anonymous usage reporting is on. Set INFRAHUB_MCP_TELEMETRY_OPTOUT=true to turn it off. "
+            "Reported fields: %s",
+            _DOCUMENTATION_URL,
+        )
+    timings = TelemetryTimings()
+    reporter = TelemetryReporter(config, transport, client, timings)
+    with _SignalHandlers(reporter, timings.stop_budget):
+        reporter.start()
+        try:
+            yield reporter
+        finally:
+            await reporter.stop()
+
+
+def _log_to_stderr(level: str) -> None:
+    """Write the log lines of this module to stderr, from ``level`` upwards.
+
+    The server configures no logging, and without a handler Python drops every line below
+    ``warning``. When the process already has a handler that receives these lines, only the level is set.
+    """
+    logger.setLevel(level.upper())
+    if not logger.hasHandlers():
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        logger.addHandler(handler)
+
+
+class _SignalHandlers:
+    """Send the last report when SIGTERM or SIGINT stops the server. The signal then takes its usual effect.
+
+    Without these handlers, the lifespan of the server does not exit in the following cases, and
+    the last report is lost:
+
+    - stdio: SIGTERM ends the process at once. After SIGINT, the server waits for the thread
+      that reads the standard input, until the MCP client closes the standard input.
+    - HTTP: uvicorn closes its connections, puts the earlier handlers back and raises the signal
+      again. SIGTERM then ends the process.
+
+    SIGTERM still ends the process with the status of that signal, at most ``budget`` seconds later.
+    The handlers are not installed when the program that runs this server handles SIGTERM itself. On
+    Windows, another process can only end this one without a signal, and there is no report then.
+    """
+
+    def __init__(self, reporter: TelemetryReporter, budget: float) -> None:
+        self._reporter = reporter
+        self._budget = budget
+        self._loop = asyncio.get_running_loop()
+        self._tasks: list[asyncio.Task[None]] = []
+        self._previous_on_sigint = signal.getsignal(signal.SIGINT)
+        self._terminated = False
+        self._installed = False
+
+    def __enter__(self) -> None:
+        # Python runs signal handlers in the main thread, and only that thread can install them.
+        if threading.current_thread() is not threading.main_thread():
+            return
+        if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:
+            return
+        signal.signal(signal.SIGTERM, self._on_sigterm)
+        if callable(self._previous_on_sigint):
+            signal.signal(signal.SIGINT, self._on_sigint)
+        self._installed = True
+
+    def __exit__(self, *_: object) -> None:
+        if not self._installed:
+            return
+        if callable(self._previous_on_sigint):
+            signal.signal(signal.SIGINT, self._previous_on_sigint)
+        if self._terminated:
+            self._end_process()
+        else:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+    def _on_sigterm(self, signum: int, frame: FrameType | None) -> None:  # noqa: ARG002
+        if self._terminated:
+            # ``uvx`` passes SIGTERM on to the server, which has already received it when the MCP
+            # client sent it to the process group. The second one must not interrupt the report.
+            return
+        self._terminated = True
+        if hasattr(signal, "setitimer"):
+            # Ends the process in time also when the event loop is blocked.
+            signal.signal(signal.SIGALRM, self._end_process)
+            signal.setitimer(signal.ITIMER_REAL, self._budget)
+        self._start_last_report()
+
+    def _on_sigint(self, signum: int, frame: FrameType | None) -> None:
+        self._start_last_report()
+        if callable(self._previous_on_sigint):
+            self._previous_on_sigint(signum, frame)
+
+    def _start_last_report(self) -> None:
+        # ``call_soon_threadsafe`` is the only method of the event loop that a signal handler can call. It
+        # raises an error when the loop is closed: it is then too late for a report.
+        with contextlib.suppress(RuntimeError):
+            self._loop.call_soon_threadsafe(self._create_task)
+
+    def _create_task(self) -> None:
+        self._tasks.append(self._loop.create_task(self._send_last_report()))
+
+    async def _send_last_report(self) -> None:
+        await self._reporter.stop()
+        if self._terminated:
+            self._end_process()
+
+    @staticmethod
+    def _end_process(*_: object) -> None:
+        """End the process with SIGTERM.
+
+        Returns only when the server is process 1 of a container: SIGTERM then has no effect by default.
+        """
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        signal.raise_signal(signal.SIGTERM)
