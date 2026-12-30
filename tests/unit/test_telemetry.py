@@ -1071,22 +1071,18 @@ class TestUsageReporting:
         assert capfd.readouterr() == ("", "")
 
     @pytest.mark.parametrize(
-        ("log_level", "startup_lines", "has_report"),
-        [("debug", 1, True), ("info", 1, False), ("warning", 0, False), ("error", 0, False)],
+        ("log_level", "lines"),
+        [("debug", ["INFO", "DEBUG"]), ("info", ["INFO"]), ("warning", ["INFO"]), ("error", ["INFO"])],
     )
-    async def test_lines_on_stderr_follow_the_log_level(
-        self,
-        endpoint: LocalServer,
-        capfd: pytest.CaptureFixture[str],
-        log_level: str,
-        startup_lines: int,
-        has_report: bool,
+    async def test_startup_line_is_written_at_every_log_level(
+        self, endpoint: LocalServer, capfd: pytest.CaptureFixture[str], log_level: str, lines: list[str]
     ) -> None:
         async with usage_reporting(self._config(endpoint, log_level=log_level), "stdio", None):
             pass
         output = capfd.readouterr()
-        assert output.err.count("INFO infrahub_mcp.telemetry: Anonymous usage reporting is on.") == startup_lines
-        assert ("DEBUG infrahub_mcp.telemetry: Sending usage report: " in output.err) is has_report
+        assert [line.split()[2] for line in output.err.splitlines()] == lines
+        assert "INFO infrahub_mcp.telemetry: Anonymous usage reporting is on." in output.err
+        assert ("DEBUG infrahub_mcp.telemetry: Sending usage report: " in output.err) is (log_level == "debug")
         assert not output.out
 
     async def test_logging_of_the_host_program_is_used(

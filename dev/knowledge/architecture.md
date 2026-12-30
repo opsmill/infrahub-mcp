@@ -189,12 +189,13 @@ not sent.
 `usage_reporting()` is the context manager that `app_lifespan()` enters. When
 reporting is not active, it yields `None` and does nothing else. Otherwise it:
 
-1. Adds a stderr handler to the `infrahub_mcp.telemetry` logger, at the level of
-   `INFRAHUB_MCP_LOG_LEVEL`. The other `infrahub_mcp` loggers have no handler, so
-   Python drops their lines below `warning`. When a handler already receives the
-   lines of this logger, only the level is set.
+1. Adds a stderr handler to the `infrahub_mcp.telemetry` logger, unless a handler
+   already receives the lines of this logger. The other `infrahub_mcp` loggers
+   have no handler, so Python drops their lines below `warning`.
 2. Logs at `info` that reporting is on, with the name of the opt-out and the
-   address of the documentation page, unless the opt-out is on.
+   address of the documentation page, unless the opt-out is on. This line is
+   written at every `INFRAHUB_MCP_LOG_LEVEL`: the logger gets the configured level
+   after it.
 3. Installs `_SignalHandlers`, so that `SIGTERM` and `SIGINT` start the last
    report before the signal takes its usual effect. They are installed only in
    the main thread and when nothing else handles `SIGTERM`. When the lifespan

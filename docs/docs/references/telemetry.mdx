@@ -85,7 +85,7 @@ While reporting is on, the server writes this line to its log at startup:
 Anonymous usage reporting is on. Set INFRAHUB_MCP_TELEMETRY_OPTOUT=true to turn it off. Reported fields: https://docs.infrahub.app/mcp/references/telemetry
 ```
 
-The line is written when `INFRAHUB_MCP_LOG_LEVEL` is `info`, the default, or `debug`. With `warning` or `error`, the server sends reports without writing the line.
+The server writes this line at every `INFRAHUB_MCP_LOG_LEVEL`, also with `warning` and `error`.
 
 This setting does not turn off the reports of Infrahub itself. See [Turn off the reports of Infrahub](#turn-off-the-reports-of-infrahub).
 

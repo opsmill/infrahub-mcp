@@ -60,7 +60,7 @@
         },
         {
           "name": "INFRAHUB_MCP_LOG_LEVEL",
-          "description": "debug logs tool errors with tracebacks and the full content of each usage report; info logs the startup line about usage reporting; warning and error do not (default: info).",
+          "description": "debug logs tool errors with tracebacks and the full content of each usage report; info, warning and error do not. The startup line about usage reporting is logged at every level (default: info).",
           "isRequired": false,
           "format": "string",
           "isSecret": false

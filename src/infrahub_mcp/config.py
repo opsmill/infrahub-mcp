@@ -34,8 +34,8 @@ class ServerConfig(BaseSettings):
         max_branch_retries: Max collision retries for branch name generation (1-20).
         log_level: Logging verbosity (``debug``, ``info``, ``warning``, ``error``). ``debug`` adds
             tracebacks to the logged errors, and the content of each anonymous usage report to
-            stderr, also with ``telemetry_optout``. At ``info`` and ``debug``, the server writes a
-            line to stderr at startup when usage reporting is on.
+            stderr, also with ``telemetry_optout``. At every level, the server writes a line to
+            stderr at startup when usage reporting is on.
         rate_limit_rps: Max sustained requests per second (0 disables).
         rate_limit_burst: Token-bucket burst capacity (0 = auto, 2x ``rate_limit_rps``).
         retry_max_attempts: Max retry attempts for transient failures (0 disables).

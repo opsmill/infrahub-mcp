@@ -31,6 +31,9 @@ counts the tool calls and the sessions.
   because it can run on another machine and have another operator than Infrahub. With the
   opt-out on, the server does nothing, except at log level `debug`: it then builds the
   same reports and logs them, but sends nothing and creates no identifier file.
+- **The startup line is written at every log level.** It says that reporting is on and names
+  the opt-out. The announcement promises this line without a condition, so
+  `INFRAHUB_MCP_LOG_LEVEL` does not suppress it.
 - **The `UsageReport` model is the complete list of fields.** It rejects any other field. A new
   field needs a public announcement first. No field may be a float, because the endpoint
   computes the checksum from the parsed JSON.

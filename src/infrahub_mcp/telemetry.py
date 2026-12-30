@@ -622,13 +622,16 @@ async def usage_reporting(
     if not is_telemetry_active(config):
         yield None
         return
-    _log_to_stderr(config.log_level)
+    _log_to_stderr()
     if not config.telemetry_optout:
+        # The operator must be able to read this line at every log level.
+        logger.setLevel(logging.INFO)
         logger.info(
             "Anonymous usage reporting is on. Set INFRAHUB_MCP_TELEMETRY_OPTOUT=true to turn it off. "
             "Reported fields: %s",
             _DOCUMENTATION_URL,
         )
+    logger.setLevel(config.log_level.upper())
     timings = TelemetryTimings()
     reporter = TelemetryReporter(config, transport, client, timings)
     with _SignalHandlers(reporter, timings.stop_budget):
@@ -639,13 +642,11 @@ async def usage_reporting(
             await reporter.stop()
 
 
-def _log_to_stderr(level: str) -> None:
-    """Write the log lines of this module to stderr, from ``level`` upwards.
+def _log_to_stderr() -> None:
+    """Write the log lines of this module to stderr, unless the process already has a handler that receives them.
 
-    The server configures no logging, and without a handler Python drops every line below
-    ``warning``. When the process already has a handler that receives these lines, only the level is set.
+    The server configures no logging, and without a handler Python drops every line below ``warning``.
     """
-    logger.setLevel(level.upper())
     if not logger.hasHandlers():
         handler = logging.StreamHandler()
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
