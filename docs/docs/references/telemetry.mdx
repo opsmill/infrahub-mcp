@@ -74,10 +74,19 @@ infrahub-mcp:
     INFRAHUB_MCP_TELEMETRY_OPTOUT: "true"
 ```
 
+For the `infrahub-enterprise` chart, put the same block under `infrahub:`, so that the key is `infrahub.infrahub-mcp`:
+
+```yaml
+infrahub:
+  infrahub-mcp:
+    extraEnv:
+      INFRAHUB_MCP_TELEMETRY_OPTOUT: "true"
+```
+
 </TabItem>
 </Tabs>
 
-The server does not read this variable from the file that `INFRAHUB_MCP_ENV_FILE` names. That file provides only the [connection variables](./configuration.mdx#connection).
+The server does not read this variable from its `.env` file, which is `.env` in the directory where the server starts, or the file that `INFRAHUB_MCP_ENV_FILE` names. That file provides only the [connection variables](./configuration.mdx#connection). When it contains `INFRAHUB_MCP_TELEMETRY_OPTOUT`, the server writes a warning to its log that names the ignored variable, and reporting stays on. The Docker Compose instructions are not affected, because Docker Compose itself reads the `.env` file next to `docker-compose.yml` and sets the variable in the container.
 
 While reporting is on, the server writes this line to its log at startup:
 
@@ -116,9 +125,10 @@ The `data` part of a report contains these fields and no others:
 - On stdio, one process serves one session. The value is `1` in the first report that has `usage`, and `0` in the later reports of the same process.
 - On Streamable HTTP, the value is the number of sessions that MCP clients opened. It is `null` when at least one tool call since the previous report came without a session identifier issued by the server. This is the case for clients that use the MCP protocol version 2026-07-28.
 
-A call counts as failed when the tool returns an error, or when the server refuses the call, for example because credentials are missing or the rate limit is reached. These calls are not counted:
+A call counts as failed when the tool returns an error, or when the server refuses the call, for example because the rate limit is reached or, in the passthrough modes, because credentials are missing. These calls are not counted:
 
 - A call that the client cancels.
+- In the `oidc` mode, a call without valid credentials. The server refuses the request with HTTP status 401 before the call reaches the counter.
 - A call of a tool that the server does not have. The server does not record the name. In read-only mode, the server does not have the [write tools](./methods.mdx#write-operations), so a call of a write tool is not counted.
 
 The report is sent in a JSON document with three more fields:
@@ -189,7 +199,7 @@ With `INFRAHUB_MCP_LOG_LEVEL=debug`, the server writes the exact content of each
 
 1. Set both `INFRAHUB_MCP_TELEMETRY_OPTOUT=true` and `INFRAHUB_MCP_LOG_LEVEL=debug`, and start the server.
 2. Call some tools from your MCP client.
-3. Stop the server. It then writes the last report, which contains the usage counts.
+3. Stop the server. It then writes the last report, which contains the usage counts. With Docker Compose, use `docker compose stop infrahub-mcp`. The command `docker compose down` deletes the container and its log.
 4. In the log, find the lines that contain `Usage report, not sent because INFRAHUB_MCP_TELEMETRY_OPTOUT is true:`. The JSON after the colon is what the server would send.
 
 To allow the reports, remove `INFRAHUB_MCP_TELEMETRY_OPTOUT` and restart the server.
@@ -321,7 +331,7 @@ The endpoint stores the fields of the report, together with this data about the 
 - The country and the network number (ASN) of the source address.
 - The `payload_format` of the report.
 
-The endpoint receives the full source address with the request, as every HTTPS server does, and shortens it before it stores the report. The endpoint runs on Cloudflare. This page describes the stored reports only, not the request logs of Cloudflare.
+The endpoint receives the full source address with the request, as every HTTPS server does, and shortens it before it stores the report. The endpoint runs on Cloudflare, and its request logs are turned on. This page describes the stored reports only, not the request logs.
 
 ## Related reading
 

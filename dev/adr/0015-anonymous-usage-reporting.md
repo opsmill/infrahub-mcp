@@ -48,7 +48,9 @@ counts the tool calls and the sessions.
   same endpoint service receives both products.
 - **The middleware is registered directly after `MetricsMiddleware`**, outside
   `OTelTracingMiddleware` and the error handling. It therefore records a refused call
-  (missing credentials, missing scope, rate limit) as a failed call, and a retried call as one call.
+  (missing credentials in the passthrough modes, missing scope, rate limit) as a failed call, and a
+  retried call as one call. In the `oidc` mode, a request without valid credentials is refused with
+  HTTP status 401 before it reaches the middleware, so it is not recorded.
   A call is recorded when it completes, so `calls` and `failed_calls` of one call are always in
   the same report. Only the names of tools that are registered on the server are recorded,
   because a client can send any text as a tool name. In read-only mode the write tools are not
@@ -112,6 +114,9 @@ counts the tool calls and the sessions.
 - With version 0.2.0 of the `infrahub-mcp` Helm chart, the identifier cannot be stored: the
   root file system is read-only and the chart has no value that adds a volume. Each start of
   the container then has a new identifier.
+- A program that connects to the server in the same process, with `Client(mcp)`, is reported with the
+  transport `streamable-http`, and `sessions_opened` is `null` in each report with a tool call. In
+  this case FastMCP gives the server neither the name of a transport nor a session identifier.
 
 ### Neutral
 

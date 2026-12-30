@@ -670,7 +670,8 @@ class UsageTelemetryMiddleware(Middleware):
     One call from a client counts once, when it ends. It is a failed call when it ends with an
     exception or with an ``isError`` result. This layer is outside the error handling, the retries and the
     permission checks, so a refused call is a failed call and a retried call counts once.
-    A cancelled call has no result and is not counted.
+    A cancelled call has no result and is not counted. In the ``oidc`` mode, a request without valid
+    credentials is refused with HTTP status 401 before it reaches the middleware, so it is not counted.
 
     An error in this class never reaches the client.
     """
