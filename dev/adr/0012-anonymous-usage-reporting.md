@@ -38,10 +38,11 @@ counts the tool calls and the sessions.
   same endpoint service receives both products.
 - **The middleware is registered directly after `MetricsMiddleware`**, outside
   `OTelTracingMiddleware` and the error handling. It therefore records a refused call
-  (credentials, rate limit, read-only mode) as a failed call, and a retried call as one call.
+  (missing credentials, missing scope, rate limit) as a failed call, and a retried call as one call.
   A call is recorded when it completes, so `calls` and `failed_calls` of one call are always in
   the same report. Only the names of tools that are registered on the server are recorded,
-  because a client can send any text as a tool name.
+  because a client can send any text as a tool name. In read-only mode the write tools are not
+  registered, so a call of a write tool is not recorded.
 - **Sessions are counted only when the count is right.** On stdio, one process is one session.
   On streamable HTTP, the count is the number of `initialize` requests that opened a session.
   When a tool call in the period had no session identifier issued by the transport (stateless
@@ -56,16 +57,28 @@ counts the tool calls and the sessions.
   the access to the identifier file. The interpreter does not wait for a daemon thread at
   exit. Each report is sent once, and a failed send is dropped.
 - **The report at shutdown has a budget of 1.5 seconds**, protected from cancellation, so that
-  it is sent before an MCP client kills the process. It is also sent when the server is stopped
-  with `SIGTERM` or `SIGINT`.
+  it is sent before an MCP client kills the process.
+- **`SIGTERM` and `SIGINT` also start the last report.** Without a handler, the lifespan of the
+  server does not exit when it is stopped with a signal, and the last report is lost:
+  - On stdio, `SIGTERM` ends the process at once. After `SIGINT`, the server waits for the
+    thread that reads the standard input, until the MCP client closes it.
+  - On streamable HTTP, uvicorn closes its connections, puts the earlier handlers back and raises
+    the signal again. `SIGTERM` then ends the process.
+
+  The exit status does not change: after the report, or after 1.5 seconds, the server ends
+  itself with `SIGTERM`, and `SIGINT` runs the handler that was there before. The handlers are
+  installed only when reporting is active, in the main thread, and when nothing else handles
+  `SIGTERM`. A program that runs this server and handles the signal itself therefore keeps its
+  own behavior. On Windows, another process ends the server without a signal, so there is no
+  last report in that case.
 - **In the passthrough modes, the deployment ID of Infrahub is read with the client of a
   request**, after a successful tool call. The startup report contains `null`. The
   credentials are not kept after the read.
 - **Containers keep the identifier in a named volume.** The published `docker-compose.yml`
   defines it, and `development/Dockerfile` creates the directory with the `app` user as owner,
   because Docker gives a new named volume the owner of the directory it is mounted on.
-- **`development/docker-compose.yml` and the generation of `CAPABILITIES.md` set the opt-out**,
-  because they do not run an installation.
+- **`development/docker-compose.yml`, `invoke ui` and the generation of `CAPABILITIES.md` set the
+  opt-out**, because they do not run an installation.
 
 ## Consequences
 

@@ -116,7 +116,10 @@ The `data` part of a report contains these fields and no others:
 - On stdio, one process serves one session. The value is `1` in the first report that has `usage`, and `0` in the later reports of the same process.
 - On Streamable HTTP, the value is the number of sessions that MCP clients opened. It is `null` when at least one tool call since the previous report came without a session identifier issued by the server. This is the case for clients that use the MCP protocol version 2026-07-28.
 
-A call counts as failed when the tool returns an error, or when the server refuses the call, for example because of missing credentials, the rate limit or read-only mode. A call that the client cancels is not counted. When a client calls a tool that the server does not have, the server does not record the name.
+A call counts as failed when the tool returns an error, or when the server refuses the call, for example because credentials are missing or the rate limit is reached. These calls are not counted:
+
+- A call that the client cancels.
+- A call of a tool that the server does not have. The server does not record the name. In read-only mode, the server does not have the [write tools](./methods.mdx#write-operations), so a call of a write tool is not counted.
 
 The report is sent in a JSON document with three more fields:
 
@@ -169,9 +172,14 @@ The server sends a report at these times:
 
 - At startup. This report has no usage counts.
 - Every 24 hours while the server runs.
-- When the server stops, because the MCP client closes the connection on stdio or because the process receives `SIGTERM` or `SIGINT`. This report delays the exit by at most 1.5 seconds. When the process ends in another way, for example with `SIGKILL`, this report is not sent.
+- When the server stops. This report delays the exit by at most 1.5 seconds.
 
-When the server stops before the startup report is ready, it sends only the last report.
+The server sends the last report when the MCP client closes the connection on stdio, and when the process receives `SIGTERM` or `SIGINT` (Ctrl+C). It does not send it when the process ends in another way:
+
+- On Linux and macOS, when the process is ended with `SIGKILL`.
+- On Windows, when another process ends the server.
+
+When the server stops before the startup report is ready, it sends only the last report, which has the same fields and the usage counts.
 
 The server sends reports in the background and tries once for each report. When the endpoint cannot be reached or does not accept a report, the server drops the report and the counts in it. Sending a report never delays a tool call or makes it fail, so a server without Internet access works as usual.
 
@@ -188,7 +196,7 @@ To allow the reports, remove `INFRAHUB_MCP_TELEMETRY_OPTOUT` and restart the ser
 
 In this combination, the server reads the deployment ID and version of Infrahub to build the report. It creates no identifier file. Unless a file exists already, the report contains an identifier for the running process only, with `mcp_deployment_id_stored` set to `false`. When reporting is off and the log level is not `debug`, the server builds no report and does not read these values from Infrahub.
 
-When reporting is on, the lines at debug level contain `Sending usage report:` and, when a report is dropped, `The usage report was not delivered:` with the reason.
+When reporting is on, the lines at debug level contain `Sending usage report:` and, when the endpoint cannot be reached or does not accept the report, `The usage report was not delivered:` with the reason.
 
 The server writes its log to the standard error output:
 
@@ -282,7 +290,7 @@ In the `token-passthrough` and `basic-passthrough` modes, the server has no Infr
 - After the first successful tool call, the server reads the two values in the background, with the credentials of that request. It does not keep the credentials after the read. The next report contains the values.
 - After each 24-hour report, the server reads the values once more, in the same way, after the next successful tool call.
 
-In all modes, when a read after a tool call fails, the server reads the values again after a later successful tool call, at least 60 seconds after the failed read.
+In all modes, when a read fails, the server reads the values again after a later successful tool call, at least 60 seconds after the failed read.
 
 ## Turn off the reports of Infrahub
 

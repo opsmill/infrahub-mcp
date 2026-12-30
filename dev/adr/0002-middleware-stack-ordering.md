@@ -51,7 +51,7 @@ Eight layers are always registered: request ID, metrics, error handling, Infrahu
 
 ### Negative
 
-- The stack is composed in one file (`middleware.py`, ~900 lines): 11 of the 18 classes are defined there and 7 are imported from FastMCP — large but intentionally centralized
+- The stack is composed in one file (`middleware.py`, ~1,100 lines): 11 of the 18 classes are defined there and 7 are imported from FastMCP — large but intentionally centralized
 - Ordering bugs are subtle — moving a layer can silently change behavior (for example, caching before auth would bypass auth)
 
 ### Neutral

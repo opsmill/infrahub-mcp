@@ -27,7 +27,11 @@ variables with `connection.validate_startup()`, and creates the shared
 passthrough auth modes). It yields an `AppContext` that holds the client, the
 configuration and the `SessionBranches` state. Tools and resources read it with
 `context.get_app_context(ctx)`. It also holds the process-wide branch schema
-cache and its per-branch locks, which `schema_cache.py` manages.
+cache and its per-branch locks, which `schema_cache.py` manages, and
+`telemetry`, the `TelemetryReporter` in which `UsageTelemetryMiddleware` counts
+the tool calls and the sessions. `telemetry` is `None` when the server builds no
+usage reports. `telemetry.usage_reporting()` provides it and runs for the whole
+lifespan (see [Usage Reporting](#usage-reporting)).
 
 ### Session-branch state (per caller, bounded)
 
@@ -67,7 +71,8 @@ Each of these modules in `src/infrahub_mcp/` owns one concern that tools,
 resources and middleware share:
 
 - `context.py`: the `AppContext` dataclass and `get_app_context()`, which
-  returns it from a FastMCP `Context`.
+  returns it from a FastMCP `Context`. `validated_session_id()` returns the MCP
+  session id that the transport issued for a request, if any.
 - `session_branch.py`: the session-branch lifecycle. It keys each caller's
   branch, creates it on the first write, checks it before reuse, recovers it
   after a merge or deletion, resets or switches it, and caches the default
@@ -177,8 +182,23 @@ not sent.
   shared client at startup, or with the client of a request after a successful
   tool call in the passthrough modes.
 - `ReportSender` logs each report at debug level and sends it once.
-- `TelemetryReporter` joins these parts and runs the schedule during the lifetime
-  of the process.
+- `TelemetryReporter` joins these parts. `start()` runs the schedule in the
+  background, and `stop()` sends the last report within the shutdown budget.
+
+`usage_reporting()` is the context manager that `app_lifespan()` enters. When
+reporting is not active, it yields `None` and does nothing else. Otherwise it:
+
+1. Adds a stderr handler to the `infrahub_mcp.telemetry` logger, at the level of
+   `INFRAHUB_MCP_LOG_LEVEL`. The other `infrahub_mcp` loggers have no handler, so
+   Python drops their lines below `warning`. When a handler already receives the
+   lines of this logger, only the level is set.
+2. Logs at `info` that reporting is on, with the name of the opt-out and the
+   address of the documentation page, unless the opt-out is on.
+3. Installs `_SignalHandlers`, so that `SIGTERM` and `SIGINT` start the last
+   report before the signal takes its usual effect. They are installed only in
+   the main thread and when nothing else handles `SIGTERM`.
+4. Calls `start()`, yields the reporter, and calls `stop()` when the lifespan
+   exits.
 
 The HTTP requests, the read from Infrahub and the file access run in daemon
 threads, so that they never delay a tool call or the exit of the process beyond
