@@ -19,23 +19,24 @@ import httpx
 from fastmcp.exceptions import ToolError
 from infrahub_sdk import Config
 from infrahub_sdk.client import InfrahubClient
-from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError, ServerNotReachableError
+from infrahub_sdk.exceptions import ServerNotReachableError
 
 from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token
 from infrahub_mcp.constants import AUTH_MODE_TOKEN_PASSTHROUGH, PASSTHROUGH_AUTH_MODES
 from infrahub_mcp.context import get_app_context
+from infrahub_mcp.errors import explain_errors
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, MutableMapping
 
     from fastmcp import Context
-    from infrahub_sdk.branch import BranchData
 
     from infrahub_mcp.config import ServerConfig
 
 logger = logging.getLogger(__name__)
 
 _FALLBACK_DEFAULT_BRANCH = "main"
+READ_BRANCHES_HINT = "Check that your account can read the branches."
 
 MISSING_ADDRESS_MSG = (
     "INFRAHUB_ADDRESS is required. Set it to the URL of your Infrahub instance (e.g. http://localhost:8000)."
@@ -44,7 +45,6 @@ MISSING_TOKEN_MSG = "Authentication required: no Infrahub API token in request h
 MISSING_BASIC_MSG = (
     "Authentication required: no Basic credentials in request header. Send Authorization: Basic <base64(user:pass)>."
 )
-READ_BRANCHES_HINT = "Check that your account can read the branches."
 
 # A .env file supplies only these four Infrahub SDK connection variables. The
 # allowlist is explicit rather than an INFRAHUB_ prefix match because the SDK also
@@ -255,21 +255,6 @@ def get_client(ctx: Context) -> InfrahubClient:
     return app_ctx.client
 
 
-async def _list_branches(ctx: Context) -> dict[str, BranchData]:
-    """Return the branches, or raise what ``errors.explain_errors`` raises when Infrahub returns an error.
-
-    ``errors`` imports this module through the schema cache, so this module cannot import ``errors``.
-    """
-    try:
-        return await get_client(ctx).branch.all()
-    except BranchNotFoundError:
-        raise
-    except GraphQLError as exc:
-        await ctx.error(message=str(exc))
-        msg = f"{exc}\n\nRemediation: {READ_BRANCHES_HINT}"
-        raise ToolError(msg) from exc
-
-
 async def get_default_branch(ctx: Context) -> str:
     """Return the Infrahub default branch name, lazily resolved via the SDK and cached.
 
@@ -289,7 +274,8 @@ async def get_default_branch(ctx: Context) -> str:
                 msg = "The default branch is not known: another request could not connect to Infrahub."
                 raise ToolError(msg) from app_ctx.default_branch_unreachable
             try:
-                branches = await _list_branches(ctx)
+                async with explain_errors(ctx, READ_BRANCHES_HINT):
+                    branches = await get_client(ctx).branch.all()
             except ServerNotReachableError as exc:
                 if isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)):
                     app_ctx.default_branch_unreachable = ServerNotReachableError(address=exc.address)

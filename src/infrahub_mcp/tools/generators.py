@@ -8,13 +8,12 @@ from infrahub_sdk.utils import is_valid_uuid
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from infrahub_mcp.connection import get_client
+from infrahub_mcp.connection import get_client, get_default_branch
 from infrahub_mcp.errors import explain_errors, raise_tool_error
 from infrahub_mcp.infrahub_errors import ANSWER_LOST_ERRORS
 from infrahub_mcp.infrahub_tasks import edges
 from infrahub_mcp.session_branch import (
     explain_write_errors,
-    get_default_branch,
     get_session_branch,
     resolve_session_branch,
 )

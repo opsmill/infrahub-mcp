@@ -833,6 +833,25 @@ class TestOutage:
             with pytest.raises(MCPError, match="Not allowed"):
                 await subscription.poll()
 
+    async def test_error_of_the_list_of_branches_after_a_restart_of_the_server(
+        self, infrahub: FakeInfrahub, clock: Clock
+    ) -> None:
+        """The new server reads the name of the default branch. Only a failure of Infrahub is an outage."""
+        status = 503
+        infrahub.failure = lambda _: httpx.Response(
+            200, json={"errors": [{"message": "No branches", "extensions": {"http_status": status}}]}
+        )
+
+        async with _connect(clock) as subscribe:
+            subscription = subscribe(_CREATED, kind=DEVICE)
+            subscription.cursor = cursor = _cursor(ago(30))
+            during = await subscription.poll()
+            status = 422
+            with pytest.raises(MCPError, match=r"No branches[\s\S]*Check that your account can read the branches"):
+                await subscription.poll()
+
+        assert (during.events, during.cursor) == ([], cursor)
+
     async def test_version_of_infrahub_without_these_events(self, infrahub: FakeInfrahub, clock: Clock) -> None:
         """Infrahub uses the status 500 for a query that it does not know."""
         unknown = {"message": "Unknown argument 'order'", "extensions": {"http_status": 500}}

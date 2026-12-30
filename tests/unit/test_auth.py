@@ -188,9 +188,9 @@ class TestCreateAuthProvider:
 
 
 class TestOAuthSurfaceUsedByFastMCP:
-    """FastMCP's OAuth proxy defines these two symbols itself; earlier releases took them from authlib.
+    """FastMCP's OAuth proxy defines these two symbols itself. Earlier releases took them from authlib.
 
-    Checking them through FastMCP finds a change in them before the OIDC flow fails at runtime.
+    Checking them through FastMCP finds a change before the OIDC flow fails at runtime.
     Imports stay local so a moved module fails only these tests.
     """
 

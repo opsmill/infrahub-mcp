@@ -8,8 +8,8 @@ from fastmcp.exceptions import ResourceError
 from infrahub_sdk.exceptions import SchemaNotFoundError
 
 from infrahub_mcp.connection import get_client, get_config
-from infrahub_mcp.errors import format_error, kind_not_found
-from infrahub_mcp.schema import get_schema_catalog, get_schema_detail
+from infrahub_mcp.errors import format_error
+from infrahub_mcp.schema import get_schema_catalog, get_schema_detail, kind_not_found
 from infrahub_mcp.schema_cache import get_cached_graphql_sdl
 
 mcp: FastMCP = FastMCP(name="Infrahub Schema Resources")

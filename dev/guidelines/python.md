@@ -67,7 +67,7 @@ Constitution Principles IV (Type Safety) and VII (Simplicity).
   to change their text: `infrahub_errors.py` holds one text for all tools and
   resources. Add a new exception to that module, not to a tool. A tool catches
   one only to say that its request may have had an effect, or how to continue,
-  as `run_generator` and `get_branch_diff` do.
+  as `run_generator`, `node_upsert` and `get_branch_diff` do.
 - Internal details MUST NOT leak in error messages to clients.
 
 ## Docstrings

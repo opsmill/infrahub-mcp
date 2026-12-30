@@ -2,6 +2,7 @@
 
 import httpx
 import pytest
+from infrahub_sdk import Config, InfrahubClient
 from infrahub_sdk.exceptions import (
     AuthenticationError,
     BranchNotFoundError,
@@ -15,7 +16,7 @@ from infrahub_sdk.exceptions import (
     URLNotFoundError,
 )
 
-from infrahub_mcp.infrahub_errors import infrahub_error_message, is_auth_error, is_outage
+from infrahub_mcp.infrahub_errors import infrahub_error_message, is_auth_error, is_outage, may_have_run
 
 _ADDRESS = "http://infrahub.test"
 
@@ -29,6 +30,13 @@ def _authentication_error(status: int) -> AuthenticationError:
     """Return the error that the SDK raises after an answer with this HTTP status."""
     error = AuthenticationError("Expired Signature")
     error.__cause__ = _status_error(status)
+    return error
+
+
+def _unreachable(cause: Exception) -> ServerNotReachableError:
+    """Return the error that the SDK raises for ``cause``."""
+    error = ServerNotReachableError(address=_ADDRESS)
+    error.__cause__ = cause
     return error
 
 
@@ -242,3 +250,26 @@ def test_outage_without_a_graphql_answer(error: Exception, *, expected: bool) ->
 )
 def test_outage_reported_in_a_graphql_answer(error: GraphQLError, *, expected: bool) -> None:
     assert is_outage(error) is expected
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        pytest.param(_unreachable(httpx.ReadError("connection lost")), True, id="connection-lost"),
+        pytest.param(ServerNotResponsiveError(url=_ADDRESS), True, id="timeout"),
+        pytest.param(JsonDecodeError(url=_ADDRESS), True, id="answer-of-a-proxy"),
+        pytest.param(_unreachable(httpx.ConnectError("Connection refused")), False, id="connection-refused"),
+        pytest.param(_unreachable(httpx.ConnectTimeout("no answer")), False, id="connection-timeout"),
+        pytest.param(httpx.ProxyError("403 Forbidden"), False, id="refused-by-a-proxy"),
+        pytest.param(httpx.LocalProtocolError("Illegal header value"), False, id="not-valid"),
+        pytest.param(_authentication_error(401), False, id="refused"),
+    ],
+)
+def test_mutation_that_may_have_run(error: Exception, *, expected: bool) -> None:
+    client = InfrahubClient(config=Config(address=_ADDRESS))
+    assert may_have_run(client, error) is expected
+
+
+def test_mutation_that_the_sdk_sends_again_may_have_run_before_the_last_failure() -> None:
+    client = InfrahubClient(config=Config(address=_ADDRESS, retry_on_failure=True))
+    assert may_have_run(client, _unreachable(httpx.ConnectError("Connection refused")))

@@ -9,8 +9,17 @@ from __future__ import annotations
 
 import re
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 
-from httpx import HTTPStatusError, LocalProtocolError, TransportError
+from httpx import (
+    ConnectError,
+    ConnectTimeout,
+    HTTPStatusError,
+    LocalProtocolError,
+    ProxyError,
+    TransportError,
+    UnsupportedProtocol,
+)
 from infrahub_sdk.exceptions import (
     AuthenticationError,
     BranchNotFoundError,
@@ -22,6 +31,9 @@ from infrahub_sdk.exceptions import (
     URLNotFoundError,
 )
 
+if TYPE_CHECKING:
+    from infrahub_sdk.client import InfrahubClient
+
 _UNAVAILABLE = -32002
 _REFUSED = -32001
 # INFRAHUB_ADDRESS can contain the user and the password of a proxy.
@@ -30,12 +42,14 @@ _URL_CREDENTIALS = re.compile(r"(?<=://)[^/\s]*@")
 # No usable answer came back, so it is not known whether Infrahub received the request.
 # KeyError: the SDK reads ``data`` from any JSON body, including a proxy's error page.
 ANSWER_LOST_ERRORS = (JsonDecodeError, KeyError, ServerNotReachableError, ServerNotResponsiveError, TransportError)
+# No connection to Infrahub was established, or the request is not valid.
+_NOT_SENT_ERRORS = (ConnectError, ConnectTimeout, LocalProtocolError, ProxyError, UnsupportedProtocol)
 
 # For another key, ``KeyError`` can be a mistake in the code of a tool.
 _KEYS_READ_BY_THE_SDK = (("data",), ("access_token",))
 _NO_DATA_MSG = (
-    "The answer does not contain what Infrahub returns: a proxy answered in the place of Infrahub, "
-    "or INFRAHUB_ADDRESS is the address of another service. "
+    "The answer does not contain what Infrahub returns: a proxy answered in the place of Infrahub, or "
+    "INFRAHUB_ADDRESS is the address of another service. "
     "Check that INFRAHUB_ADDRESS is correct and that the instance is running."
 )
 _MESSAGES: tuple[tuple[type[Exception] | tuple[type[Exception], ...], str], ...] = (
@@ -111,6 +125,13 @@ def is_outage(exc: BaseException) -> bool:
     # Some proxies answer 404 while no Infrahub server is behind them.
     temporary = isinstance(exc, (*ANSWER_LOST_ERRORS, RateLimitError, URLNotFoundError))
     return temporary or _is_server_error(exc) or _is_graphql_failure(exc)
+
+
+def may_have_run(client: InfrahubClient, exc: BaseException) -> bool:
+    """Return whether Infrahub may have run the mutation of ``client`` that failed with ``exc``."""
+    not_sent = isinstance(exc, _NOT_SENT_ERRORS) or isinstance(exc.__cause__, _NOT_SENT_ERRORS)
+    # With this setting the SDK sends the request several times, and ``exc`` is only the last failure.
+    return isinstance(exc, ANSWER_LOST_ERRORS) and (not not_sent or client.config.retry_on_failure)
 
 
 def _status_message(exc: BaseException) -> tuple[int, str] | None:

@@ -11,8 +11,8 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.connection import get_client
-from infrahub_mcp.errors import explain_errors, raise_tool_error, refuse_unquoted_text, resolve_kind_schema
-from infrahub_mcp.schema import get_filter_list
+from infrahub_mcp.errors import explain_errors, raise_tool_error, refuse_unquoted_text
+from infrahub_mcp.schema import get_filter_list, resolve_kind_schema
 from infrahub_mcp.utils import convert_node_to_dict, get_node_label
 
 if TYPE_CHECKING:

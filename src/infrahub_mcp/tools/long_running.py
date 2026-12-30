@@ -14,7 +14,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.branch_diff import DiffNotReadError, read_page, update_diff
-from infrahub_mcp.connection import get_config
+from infrahub_mcp.connection import get_config, get_default_branch
 from infrahub_mcp.errors import explain_errors, raise_tool_error
 from infrahub_mcp.infrahub_tasks import FAILED_STATES, follow_task, read_outcomes
 from infrahub_mcp.mcp_tasks import RUNS_AS_TASK, Wait, infrahub_client
@@ -25,7 +25,7 @@ from infrahub_mcp.proposed_change_checks import (
     follow_checks,
     read_result,
 )
-from infrahub_mcp.session_branch import get_default_branch, get_session_branch
+from infrahub_mcp.session_branch import get_session_branch
 
 mcp: FastMCP = FastMCP(name="Infrahub Long-Running Operations")
 
@@ -33,6 +33,10 @@ _READS_ONLY = ToolAnnotations(read_only_hint=True, idempotent_hint=True)
 _MAX_DIFF_NODES = 200
 _MAX_NAMED_TASKS = 3
 _CALL_AGAIN = "Call wait_for_proposed_change_checks again with the same arguments."
+_PROPOSED_CHANGE_ID_HINT = (
+    "Pass the `id` that propose_changes returned, or get the IDs with query_graphql: "
+    "{ CoreProposedChange { edges { node { id display_label source_branch { value } } } } }"
+)
 
 
 @mcp.tool(tags={"tasks", "retrieve"}, annotations=_READS_ONLY, task=RUNS_AS_TASK)
@@ -192,7 +196,7 @@ async def wait_for_proposed_change_checks(
         await raise_tool_error(
             ctx,
             f"{proposed_change_id!r} is not the ID of a proposed change.",
-            "Pass the `id` that propose_changes returned, or find it with get_nodes(kind='CoreProposedChange').",
+            _PROPOSED_CHANGE_ID_HINT,
         )
     async with (
         infrahub_client(ctx) as client,
@@ -213,7 +217,7 @@ async def wait_for_proposed_change_checks(
             await raise_tool_error(
                 ctx,
                 f"Infrahub has no proposed change with the ID {proposed_change_id}.",
-                "Find the proposed change with get_nodes(kind='CoreProposedChange').",
+                _PROPOSED_CHANGE_ID_HINT,
             )
         details = await read_result(wait, client, progress)
 

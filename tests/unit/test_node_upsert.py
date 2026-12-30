@@ -14,6 +14,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 from graphql import FieldNode, OperationDefinitionNode, OperationType, parse, value_from_ast_untyped
 from infrahub_sdk import Config, InfrahubClient
+from infrahub_sdk.exceptions import JsonDecodeError, ServerNotReachableError, ServerNotResponsiveError
 
 from infrahub_mcp.config import ServerConfig
 from infrahub_mcp.session_branch import get_session_branch
@@ -115,11 +116,22 @@ def _accept(_mutation: str, _data: dict[str, Any]) -> bool:
 
 
 class FakeInfrahub:
-    """Answers the SDK client, and records the name and the input of each mutation."""
+    """Answers the SDK client, and records the name and the input of each mutation.
 
-    def __init__(self, refuses: Callable[[str, dict[str, Any]], bool] = _accept) -> None:
+    ``failure`` is raised in place of the answer to the requests that ``fails`` selects.
+    """
+
+    def __init__(
+        self,
+        refuses: Callable[[str, dict[str, Any]], bool] = _accept,
+        *,
+        fails: Callable[[str, dict[str, Any]], bool] = _accept,
+        failure: Exception | None = None,
+    ) -> None:
         self.mutations: list[tuple[str, dict[str, Any]]] = []
         self._refuses = refuses
+        self._fails = fails
+        self._failure = failure
 
     async def __call__(
         self,
@@ -141,9 +153,12 @@ class FakeInfrahub:
             for argument in field.arguments
         }
         name = field.name.value
+        if operation.operation == OperationType.MUTATION:
+            self.mutations.append((name, arguments["data"]))
+        if self._failure is not None and self._fails(name, arguments.get("data", {})):
+            raise self._failure
         if operation.operation == OperationType.QUERY:
             return httpx.Response(200, json={"data": {name: self._find(name, arguments)}}, request=request)
-        self.mutations.append((name, arguments["data"]))
         if self._refuses(name, arguments["data"]):
             return httpx.Response(200, json={"errors": [{"message": "blue already has a device"}]}, request=request)
         stored = {"id": _NODE_ID, "name": {"value": "leaf-1"}, "role": {"value": "leaf"}}
@@ -322,6 +337,121 @@ async def test_error_of_the_first_mutation_does_not_name_saved_fields() -> None:
         await node_upsert(ctx=_ctx(infrahub), kind="DcimDevice", data={"name": "leaf-1", "tags": [_BLUE_ID]})
 
     assert "Already saved" not in str(raised.value)
+
+
+def _unreachable(cause: Exception) -> ServerNotReachableError:
+    """Return the error that the SDK raises for ``cause``."""
+    error = ServerNotReachableError(address="http://infrahub.invalid")
+    error.__cause__ = cause
+    return error
+
+
+_CONNECTION_LOST = _unreachable(httpx.RemoteProtocolError("Server disconnected without sending a response."))
+_NOT_CONNECTED = _unreachable(httpx.ConnectError("Connection refused"))
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(_CONNECTION_LOST, id="connection-lost"),
+        pytest.param(ServerNotResponsiveError(url="http://infrahub.invalid", timeout=60), id="timeout"),
+        pytest.param(JsonDecodeError(content="<html>502 Bad Gateway</html>"), id="answer-of-a-proxy"),
+        pytest.param(KeyError("data"), id="json-answer-of-a-proxy"),
+    ],
+)
+async def test_lost_answer_to_a_create_leads_to_the_node_that_may_exist(failure: Exception) -> None:
+    """A second call would create a second node."""
+    infrahub = FakeInfrahub(fails=lambda name, _data: name == "DcimDeviceCreate", failure=failure)
+    ctx = _ctx(infrahub)
+
+    with pytest.raises(ToolError) as raised:
+        await node_upsert(ctx=ctx, kind="DcimDevice", data={"name": "leaf-1", "tags": [_BLUE_ID]})
+
+    branch = get_session_branch(ctx)
+    assert str(raised.value) == (
+        f"Infrahub did not confirm that it created the DcimDevice node ({type(failure).__name__}), "
+        f"so the node may exist on branch '{branch}'.\n\n"
+        "Remediation: Do not call node_upsert again yet, because it can create a second node. "
+        f"Look for the node with get_nodes(kind='DcimDevice', branch='{branch}') and a filter on one of its values. "
+        "If you find it, the creation is complete. "
+        "If not, look again after one minute, and create the node only if there is still none."
+    )
+    assert len(infrahub.mutations) == 1
+
+
+@pytest.mark.parametrize(
+    ("unanswered", "known"),
+    [
+        pytest.param("role", "May or may not be saved: role, site.", id="first-mutation"),
+        pytest.param(
+            "tags", "Already saved on the node: role, site. May or may not be saved: tags.", id="second-mutation"
+        ),
+        pytest.param(
+            "member_of_groups",
+            "Already saved on the node: role, site, tags. May or may not be saved: member_of_groups.",
+            id="last-mutation",
+        ),
+    ],
+)
+async def test_lost_answer_to_an_update_tells_what_is_saved(unanswered: str, known: str) -> None:
+    infrahub = FakeInfrahub(
+        fails=lambda _name, data: unanswered in data or data.get("name") == unanswered, failure=_CONNECTION_LOST
+    )
+    ctx = _ctx(infrahub)
+
+    with pytest.raises(ToolError) as raised:
+        await node_upsert(
+            ctx=ctx,
+            kind="DcimDevice",
+            hfid=["leaf-1"],
+            data={"tags": [_BLUE_ID], "role": "spine", "member_of_groups": [_GROUP_ID], "site": _SITE_ID},
+        )
+
+    assert str(raised.value) == (
+        f"Infrahub did not confirm the whole update of the DcimDevice node {_NODE_ID} (ServerNotReachableError). "
+        f"{known} No other field is saved.\n\n"
+        f"Remediation: When Infrahub answers again, read the node on branch '{get_session_branch(ctx)}' with "
+        f"query_graphql to learn which fields are saved, then call node_upsert with `id` '{_NODE_ID}' and only the "
+        "fields that are not saved."
+    )
+
+
+async def test_mutation_that_was_not_sent_is_not_among_the_fields_that_may_be_saved() -> None:
+    infrahub = FakeInfrahub(fails=lambda _name, data: data.get("name") == "tags", failure=_NOT_CONNECTED)
+
+    with pytest.raises(ToolError) as raised:
+        await node_upsert(
+            ctx=_ctx(infrahub), kind="DcimDevice", id=_NODE_ID, data={"role": "spine", "tags": [_BLUE_ID]}
+        )
+
+    assert str(raised.value) == (
+        f"Infrahub did not confirm the whole update of the DcimDevice node {_NODE_ID} (ServerNotReachableError). "
+        "Already saved on the node: role. No other field is saved.\n\n"
+        f"Remediation: When Infrahub answers again, call node_upsert with `id` '{_NODE_ID}' and only the fields that "
+        "are not saved."
+    )
+
+
+@pytest.mark.parametrize("node_id", [None, _NODE_ID], ids=["create", "update"])
+@pytest.mark.parametrize(
+    ("failing", "failure"),
+    [
+        pytest.param({"DcimDeviceCreate", "DcimDeviceUpdate"}, _NOT_CONNECTED, id="mutation-not-sent"),
+        pytest.param({"BuiltinTag"}, _CONNECTION_LOST, id="lookup-of-a-peer"),
+    ],
+)
+async def test_failure_before_a_mutation_is_sent_does_not_tell_that_something_may_be_saved(
+    node_id: str | None, failing: set[str], failure: Exception
+) -> None:
+    """The error stays the same, so that it gets the message that it has in every tool."""
+    infrahub = FakeInfrahub(fails=lambda name, _data: name in failing, failure=failure)
+
+    with pytest.raises(ServerNotReachableError) as raised:
+        await node_upsert(
+            ctx=_ctx(infrahub), kind="DcimDevice", id=node_id, data={"name": "leaf-1", "tags": [_BLUE_ID]}
+        )
+
+    assert raised.value is failure
 
 
 @pytest.mark.parametrize("node_id", [None, _NODE_ID], ids=["create", "update"])

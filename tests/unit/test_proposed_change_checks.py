@@ -22,6 +22,7 @@ from infrahub_sdk.exceptions import ServerNotReachableError
 
 from infrahub_mcp.config import ServerConfig
 from infrahub_mcp.mcp_tasks import REQUEST_WAIT_SECONDS
+from infrahub_mcp.tools.gql import query_graphql
 from infrahub_mcp.tools.long_running import wait_for_proposed_change_checks
 from tests.unit.conftest import execute_document, make_app_context, make_request_context
 
@@ -323,14 +324,14 @@ class FakeInfrahub:
             raise ServerNotReachableError(address="http://infrahub")
         snapshot = [shown for at, shown in self._timeline if at <= self.clock.now][-1]
 
-        def proposed_changes(_info: GraphQLResolveInfo, ids: list[str]) -> dict[str, Any]:
+        def proposed_changes(_info: GraphQLResolveInfo, ids: list[str] | None = None) -> dict[str, Any]:
             node = {
                 "id": _PC,
                 "display_label": "Add widgets",
                 "state": {"value": snapshot.state},
                 "source_branch": {"value": _BRANCH},
             }
-            return _edges([node] if _PC in ids else [])
+            return _edges([node] if ids is None or _PC in ids else [])
 
         def validators(
             _info: GraphQLResolveInfo,
@@ -1979,3 +1980,19 @@ async def test_an_id_that_is_not_a_uuid_is_rejected_without_a_query(infrahub: Fa
         await wait_for_proposed_change_checks(ctx=_ctx(infrahub), proposed_change_id="Add widgets")
 
     assert infrahub.query_count == 0
+
+
+@pytest.mark.parametrize("wrong_id", ["Add widgets", _OTHER_PC], ids=["not a UUID", "unknown"])
+async def test_the_error_for_a_wrong_id_contains_a_query_that_returns_the_ids(
+    infrahub: FakeInfrahub, wrong_id: str
+) -> None:
+    infrahub.shows(Snapshot())
+    ctx = _ctx(infrahub)
+
+    with pytest.raises(ToolError, match="query_graphql: ") as raised:
+        await wait_for_proposed_change_checks(ctx=ctx, proposed_change_id=wrong_id)
+
+    _, _, query = str(raised.value).partition("query_graphql: ")
+    data = await query_graphql(ctx=ctx, query=query)
+    (edge,) = data["CoreProposedChange"]["edges"]
+    assert edge["node"] == {"id": _PC, "display_label": "Add widgets", "source_branch": {"value": _BRANCH}}

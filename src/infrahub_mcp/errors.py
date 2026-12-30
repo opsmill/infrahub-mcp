@@ -4,7 +4,6 @@ This module turns failures into the error texts clients receive:
 
 - ``format_error`` and ``raise_tool_error`` build tool errors with an optional remediation hint.
 - ``explain_errors`` turns an error that Infrahub returns into a tool error.
-- ``kind_not_found`` and ``resolve_kind_schema`` handle an unknown schema kind the same way everywhere.
 - ``check_graphql_document`` holds the GraphQL document policy of ``query_graphql`` and ``mutate_graphql``.
 - ``refused_value`` holds the policy of the values that ``node_upsert`` saves, and ``refuse_unquoted_text``
   the policy of the identifiers, filters and search texts.
@@ -20,19 +19,12 @@ from fastmcp.exceptions import ToolError
 from graphql import DefinitionNode, FieldNode, Lexer, ObjectValueNode, OperationType, Source, TokenKind, ValueNode
 from graphql import parse as gql_parse
 from graphql.error import GraphQLSyntaxError
-from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError, NodeNotFoundError, SchemaNotFoundError
-
-from infrahub_mcp.schema import get_valid_kinds_summary
-from infrahub_mcp.schema_cache import get_cached_kind
+from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError, NodeNotFoundError
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Iterator
 
     from fastmcp import Context
-    from infrahub_sdk.client import InfrahubClient
-    from infrahub_sdk.schema import MainSchemaTypesAPI
-
-DEFAULT_KIND_NEXT_STEP = "Call get_schema() for details on any kind."
 
 # Infrahub built-in mutations that operate independently of the target branch and
 # would escape session-branch isolation: branch management can merge into / delete the
@@ -116,29 +108,6 @@ async def explain_errors(
         await raise_tool_error(ctx, exc, node_not_found or next_step)
     except GraphQLError as exc:
         await raise_tool_error(ctx, exc, next_step)
-
-
-async def kind_not_found(
-    ctx: Context,
-    client: InfrahubClient,
-    kind: str,
-    branch: str | None,
-    *,
-    next_step: str = DEFAULT_KIND_NEXT_STEP,
-) -> tuple[str, str]:
-    """Return the ``(error, remediation)`` pair for an unknown kind, listing the valid kinds."""
-    valid = await get_valid_kinds_summary(ctx, branch=branch, client=client)
-    return f"Schema not found for kind: {kind}.", f"{valid}\n{next_step}"
-
-
-async def resolve_kind_schema(
-    ctx: Context, client: InfrahubClient, kind: str, branch: str | None
-) -> MainSchemaTypesAPI:
-    """Return the schema of ``kind``, or raise the kind-not-found tool error."""
-    try:
-        return await get_cached_kind(ctx, kind=kind, branch=branch, client=client)
-    except SchemaNotFoundError:
-        await raise_tool_error(ctx, *await kind_not_found(ctx, client, kind, branch))
 
 
 def _collect_fields(node: Any) -> Iterator[FieldNode]:

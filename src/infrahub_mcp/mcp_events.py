@@ -33,9 +33,10 @@ from mcp_types import INTERNAL_ERROR, INVALID_PARAMS
 from pydantic import AfterValidator, BaseModel, Field
 
 from infrahub_mcp.connection import get_client, get_default_branch
-from infrahub_mcp.errors import format_error, kind_not_found
+from infrahub_mcp.errors import format_error
 from infrahub_mcp.infrahub_errors import find_infrahub_error, is_auth_error, is_outage
 from infrahub_mcp.infrahub_events import Cursor, UnreadableEventError, read_events, start_cursor
+from infrahub_mcp.schema import kind_not_found
 from infrahub_mcp.schema_cache import get_cached_branch_schema, get_cached_kind
 
 if TYPE_CHECKING:
@@ -409,8 +410,10 @@ def _to_mcp_error(exc: Exception) -> MCPError | None:
 def _is_temporary(exc: Exception) -> bool:
     """Return whether a later poll can work. The queries of a subscription worked on its first poll."""
     if isinstance(exc, ToolError):
-        # Without a cause, the schema cache waits before it tries again after a failure.
-        return exc.__cause__ is None or is_outage(exc.__cause__)
+        # ``explain_errors`` does not set the error that Infrahub returned as the cause of its own error.
+        cause = exc.__context__ if isinstance(exc.__context__, GraphQLError) else exc.__cause__
+        # Without either, the schema cache waits before it tries again after a failure.
+        return cause is None or is_outage(cause)
     if isinstance(exc, GraphQLError) and not any("http_status" in (e.get("extensions") or {}) for e in exc.errors):
         # Infrahub before 1.10.0 does not tell whether the error is a failure on its side.
         return True

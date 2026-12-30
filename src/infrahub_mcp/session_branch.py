@@ -262,7 +262,7 @@ def assert_writable_branch(branch: str, *, default_branch: str) -> None:
     Session branches (``mcp/session-...``) and feature branches bypass this
     guard — only the instance's default branch (typically ``main``) is
     blocked. The default branch is resolved from the Infrahub server via
-    ``client.branch.all()`` and cached by ``SessionBranches``.
+    ``client.branch.all()`` and cached on ``AppContext``.
     """
     if branch == default_branch:
         msg = (
