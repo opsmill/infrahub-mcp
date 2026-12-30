@@ -1,4 +1,4 @@
-# 12. Anonymous Usage Reporting
+# 15. Anonymous Usage Reporting
 
 **Status:** Accepted
 **Date:** 2026-12-30

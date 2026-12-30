@@ -20,7 +20,7 @@ Connects AI assistants to Infrahub over the open MCP standard, so agents can rea
   - `server.py` — FastMCP server construction and ASGI app
   - `config.py` — `ServerConfig` via pydantic-settings
   - `auth.py` — OIDC provider factory and identity helpers
-  - `telemetry.py` — anonymous usage reports: fields, counters, identifier file, sending and schedule ([ADR 0012](dev/adr/0012-anonymous-usage-reporting.md))
+  - `telemetry.py` — anonymous usage reports: fields, counters, identifier file, sending and schedule ([ADR 0015](dev/adr/0015-anonymous-usage-reporting.md))
   - `schema.py`, `traversal.py` — shared schema-fetching and graph-traversal logic used by the tools and resources
   - `utils.py`, `constants.py` — client and session-branch helpers, shared constants
   - `_cli.py` — `infrahub-mcp` command-line entry point (`--transport`, `--host`, `--port`)

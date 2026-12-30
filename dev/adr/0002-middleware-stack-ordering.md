@@ -5,7 +5,7 @@
 **Author:** @bkohler
 **Updated:** 2026-11-09 — layer order, class names and activation brought in line with `configure_middleware()` in `src/infrahub_mcp/middleware.py`
 **Updated:** 2026-12-28 — `RateLimitingMiddleware` moved outside `SafeRetryMiddleware`
-**Updated:** 2026-12-30 — `UsageTelemetryMiddleware` added after `MetricsMiddleware` ([ADR 0012](0012-anonymous-usage-reporting.md))
+**Updated:** 2026-12-30 — `UsageTelemetryMiddleware` added after `MetricsMiddleware` ([ADR 0015](0015-anonymous-usage-reporting.md))
 
 ## Context
 

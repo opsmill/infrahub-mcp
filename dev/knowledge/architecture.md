@@ -203,7 +203,7 @@ reporting is not active, it yields `None` and does nothing else. Otherwise it:
 The HTTP requests, the read from Infrahub and the file access run in daemon
 threads, so that they never delay a tool call or the exit of the process beyond
 the shutdown budget of 1.5 seconds. The reasons are in
-[ADR 0012](../adr/0012-anonymous-usage-reporting.md), and the operator
+[ADR 0015](../adr/0015-anonymous-usage-reporting.md), and the operator
 documentation is `docs/docs/references/telemetry.mdx`.
 
 ## Tool Organization
