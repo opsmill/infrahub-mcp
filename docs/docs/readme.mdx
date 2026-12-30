@@ -36,7 +36,8 @@ All writes are branch-isolated and require human approval before merging — age
   - `answer_infra_question` gives an agent the steps to answer a question from Infrahub data.
   - `make_infra_change` gives an agent the steps to make a change and open a Proposed Change.
   - `explore_schema` gives an agent the steps to read the schema of the instance or of one kind.
-- **Middleware** — 17-layer production middleware stack with rate limiting, retry with exponential backoff, response caching, scope-based auth, OpenTelemetry tracing, Prometheus metrics, and read-only mode — all opt-in via environment variables.
+- **Middleware** — 18-layer production middleware stack with rate limiting, retry with exponential backoff, response caching, scope-based auth, OpenTelemetry tracing, Prometheus metrics, and read-only mode, which you turn on with environment variables.
+- **Anonymous usage reporting** — the server sends OpsMill reports about its version, how it runs and how many times each tool is called. Reporting is on by default: set `INFRAHUB_MCP_TELEMETRY_OPTOUT=true` to turn it off. [Anonymous usage reporting](./references/telemetry.mdx) lists every reported field.
 - **Infrastructure** — Dockerfile for container deployment, Docker Compose sidecar configuration, Streamable HTTP transport support, `/health` and `/metrics` endpoints.
 
 See the [Methods reference](./references/methods.mdx) for the parameters and behavior of every tool.
@@ -53,7 +54,7 @@ See the [Methods reference](./references/methods.mdx) for the parameters and beh
 - **Deployment** — [Docker Compose](./guides/docker-compose.mdx) sidecar next to Infrahub, or [Kubernetes with Helm](./guides/kubernetes.mdx).
 - **Use cases** — [Troubleshooting queries](./use-cases/troubleshooting-queries.mdx), [natural language to GraphQL](./use-cases/natural-language-graphql.mdx), [cross-system correlation](./use-cases/cross-system-correlation.mdx), [compliance analysis](./use-cases/compliance-analysis.mdx), [brownfield onboarding](./use-cases/brownfield-onboarding.mdx), and [safe changes via branch isolation](./use-cases/safe-changes-branch-isolation.mdx).
 - **Integrations** — [Claude Desktop](./integrations/claude-desktop.mdx), [Claude Code](./integrations/claude-code.mdx), [Cursor](./integrations/cursor.mdx), [VS Code](./integrations/vscode.mdx), [OpenAI Agents SDK](./integrations/openai-agents-sdk.mdx), [Claude Agent SDK](./integrations/claude-agent-sdk.mdx).
-- **Reference** — [Authentication architecture](./references/authentication.mdx), [configuration](./references/configuration.mdx), [methods](./references/methods.mdx).
+- **Reference** — [Authentication architecture](./references/authentication.mdx), [configuration](./references/configuration.mdx), [methods](./references/methods.mdx), [anonymous usage reporting](./references/telemetry.mdx).
 
 ## About Infrahub
 

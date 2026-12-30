@@ -27,6 +27,10 @@ x-infrahub-mcp-config: &infrahub_mcp_config
   INFRAHUB_MCP_SCHEMA_CACHE_MAX_CONSECUTIVE_FAILURES: ${INFRAHUB_MCP_SCHEMA_CACHE_MAX_CONSECUTIVE_FAILURES:-10}
   INFRAHUB_MCP_SCHEMA_CACHE_MAX_STALENESS_SECONDS: ${INFRAHUB_MCP_SCHEMA_CACHE_MAX_STALENESS_SECONDS:-900}
   INFRAHUB_MCP_SCHEMA_CACHE_MAX_BRANCHES: ${INFRAHUB_MCP_SCHEMA_CACHE_MAX_BRANCHES:-64}
+  # Usage reporting is off by default here, unlike in the published docker-compose.yml: a
+  # development stack is not an installation, and its reports would be counted as one.
+  INFRAHUB_MCP_TELEMETRY_OPTOUT: ${INFRAHUB_MCP_TELEMETRY_OPTOUT:-true}
+  INFRAHUB_MCP_TELEMETRY_ENDPOINT: ${INFRAHUB_MCP_TELEMETRY_ENDPOINT:-https://telemetry.opsmill.cloud/infrahub-mcp}
 
 x-oidc-config: &oidc_config
   INFRAHUB_MCP_AUTH_MODE: oidc

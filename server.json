@@ -60,7 +60,7 @@
         },
         {
           "name": "INFRAHUB_MCP_LOG_LEVEL",
-          "description": "Logging verbosity: debug, info, warning, error (default: info).",
+          "description": "debug logs tool errors with tracebacks and the full content of each usage report; info logs the startup line about usage reporting; warning and error do not (default: info).",
           "isRequired": false,
           "format": "string",
           "isSecret": false
@@ -215,6 +215,20 @@
         {
           "name": "INFRAHUB_MCP_SCHEMA_CACHE_MAX_BRANCHES",
           "description": "Schema cache max branches (default: 64)",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "INFRAHUB_MCP_TELEMETRY_OPTOUT",
+          "description": "Turn off the anonymous usage reports that the server sends to OpsMill (default: false). Reported fields: https://docs.infrahub.app/mcp/references/telemetry",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "INFRAHUB_MCP_TELEMETRY_ENDPOINT",
+          "description": "http:// or https:// URL that receives the anonymous usage reports (default: https://telemetry.opsmill.cloud/infrahub-mcp).",
           "isRequired": false,
           "format": "string",
           "isSecret": false

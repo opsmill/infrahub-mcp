@@ -36,6 +36,8 @@ x-infrahub-mcp-config: &infrahub_mcp_config
   INFRAHUB_MCP_SCHEMA_CACHE_MAX_STALENESS_SECONDS: ${INFRAHUB_MCP_SCHEMA_CACHE_MAX_STALENESS_SECONDS:-900}
   INFRAHUB_MCP_SCHEMA_CACHE_TTL: ${INFRAHUB_MCP_SCHEMA_CACHE_TTL:-30}
   INFRAHUB_MCP_SCHEMA_EXPAND_PEERS: ${INFRAHUB_MCP_SCHEMA_EXPAND_PEERS:-true}
+  INFRAHUB_MCP_TELEMETRY_ENDPOINT: ${INFRAHUB_MCP_TELEMETRY_ENDPOINT:-https://telemetry.opsmill.cloud/infrahub-mcp}
+  INFRAHUB_MCP_TELEMETRY_OPTOUT: ${INFRAHUB_MCP_TELEMETRY_OPTOUT:-false}
 
 services:
   infrahub-mcp:
@@ -45,9 +47,15 @@ services:
       - "${MCP_PORT:-8001}:8001"
     environment:
       <<: [*infrahub_mcp_config]
+    # Keeps the random identifier of the anonymous usage reports when the container is recreated.
+    volumes:
+      - infrahub-mcp-data:/home/app/.local/share/infrahub-mcp
     healthcheck:
       test: curl -s -f -o /dev/null http://localhost:8001/health || exit 1
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 5s
+
+volumes:
+  infrahub-mcp-data: {}

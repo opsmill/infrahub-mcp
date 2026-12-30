@@ -1,0 +1,131 @@
+# 12. Anonymous Usage Reporting
+
+**Status:** Accepted
+**Date:** 2026-12-30
+**Author:** OpsMill
+
+## Context
+
+OpsMill does not know which tools of the MCP server are called, how often, and in which
+mode operators run the server
+([issue 137](https://github.com/opsmill/infrahub-mcp/issues/137)). The Prometheus metrics
+and the OpenTelemetry spans stay with the operator, so they do not answer these questions.
+
+Usage reports must meet these constraints:
+
+- They are anonymous, and the list of reported fields is public. It was announced in
+  [the scope comment on issue 137](https://github.com/opsmill/infrahub-mcp/issues/137#issuecomment-7309266041).
+- The operator can turn them off with one setting, and can read a report before allowing it.
+- They never delay the start of the server or a tool call, and never make a tool call fail.
+- On stdio, a process often runs for less than 24 hours. The report sent at shutdown is then
+  the only one with usage counts, and MCP SDK clients kill a stdio server 2 seconds after
+  they close its standard input.
+
+## Decision
+
+`telemetry.py` builds and sends the reports. `UsageTelemetryMiddleware` in `middleware.py`
+counts the tool calls and the sessions.
+
+- **Reporting is on by default.** `INFRAHUB_MCP_TELEMETRY_OPTOUT=true` turns it off, as
+  `INFRAHUB_TELEMETRY_OPTOUT` does for Infrahub. The MCP server reads only its own setting,
+  because it can run on another machine and have another operator than Infrahub. With the
+  opt-out on, the server does nothing, except at log level `debug`: it then builds the
+  same reports and logs them, but sends nothing and creates no identifier file.
+- **The `UsageReport` model is the complete list of fields.** It rejects any other field. A new
+  field needs a public announcement first. No field may be a float, because the endpoint
+  computes the checksum from the parsed JSON.
+- **The envelope is the one of Infrahub** (`kind`, `payload_format`, `data`, `checksum`), so the
+  same endpoint service receives both products.
+- **The middleware is registered directly after `MetricsMiddleware`**, outside
+  `OTelTracingMiddleware` and the error handling. It therefore records a refused call
+  (credentials, rate limit, read-only mode) as a failed call, and a retried call as one call.
+  A call is recorded when it completes, so `calls` and `failed_calls` of one call are always in
+  the same report. Only the names of tools that are registered on the server are recorded,
+  because a client can send any text as a tool name.
+- **Sessions are counted only when the count is right.** On stdio, one process is one session.
+  On streamable HTTP, the count is the number of `initialize` requests that opened a session.
+  When a tool call in the period had no session identifier issued by the transport (stateless
+  HTTP, or protocol version 2026-07-28, see
+  [ADR 0009](0009-session-branch-key-without-mcp-sessions.md)), the report contains `null`.
+- **The installation has its own random identifier**, stored in the data directory of the
+  user. Several stdio processes can start at the same moment, so the file is published
+  atomically and all of them use the same identifier. When the file cannot be stored, the
+  identifier is valid for the process only and `mcp_deployment_id_stored` is `false`.
+- **All blocking work runs in daemon threads with synchronous clients**: the HTTP request to
+  the endpoint, the read of the Infrahub deployment ID with the synchronous SDK client, and
+  the access to the identifier file. The interpreter does not wait for a daemon thread at
+  exit. Each report is sent once, and a failed send is dropped.
+- **The report at shutdown has a budget of 1.5 seconds**, protected from cancellation, so that
+  it is sent before an MCP client kills the process. It is also sent when the server is stopped
+  with `SIGTERM` or `SIGINT`.
+- **In the passthrough modes, the deployment ID of Infrahub is read with the client of a
+  request**, after a successful tool call. The startup report contains `null`. The
+  credentials are not kept after the read.
+- **Containers keep the identifier in a named volume.** The published `docker-compose.yml`
+  defines it, and `development/Dockerfile` creates the directory with the `app` user as owner,
+  because Docker gives a new named volume the owner of the directory it is mounted on.
+- **`development/docker-compose.yml` and the generation of `CAPABILITIES.md` set the opt-out**,
+  because they do not run an installation.
+
+## Consequences
+
+### Positive
+
+- OpsMill can count installations and tool calls, and match them with the reports of the
+  connected Infrahub instance through its deployment ID.
+- An operator can compare the log at debug level with the public list of fields.
+- A server without Internet access works as before: the failed send is visible only at debug
+  level.
+
+### Negative
+
+- A dropped report loses its counts, because the counters restart when a report is built.
+- When Infrahub is accessed with a user name and password, each read of the deployment ID logs
+  in once more, because it uses a new synchronous client.
+- Stopping the server can take up to 1.5 seconds longer.
+- With version 0.2.0 of the `infrahub-mcp` Helm chart, the identifier cannot be stored: the
+  root file system is read-only and the chart has no value that adds a volume. Each start of
+  the container then has a new identifier.
+
+### Neutral
+
+- An operator who opted out of the reports of Infrahub must also set the opt-out of the MCP
+  server.
+
+## Alternatives Considered
+
+### Extend `MetricsMiddleware`
+
+Count the tool calls in the counters that already back `/metrics`. Rejected: these counters
+are grouped by MCP method and not by tool, they are never reset, and they are always on. A
+report needs counts per tool since the previous report, and an operator who opts out must not
+have code that collects them. A change of the operator's metrics would also change the
+reports.
+
+### Send with the asynchronous HTTP client
+
+Use `httpx.AsyncClient` and the asynchronous SDK client in the event loop. Rejected: the event
+loop resolves host names in worker threads that the interpreter waits for at exit. In a
+measurement, a host name lookup that did not answer kept the process alive for 12 seconds,
+longer than an MCP client waits.
+
+### Forward the usage through the report of Infrahub
+
+Store the counts in Infrahub, which adds them to its own usage report. Rejected: this needs a
+change in Infrahub and works only with Infrahub versions that contain it. The usage of an MCP
+server would also depend on the opt-out of Infrahub, and the MCP server would write to
+Infrahub, which the credentials of a read-only account do not allow.
+
+### Count sessions in other ways
+
+When the transport issues no session identifier, count the distinct callers, or start a new
+session after a period without calls. Rejected: one caller can have several conversations at
+the same time, and all clients of a server in the `none` mode are the same caller. Both
+numbers would be estimates that a reader of the reports cannot tell apart from a count.
+`null` says that the number is not known.
+
+## References
+
+- [Reported fields and operator instructions](../../docs/docs/references/telemetry.mdx)
+- [ADR 0002](0002-middleware-stack-ordering.md) for the order of the middleware
+- [ADR 0009](0009-session-branch-key-without-mcp-sessions.md) for requests without an MCP session

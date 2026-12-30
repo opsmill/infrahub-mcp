@@ -1,0 +1,316 @@
+---
+title: Anonymous usage reporting
+---
+
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+The Infrahub MCP server sends OpsMill anonymous reports about its version, how it runs, and how many times each tool is called. Reporting is on by default. OpsMill uses the reports to find out which tools are used and in which mode the server runs.
+
+## Turn reporting off
+
+Set the environment variable `INFRAHUB_MCP_TELEMETRY_OPTOUT` to `true` where the MCP server runs, then restart the server. The server then sends no request to OpsMill.
+
+<Tabs>
+<TabItem value="mcp-client" label="MCP client configuration" default>
+
+When your MCP client starts the server, add the variable to the `env` block of the server:
+
+```json
+{
+  "mcpServers": {
+    "infrahub_mcp": {
+      "command": "uvx",
+      "args": ["infrahub-mcp"],
+      "env": {
+        "INFRAHUB_ADDRESS": "http://localhost:8000",
+        "INFRAHUB_API_TOKEN": "your-api-token",
+        "INFRAHUB_MCP_TELEMETRY_OPTOUT": "true"
+      }
+    }
+  }
+}
+```
+
+In VS Code, the top-level key is `servers` instead of `mcpServers`. The [installation guide](../guides/installation.mdx#add-to-your-mcp-client) shows the complete configuration for each client.
+
+When your MCP client connects to a server over HTTP, set the variable on that server instead.
+
+</TabItem>
+<TabItem value="docker-compose" label="Docker Compose">
+
+With the `docker-compose.yml` file of the `infrahub-mcp` repository, add the variable to the `.env` file next to it:
+
+```bash
+INFRAHUB_MCP_TELEMETRY_OPTOUT=true
+```
+
+In your own Compose file, add it to the `infrahub-mcp` service:
+
+```yaml
+services:
+  infrahub-mcp:
+    environment:
+      INFRAHUB_MCP_TELEMETRY_OPTOUT: "true"
+```
+
+Then run `docker compose up -d` to apply the change. With `docker run`, add `-e INFRAHUB_MCP_TELEMETRY_OPTOUT=true`.
+
+</TabItem>
+<TabItem value="kubernetes" label="Kubernetes">
+
+Add the variable to `extraEnv` in the values of the `infrahub-mcp` Helm chart, then run `helm upgrade` as described in [Deploy on Kubernetes with Helm](../guides/kubernetes.mdx#install-the-chart):
+
+```yaml
+extraEnv:
+  INFRAHUB_MCP_TELEMETRY_OPTOUT: "true"
+```
+
+When you install the MCP server through the `infrahub` chart, put the value under `infrahub-mcp:`:
+
+```yaml
+infrahub-mcp:
+  extraEnv:
+    INFRAHUB_MCP_TELEMETRY_OPTOUT: "true"
+```
+
+</TabItem>
+</Tabs>
+
+The server does not read this variable from the file that `INFRAHUB_MCP_ENV_FILE` names. That file provides only the [connection variables](./configuration.mdx#connection).
+
+While reporting is on, the server writes this line to its log at startup:
+
+```text
+Anonymous usage reporting is on. Set INFRAHUB_MCP_TELEMETRY_OPTOUT=true to turn it off. Reported fields: https://docs.infrahub.app/mcp/references/telemetry
+```
+
+The line is written when `INFRAHUB_MCP_LOG_LEVEL` is `info`, the default, or `debug`. With `warning` or `error`, the server sends reports without writing the line.
+
+This setting does not turn off the reports of Infrahub itself. See [Turn off the reports of Infrahub](#turn-off-the-reports-of-infrahub).
+
+## Reported fields
+
+The `data` part of a report contains these fields and no others:
+
+| Field | Meaning | Example value |
+| --- | --- | --- |
+| `mcp_deployment_id` | Random identifier of this installation of the MCP server, from the [identifier file](#identifier-file) | `"3f8a1c52-6d0b-4e97-9b41-7c2e5da08f63"` |
+| `mcp_deployment_id_stored` | `true` when the identifier is in the identifier file. `false` when it is valid only until the server stops | `true` |
+| `mcp_version` | Version of the MCP server | `"1.4.0"` |
+| `infrahub_deployment_id` | Deployment ID of the Infrahub instance that the MCP server is connected to. `null` when the MCP server has not read it yet | `"b7d94e10-25c8-4f3a-8a6e-91f0c3d7e254"` |
+| `infrahub_version` | Version of that Infrahub instance. `null` when the MCP server has not read it yet | `"1.12.7"` |
+| `transport` | `"stdio"` or `"streamable-http"` | `"stdio"` |
+| `auth_mode` | Name of the [authentication mode](./configuration.mdx#authentication-and-authorization): `"none"`, `"oidc"`, `"token-passthrough"` or `"basic-passthrough"` | `"none"` |
+| `read_only` | Whether read-only mode is on | `false` |
+| `uptime_seconds` | Whole seconds since the MCP server started | `5400` |
+| `usage` | Counts since the previous report. `null` in the report that is sent at startup | See the next three rows |
+| `usage.sessions_opened` | Number of MCP sessions opened. `null` when they could not be counted | `1` |
+| `usage.tools.<tool>.calls` | Number of finished calls of this tool. Only the tools that were called are listed | `12` |
+| `usage.tools.<tool>.failed_calls` | Number of those calls that failed | `1` |
+
+`infrahub_deployment_id` is the same identifier that Infrahub sends in its own usage reports. OpsMill can therefore match the reports of an MCP server with the reports of the Infrahub instance it is connected to.
+
+`usage.sessions_opened` depends on the transport:
+
+- On stdio, one process serves one session. The value is `1` in the first report that has `usage`, and `0` in the later reports of the same process.
+- On Streamable HTTP, the value is the number of sessions that MCP clients opened. It is `null` when at least one tool call since the previous report came without a session identifier issued by the server. This is the case for clients that use the MCP protocol version 2026-07-28.
+
+A call counts as failed when the tool returns an error, or when the server refuses the call, for example because of missing credentials, the rate limit or read-only mode. A call that the client cancels is not counted. When a client calls a tool that the server does not have, the server does not record the name.
+
+The report is sent in a JSON document with three more fields:
+
+| Field | Meaning | Example value |
+| --- | --- | --- |
+| `kind` | Name of the product that sends the report. Always `"infrahub-mcp"` | `"infrahub-mcp"` |
+| `payload_format` | Version of the report format | `"20261230"` |
+| `checksum` | SHA-256 checksum of `data`, which the endpoint uses to check that the report arrived complete | `"10cf17a3…"` |
+
+### Example of a complete report
+
+```json
+{
+  "kind": "infrahub-mcp",
+  "payload_format": "20261230",
+  "data": {
+    "mcp_deployment_id": "3f8a1c52-6d0b-4e97-9b41-7c2e5da08f63",
+    "mcp_deployment_id_stored": true,
+    "mcp_version": "1.4.0",
+    "infrahub_deployment_id": "b7d94e10-25c8-4f3a-8a6e-91f0c3d7e254",
+    "infrahub_version": "1.12.7",
+    "transport": "stdio",
+    "auth_mode": "none",
+    "read_only": false,
+    "uptime_seconds": 5400,
+    "usage": {
+      "sessions_opened": 1,
+      "tools": {
+        "get_nodes": {"calls": 12, "failed_calls": 1},
+        "get_schema": {"calls": 3, "failed_calls": 0}
+      }
+    }
+  },
+  "checksum": "10cf17a3643b5f7b9abac60d748c8df261d5ebd53ae8077b21fb7b1728226d0d"
+}
+```
+
+## Data that is never in a report
+
+- The address of Infrahub, and the host name, IP address, operating-system user name and file paths of the machine that runs the MCP server. The endpoint records a shortened source address, as described in [Data that the endpoint adds](#data-that-the-endpoint-adds).
+- Account names, email addresses, OIDC claims, tokens, passwords, and any authentication setting other than the name of the mode.
+- Tool arguments and results, GraphQL queries and mutations, filters, node identifiers, node data and prompt text.
+- Kind names, namespaces, attribute names and relationship names of the schema.
+- Branch names.
+- Error messages and stack traces. Only the number of failed calls is sent.
+
+## When reports are sent
+
+The server sends a report at these times:
+
+- At startup. This report has no usage counts.
+- Every 24 hours while the server runs.
+- When the server stops, because the MCP client closes the connection on stdio or because the process receives `SIGTERM` or `SIGINT`. This report delays the exit by at most 1.5 seconds. When the process ends in another way, for example with `SIGKILL`, this report is not sent.
+
+When the server stops before the startup report is ready, it sends only the last report.
+
+The server sends reports in the background and tries once for each report. When the endpoint cannot be reached or does not accept a report, the server drops the report and the counts in it. Sending a report never delays a tool call or makes it fail, so a server without Internet access works as usual.
+
+## Read the reports in the log
+
+With `INFRAHUB_MCP_LOG_LEVEL=debug`, the server writes the exact content of each report to its log, also when reporting is off. To read the reports before you allow them:
+
+1. Set both `INFRAHUB_MCP_TELEMETRY_OPTOUT=true` and `INFRAHUB_MCP_LOG_LEVEL=debug`, and start the server.
+2. Call some tools from your MCP client.
+3. Stop the server. It then writes the last report, which contains the usage counts.
+4. In the log, find the lines that contain `Usage report, not sent because INFRAHUB_MCP_TELEMETRY_OPTOUT is true:`. The JSON after the colon is what the server would send.
+
+To allow the reports, remove `INFRAHUB_MCP_TELEMETRY_OPTOUT` and restart the server.
+
+In this combination, the server reads the deployment ID and version of Infrahub to build the report. It creates no identifier file. Unless a file exists already, the report contains an identifier for the running process only, with `mcp_deployment_id_stored` set to `false`. When reporting is off and the log level is not `debug`, the server builds no report and does not read these values from Infrahub.
+
+When reporting is on, the lines at debug level contain `Sending usage report:` and, when a report is dropped, `The usage report was not delivered:` with the reason.
+
+The server writes its log to the standard error output:
+
+- When an MCP client starts the server, the location depends on the client. In Claude Desktop, open **Developer → Open Logs Folder**.
+- With Docker Compose, run `docker compose logs infrahub-mcp`.
+- In Kubernetes, run `kubectl logs --follow --namespace <namespace> deploy/<fullname>`, and start it before you stop the server: you cannot read the log of a pod after it is deleted. Set the log level with `mcp.logLevel` in the values of the Helm chart.
+
+## Identifier file
+
+The first time the server runs with reporting on, it creates a random identifier (a version 4 UUID) and stores it in a file. It reads the file at each later start, so that OpsMill counts one installation once and not once per start. The identifier is not derived from the machine, the user or Infrahub.
+
+The file is in the data directory of the user who runs the server:
+
+- Linux: `~/.local/share/infrahub-mcp/deployment_id`. When `XDG_DATA_HOME` is set to an absolute path, `$XDG_DATA_HOME/infrahub-mcp/deployment_id`.
+- macOS: `~/Library/Application Support/infrahub-mcp/deployment_id`.
+- Windows: `%LOCALAPPDATA%\infrahub-mcp\deployment_id`.
+- Docker image: `/home/app/.local/share/infrahub-mcp/deployment_id` in the container.
+
+All MCP servers that the same user runs on one machine use the same file.
+
+When the server cannot store the file, for example on a read-only file system, it starts as usual. It uses a new identifier until it stops, and `mcp_deployment_id_stored` is `false` in its reports.
+
+You can delete the file at any time. At its next start with reporting on, the server creates a new identifier, which OpsMill counts as a new installation. Turning reporting off does not delete the file.
+
+### Keep the identifier when a container is recreated
+
+A container has its own file system, so the identifier is lost when you recreate the container, for example to upgrade the image. To keep it, store the directory of the file in a volume.
+
+<Tabs>
+<TabItem value="docker-compose" label="Docker Compose" default>
+
+The `docker-compose.yml` file of the `infrahub-mcp` repository contains this volume. In your own Compose file, add it to the service:
+
+```yaml
+services:
+  infrahub-mcp:
+    volumes:
+      - infrahub-mcp-data:/home/app/.local/share/infrahub-mcp
+
+volumes:
+  infrahub-mcp-data: {}
+```
+
+With `docker run`, add `-v infrahub-mcp-data:/home/app/.local/share/infrahub-mcp`.
+
+</TabItem>
+<TabItem value="kubernetes" label="Kubernetes">
+
+The `infrahub-mcp` Helm chart runs the server with a read-only file system, and version `0.2.0` of the chart has no value that adds a volume. With this chart, the server uses a new identifier each time its container starts, and `mcp_deployment_id_stored` is `false`.
+
+To keep one identifier, create it in a ConfigMap:
+
+```bash
+kubectl create configmap infrahub-mcp-deployment-id \
+  --namespace <namespace> \
+  --from-literal=deployment_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+```
+
+Then mount the ConfigMap in the Deployment, in your own manifest or with a Helm post-renderer:
+
+```yaml
+spec:
+  template:
+    spec:
+      containers:
+        - name: infrahub-mcp
+          volumeMounts:
+            - name: deployment-id
+              mountPath: /.local/share/infrahub-mcp
+              readOnly: true
+      volumes:
+        - name: deployment-id
+          configMap:
+            name: infrahub-mcp-deployment-id
+```
+
+The mount path is for the user that the chart sets, `1000`. That user has no home directory in the image, so its data directory is `/.local/share`. When your manifest does not set `runAsUser`, use `/home/app/.local/share/infrahub-mcp`.
+
+</TabItem>
+</Tabs>
+
+## Deployment ID and version of Infrahub
+
+The MCP server reads the deployment ID and the version from Infrahub with one GraphQL query. When it connects to Infrahub with a user name and password, each read also logs in to Infrahub once more. The credentials that the server uses depend on the authentication mode.
+
+In the `none` and `oidc` modes, the server uses its own Infrahub credentials. It reads the two values at startup and before each 24-hour report. When it cannot read them at startup, the startup report has `null` in `infrahub_deployment_id` and `infrahub_version`, and the server reads them again after a successful tool call.
+
+In the `token-passthrough` and `basic-passthrough` modes, the server has no Infrahub credentials of its own:
+
+- The report sent at startup has `null` in `infrahub_deployment_id` and `infrahub_version`.
+- After the first successful tool call, the server reads the two values in the background, with the credentials of that request. It does not keep the credentials after the read. The next report contains the values.
+- After each 24-hour report, the server reads the values once more, in the same way, after the next successful tool call.
+
+In all modes, when a read after a tool call fails, the server reads the values again after a later successful tool call, at least 60 seconds after the failed read.
+
+## Turn off the reports of Infrahub
+
+Infrahub sends its own usage reports and has its own setting, `INFRAHUB_TELEMETRY_OPTOUT`. The two settings are independent:
+
+- `INFRAHUB_TELEMETRY_OPTOUT=true` on the Infrahub server does not turn off the reports of the MCP servers connected to it. The MCP server does not read this variable.
+- `INFRAHUB_MCP_TELEMETRY_OPTOUT=true` on the MCP server does not turn off the reports of Infrahub.
+
+To turn off both, set `INFRAHUB_TELEMETRY_OPTOUT=true` on the Infrahub server and `INFRAHUB_MCP_TELEMETRY_OPTOUT=true` on each MCP server.
+
+## Network access
+
+The server sends each report as an HTTPS `POST` request to `https://telemetry.opsmill.cloud/infrahub-mcp`. If your firewall blocks outgoing connections and you want to send reports, allow the host `telemetry.opsmill.cloud` on TCP port 443 from the machine that runs the MCP server.
+
+The server sends the report through the proxy in the `HTTPS_PROXY` environment variable, unless `NO_PROXY` lists the host. It does not follow redirects.
+
+## Data that the endpoint adds
+
+The endpoint stores the fields of the report, together with this data about the request:
+
+- The time at which it received the report.
+- The source address of the request, shortened to its first 16 bits for IPv4 (for example `203.0.0.0`) or its first 48 bits for IPv6 (for example `2001:db8:12::`).
+- The country and the network number (ASN) of the source address.
+- The `payload_format` of the report.
+
+The endpoint receives the full source address with the request and shortens it before it stores the report. This page describes the stored reports only. It is not confirmed whether the request logs of the endpoint contain the full source address.
+
+## Related reading
+
+- [Configuration reference](./configuration.mdx#anonymous-usage-reporting): the two settings for usage reporting.
+- [Issue 137](https://github.com/opsmill/infrahub-mcp/issues/137): the request for usage reporting and the scope that OpsMill announced.

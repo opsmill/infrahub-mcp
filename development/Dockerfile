@@ -43,9 +43,13 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Run as non-root user
+# Run as non-root user. The server stores the identifier of its anonymous usage
+# reports in /home/app/.local/share/infrahub-mcp. The directory is created here
+# because Docker gives a new named volume the owner of the directory it is mounted
+# on. Without it, the volume belongs to root and the server cannot write to it.
 RUN groupadd --system app && useradd --system --gid app --create-home app \
-    && chown -R app:app /app
+    && mkdir -p /home/app/.local/share/infrahub-mcp \
+    && chown -R app:app /app /home/app/.local
 USER app
 
 EXPOSE ${MCP_PORT}

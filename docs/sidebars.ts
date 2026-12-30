@@ -52,6 +52,7 @@ const sidebars: SidebarsConfig = {
         'references/authentication',
         'references/configuration',
         'references/methods',
+        'references/telemetry',
       ],
     },
     {

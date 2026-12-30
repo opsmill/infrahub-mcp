@@ -93,6 +93,8 @@ resources and middleware share:
   names that `get_nodes` accepts for a kind, in one place. Schema reads go
   through `schema_cache.py` so tools and resources share the same branch
   snapshot while passthrough callers are validated with their own client.
+- `telemetry.py`: the anonymous usage reports, described in
+  [Usage Reporting](#usage-reporting).
 
 `utils.py` holds only `get_node_label()` and `convert_node_to_dict()`.
 
@@ -111,7 +113,7 @@ via `configure_middleware()`.
 - `DereferenceRefsMiddleware` — JSON Schema `$ref` resolution
 - `AuthMiddleware` — OAuth scope enforcement
 
-The full order (17 layers, outermost first) and which layers are
+The full order (18 layers, outermost first) and which layers are
 conditional are recorded in
 [ADR 0002](../adr/0002-middleware-stack-ordering.md).
 
@@ -147,11 +149,42 @@ conditional are recorded in
   a JSON-RPC error on resource reads
 - `MetricsMiddleware` — request, error and latency counters for the
   `/metrics` endpoint
+- `UsageTelemetryMiddleware` — counts finished and failed calls per tool, and
+  opened sessions, for the anonymous usage reports. It is registered directly
+  after `MetricsMiddleware`, only when reporting is active
+  (see [Usage Reporting](#usage-reporting))
 
 `RequestIdMiddleware` stores the request ID in a `ContextVar`
 (`current_request_id`). No other middleware, tool or log filter reads it
 yet, so the request ID appears only in the `request_start` and
 `request_end` records.
+
+## Usage Reporting
+
+`telemetry.py` sends anonymous usage reports to OpsMill at startup, every 24
+hours and at shutdown. `is_telemetry_active()` returns whether the server builds
+reports: always, unless `telemetry_optout` is on and the log level is not
+`debug`. With the opt-out on and the log level `debug`, the reports are logged and
+not sent.
+
+- `UsageReport` is the complete, public list of reported fields. It rejects any
+  other field.
+- `UsageCounter` holds the counts since the previous report.
+  `UsageTelemetryMiddleware` fills it.
+- `load_deployment_id()` reads or creates the random identifier of the
+  installation in the data directory of the user.
+- `InfrahubInformation` reads the deployment ID and version of Infrahub: with the
+  shared client at startup, or with the client of a request after a successful
+  tool call in the passthrough modes.
+- `ReportSender` logs each report at debug level and sends it once.
+- `TelemetryReporter` joins these parts and runs the schedule during the lifetime
+  of the process.
+
+The HTTP requests, the read from Infrahub and the file access run in daemon
+threads, so that they never delay a tool call or the exit of the process beyond
+the shutdown budget of 1.5 seconds. The reasons are in
+[ADR 0012](../adr/0012-anonymous-usage-reporting.md), and the operator
+documentation is `docs/docs/references/telemetry.mdx`.
 
 ## Tool Organization
 
@@ -226,6 +259,6 @@ HTTP-level middleware in `server.py` (wraps the FastMCP ASGI app):
 - Env prefix: `INFRAHUB_MCP_`
 - Frozen (immutable after construction)
 - Key groups: read-only mode, branch patterns, logging, rate limiting,
-  retry, caching, observability (OTEL, Prometheus), auth (OIDC fields,
-  passthrough header).
+  retry, caching, observability (OTEL, Prometheus), usage reporting, auth
+  (OIDC fields, passthrough header).
 - OIDC fields are validated as a complete set at `load_config()` time.

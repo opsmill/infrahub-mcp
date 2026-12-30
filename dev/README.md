@@ -44,7 +44,7 @@ Mark deprecated docs clearly. Don't delete — update with pointers to replaceme
 ## Current ADRs
 
 - [0001](adr/0001-context-nuggets-pattern.md) - Context Nuggets Pattern for Repository Organization
-- [0002](adr/0002-middleware-stack-ordering.md) - Middleware Stack Ordering (17-layer, composed at startup)
+- [0002](adr/0002-middleware-stack-ordering.md) - Middleware Stack Ordering (18-layer, composed at startup)
 - [0003](adr/0003-dual-layer-authentication.md) - Dual-Layer Authentication (ASGI + MCP middleware)
 - [0004](adr/0004-tag-based-read-only-mode.md) - Tag-Based Read-Only Mode with Defense-in-Depth
 - [0005](adr/0005-lazy-session-branch-creation.md) - Lazy Session Branch Creation with Collision Retry
@@ -54,3 +54,4 @@ Mark deprecated docs clearly. Don't delete — update with pointers to replaceme
 - [0009](adr/0009-session-branch-key-without-mcp-sessions.md) - Session-Branch Key Without MCP Sessions
 - [0010](adr/0010-hash-validated-schema-cache.md) - Hash-Validated Schema Cache for Passthrough Auth Modes
 - [0011](adr/0011-core-module-ownership.md) - One Owner for Each Core MCP Concern
+- [0012](adr/0012-anonymous-usage-reporting.md) - Anonymous Usage Reporting

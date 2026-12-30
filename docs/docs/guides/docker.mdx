@@ -61,12 +61,17 @@ services:
       INFRAHUB_API_TOKEN: "${INFRAHUB_API_TOKEN}"
       MCP_HOST: "0.0.0.0"
       MCP_PORT: "8001"
+    volumes:
+      - infrahub-mcp-data:/home/app/.local/share/infrahub-mcp
     depends_on:
       - infrahub-server
     restart: unless-stopped
+
+volumes:
+  infrahub-mcp-data: {}
 ```
 
-Replace `infrahub-server` with the service name of your Infrahub instance.
+Replace `infrahub-server` with the service name of your Infrahub instance. The volume keeps the random identifier that the server uses for [anonymous usage reporting](../references/telemetry.mdx) when you recreate the container.
 
 ## Connect your MCP client
 
@@ -132,6 +137,7 @@ Once the container is running, point your MCP client at the HTTP endpoint instea
 | `INFRAHUB_MCP_RATE_LIMIT_RPS` | Rate limit (requests/sec, `0` = off) | `0` |
 | `INFRAHUB_MCP_CACHE_ENABLED` | Enable response caching | `false` |
 | `INFRAHUB_MCP_PROMETHEUS_ENABLED` | Prometheus format for `/metrics` | `false` |
+| `INFRAHUB_MCP_TELEMETRY_OPTOUT` | Turn off [anonymous usage reporting](../references/telemetry.mdx) | `false` |
 
 For the full list including retry, auth, OpenTelemetry, and more, see the [Configuration reference](../references/configuration.mdx).
 
