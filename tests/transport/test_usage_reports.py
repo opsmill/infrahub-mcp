@@ -189,16 +189,17 @@ async def test_stdio_server_reports_its_start_and_its_usage(launch: Callable[...
     assert "sage report" not in log.replace(STARTUP_LINE, ""), "the content of the reports is for the debug level"
 
 
-async def test_http_server_sends_the_last_report_after_sigterm(
-    launch: Callable[..., Awaitable[ServerProcess]],
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
+async def test_http_server_sends_the_last_report_before_a_signal_ends_it(
+    launch: Callable[..., Awaitable[ServerProcess]], number: signal.Signals
 ) -> None:
-    """uvicorn ends the process with SIGTERM as soon as it has closed the connections."""
+    """uvicorn raises the signal again as soon as it has closed the connections."""
     server = await launch("streamable-http", read_only="true")
     await eventually(lambda: server.endpoint.requests)
     async with _http_client(server, "unused") as client:
         await client.call_tool("query_graphql", QUERY)
-    server.process.send_signal(signal.SIGTERM)
-    assert await server.exit_status() == -signal.SIGTERM
+    server.process.send_signal(number)
+    assert await server.exit_status() == -number
 
     startup, last = server.endpoint.reports
     assert (startup["transport"], startup["read_only"]) == ("streamable-http", True)
@@ -230,6 +231,16 @@ async def test_stdio_server_sends_the_last_report_before_a_signal_ends_it(
     assert await server.exit_status() == -signal.SIGTERM
     assert server.endpoint.reports[-1]["usage"] == {"sessions_opened": 1, "tools": {}}
     assert "delivered" not in await server.log()
+
+
+async def test_sigint_keeps_its_effect_on_a_stdio_server(launch: Callable[..., Awaitable[ServerProcess]]) -> None:
+    """The server sends the last report at once. It ends when the MCP client closes stdin, with the status of SIGINT."""
+    server = await launch("stdio")
+    await eventually(lambda: server.endpoint.requests)
+    server.process.send_signal(signal.SIGINT)
+    await eventually(lambda: len(server.endpoint.requests) == 2)
+    assert await server.close_stdin() == -signal.SIGINT
+    assert len(server.endpoint.requests) == 2
 
 
 async def test_server_exits_when_the_endpoint_never_answers(launch: Callable[..., Awaitable[ServerProcess]]) -> None:

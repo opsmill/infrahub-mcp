@@ -174,9 +174,9 @@ The server sends a report at these times:
 - Every 24 hours while the server runs.
 - When the server stops. This report delays the exit by at most 1.5 seconds.
 
-The server sends the last report when the MCP client closes the connection on stdio, and when the process receives `SIGTERM` or `SIGINT` (Ctrl+C). It does not send it when the process ends in another way:
+The server sends the last report when the MCP client closes the connection on stdio, and when the process receives `SIGTERM` or `SIGINT` (Ctrl+C). No other signal starts the last report, so the server does not send it in these cases:
 
-- On Linux and macOS, when the process is ended with `SIGKILL`.
+- On Linux and macOS, when another signal ends the process. Examples are `SIGHUP`, which the server receives when you close the terminal in which it runs, and `SIGKILL`.
 - On Windows, when another process ends the server.
 
 When the server stops before the startup report is ready, it sends only the last report, which has the same fields and the usage counts.

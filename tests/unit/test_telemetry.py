@@ -1010,7 +1010,7 @@ class TestOptOut:
 # ---------------------------------------------------------------------------
 
 _STOP_BY_SIGTERM = """
-import asyncio, signal, sys
+import asyncio, os, signal, sys, time
 from functools import partial
 from infrahub_mcp import telemetry
 from infrahub_mcp.config import ServerConfig
@@ -1018,7 +1018,8 @@ from infrahub_mcp.config import ServerConfig
 endpoint, case = sys.argv[1:]
 if case == "no-interval-timer":
     del signal.setitimer, signal.SIGALRM
-telemetry.TelemetryTimings = partial(telemetry.TelemetryTimings, stop_budget=0.3 if case == "blocked" else 30)
+blocked = case.startswith("blocked")
+telemetry.TelemetryTimings = partial(telemetry.TelemetryTimings, stop_budget=0.3 if blocked else 30)
 
 async def main():
     config = ServerConfig(telemetry_optout=False, telemetry_endpoint=endpoint)
@@ -1029,8 +1030,13 @@ async def main():
             signal.raise_signal(signal.SIGTERM)
             return
         signal.raise_signal(signal.SIGTERM)
-        while case == "blocked":
-            pass
+        started = time.monotonic()
+        while blocked:
+            if case == "blocked-and-repeated":
+                signal.raise_signal(signal.SIGTERM)
+                time.sleep(0.05)
+            if time.monotonic() - started > 10:
+                os._exit(1)
         await asyncio.sleep(60)
 
 asyncio.run(main())
@@ -1103,6 +1109,21 @@ class TestUsageReporting:
             assert all(signal.getsignal(number) is not handler for number, handler in zip(signals, before, strict=True))
         assert [signal.getsignal(number) for number in signals] == before
 
+    @pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
+    async def test_later_signal_handler_of_the_host_program_is_kept(
+        self, endpoint: LocalServer, number: signal.Signals
+    ) -> None:
+        def handle(*_: object) -> None:
+            pytest.fail("no signal is sent")
+
+        before = signal.getsignal(number)
+        try:
+            async with usage_reporting(self._config(endpoint), "streamable-http", None):
+                signal.signal(number, handle)
+            assert signal.getsignal(number) is handle
+        finally:
+            signal.signal(number, before)
+
     async def test_signals_of_the_host_program_are_not_changed(self, endpoint: LocalServer) -> None:
         """For example, uvicorn handles both signals when an operator runs the server as an ASGI application."""
 
@@ -1127,14 +1148,17 @@ class TestUsageReporting:
         await asyncio.to_thread(asyncio.run, serve())
         assert endpoint.reports[-1]["usage"] is not None
 
-    @pytest.mark.parametrize("case", ["blocked", "no-interval-timer", "already-stopping"])
+    @pytest.mark.parametrize("case", ["blocked", "blocked-and-repeated", "no-interval-timer", "already-stopping"])
     async def test_sigterm_always_ends_the_process(self, endpoint: LocalServer, case: str) -> None:
-        """The event loop is blocked, the system has no interval timer (as Windows), or the server already stops."""
+        """The event loop is blocked, the system has no interval timer (as Windows), or the server already stops.
+
+        In the repeated case, the process receives SIGTERM until it ends. Only the first one starts the timer.
+        """
         process = await asyncio.create_subprocess_exec(sys.executable, "-c", _STOP_BY_SIGTERM, endpoint.url, case)
         assert await asyncio.wait_for(process.wait(), 20) == -signal.SIGTERM
         # The startup report is sent too when it is ready before the signal takes effect.
         last_reports = [report for report in endpoint.reports if report["usage"] is not None]
-        assert len(last_reports) == (0 if case == "blocked" else 1)
+        assert len(last_reports) == (0 if case.startswith("blocked") else 1)
 
 
 # ---------------------------------------------------------------------------

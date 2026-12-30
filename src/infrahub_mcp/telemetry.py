@@ -58,6 +58,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 Transport = Literal["stdio", "streamable-http"]
+type _Handler = Callable[[int, FrameType | None], object] | int | None
 
 _DOCUMENTATION_URL = "https://docs.infrahub.app/mcp/references/telemetry"
 _REPORT_KIND = "infrahub-mcp"
@@ -663,8 +664,9 @@ class _SignalHandlers:
       again. SIGTERM then ends the process.
 
     SIGTERM still ends the process with the status of that signal, at most ``budget`` seconds later.
-    The handlers are not installed when the program that runs this server handles SIGTERM itself. On
-    Windows, another process can only end this one without a signal, and there is no report then.
+    The handlers are not installed when the program that runs this server handles SIGTERM itself, and
+    a handler that this program installs later stays in place. On Windows, another process can only end
+    this one without a signal, and there is no report then.
     """
 
     def __init__(self, reporter: TelemetryReporter, budget: float) -> None:
@@ -674,7 +676,6 @@ class _SignalHandlers:
         self._tasks: list[asyncio.Task[None]] = []
         self._previous_on_sigint = signal.getsignal(signal.SIGINT)
         self._terminated = False
-        self._installed = False
 
     def __enter__(self) -> None:
         # Python runs signal handlers in the main thread, and only that thread can install them.
@@ -685,22 +686,26 @@ class _SignalHandlers:
         signal.signal(signal.SIGTERM, self._on_sigterm)
         if callable(self._previous_on_sigint):
             signal.signal(signal.SIGINT, self._on_sigint)
-        self._installed = True
 
     def __exit__(self, *_: object) -> None:
-        if not self._installed:
-            return
-        if callable(self._previous_on_sigint):
-            signal.signal(signal.SIGINT, self._previous_on_sigint)
+        self._put_back(signal.SIGINT, self._on_sigint, self._previous_on_sigint)
         if self._terminated:
             self._end_process()
         else:
-            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            self._put_back(signal.SIGTERM, self._on_sigterm, signal.SIG_DFL)
+
+    @staticmethod
+    def _put_back(signum: signal.Signals, own: _Handler, earlier: _Handler) -> None:
+        """Replace ``own`` by the earlier handler, unless the program has installed another one since then."""
+        # Not compared with ``is``, because each access to a method creates a new object.
+        if signal.getsignal(signum) == own:
+            signal.signal(signum, earlier)
 
     def _on_sigterm(self, signum: int, frame: FrameType | None) -> None:  # noqa: ARG002
         if self._terminated:
-            # ``uvx`` passes SIGTERM on to the server, which has already received it when the MCP
-            # client sent it to the process group. The second one must not interrupt the report.
+            # The server can receive SIGTERM twice: when the MCP client sends it to the process group,
+            # ``uvx`` passes it on as well. The second one must not start the timer again, because the
+            # process would then end later than ``budget`` seconds after the first one.
             return
         self._terminated = True
         if hasattr(signal, "setitimer"):

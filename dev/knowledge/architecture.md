@@ -197,7 +197,9 @@ reporting is not active, it yields `None` and does nothing else. Otherwise it:
    address of the documentation page, unless the opt-out is on.
 3. Installs `_SignalHandlers`, so that `SIGTERM` and `SIGINT` start the last
    report before the signal takes its usual effect. They are installed only in
-   the main thread and when nothing else handles `SIGTERM`.
+   the main thread and when nothing else handles `SIGTERM`. When the lifespan
+   exits, the earlier handlers are put back, except where the program has installed
+   another handler since then.
 4. Calls `start()`, yields the reporter, and calls `stop()` when the lifespan
    exits.
 

@@ -77,8 +77,10 @@ counts the tool calls and the sessions.
   itself with `SIGTERM`, and `SIGINT` runs the handler that was there before, so the exit status
   does not change. The handlers are installed only when reporting is active, in the main thread,
   and when nothing else handles `SIGTERM`: a program that runs this server and handles the
-  signal itself keeps its own behavior. On Windows, another process ends the server without a
-  signal, so there is no last report in that case.
+  signal itself keeps its own behavior. A handler that this program installs later also stays in
+  place when the server stops. No other signal starts the last report, for example `SIGHUP` when a
+  terminal is closed. On Windows, another process ends the server without a signal, so there is no
+  last report in that case.
 - **In the passthrough modes, the deployment ID of Infrahub is read with the client of a
   request**, after a successful tool call. The startup report contains `null`. The
   credentials are not kept after the read.
