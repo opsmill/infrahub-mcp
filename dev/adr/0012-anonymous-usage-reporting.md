@@ -64,13 +64,12 @@ counts the tool calls and the sessions.
     thread that reads the standard input, until the MCP client closes it.
   - On streamable HTTP, uvicorn closes its connections, puts the earlier handlers back and raises
     the signal again. `SIGTERM` then ends the process.
-
-  The exit status does not change: after the report, or after 1.5 seconds, the server ends
-  itself with `SIGTERM`, and `SIGINT` runs the handler that was there before. The handlers are
-  installed only when reporting is active, in the main thread, and when nothing else handles
-  `SIGTERM`. A program that runs this server and handles the signal itself therefore keeps its
-  own behavior. On Windows, another process ends the server without a signal, so there is no
-  last report in that case.
+- **The signals keep their effect.** After the report, or after 1.5 seconds, the server ends
+  itself with `SIGTERM`, and `SIGINT` runs the handler that was there before, so the exit status
+  does not change. The handlers are installed only when reporting is active, in the main thread,
+  and when nothing else handles `SIGTERM`: a program that runs this server and handles the
+  signal itself keeps its own behavior. On Windows, another process ends the server without a
+  signal, so there is no last report in that case.
 - **In the passthrough modes, the deployment ID of Infrahub is read with the client of a
   request**, after a successful tool call. The startup report contains `null`. The
   credentials are not kept after the read.
