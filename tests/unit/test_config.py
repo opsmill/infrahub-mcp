@@ -52,7 +52,8 @@ class TestServerConfig:
         with patch.dict(os.environ, {}, clear=True):
             config = ServerConfig()
         with pytest.raises(ValidationError):
-            config.read_only = True  # type: ignore[misc]
+            # A plain assignment is a type error in newer ty releases and needs no ignore in older ones.
+            setattr(config, "read_only", True)  # noqa: B010
 
 
 class TestLoadConfig:  # noqa: PLR0904

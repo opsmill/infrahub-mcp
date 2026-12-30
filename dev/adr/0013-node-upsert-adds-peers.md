@@ -41,9 +41,9 @@ the others.
 
 - To remove a peer, or to replace a whole list, the agent uses `mutate_graphql`.
 - An update that contains peers of cardinality many sends more than one mutation.
-  When Infrahub refuses a later one, the earlier ones stay, and the error lists
-  the fields that were saved. A second call with the same data has the same
-  result as one successful call.
+  When Infrahub refuses or does not confirm a later one, the earlier ones stay,
+  and the error lists the fields that were saved. A second call with the same
+  data has the same result as one successful call.
 - Each relationship in `data` costs one more query to Infrahub, and each peer
   named by its human-friendly ID another one.
 

@@ -12,12 +12,15 @@ from infrahub_sdk.exceptions import SchemaNotFoundError
 
 from infrahub_mcp.connection import resolve_client
 from infrahub_mcp.constants import NAMESPACES_INTERNAL, schema_attribute_type_mapping
+from infrahub_mcp.errors import raise_tool_error
 from infrahub_mcp.schema_cache import get_cached_branch_schema, get_cached_kind
 
 if TYPE_CHECKING:
     from fastmcp import Context
     from infrahub_sdk.client import InfrahubClient
     from infrahub_sdk.schema import MainSchemaTypesAPI
+
+DEFAULT_KIND_NEXT_STEP = "Call get_schema() for details on any kind."
 
 
 async def get_schema_catalog(
@@ -239,3 +242,26 @@ async def get_valid_kinds_summary(
     """
     catalog = await get_schema_catalog(ctx, branch=branch, client=client)
     return "Valid kinds: " + ", ".join(sorted(catalog.keys()))
+
+
+async def kind_not_found(
+    ctx: "Context",
+    client: "InfrahubClient",
+    kind: str,
+    branch: str | None,
+    *,
+    next_step: str = DEFAULT_KIND_NEXT_STEP,
+) -> tuple[str, str]:
+    """Return the ``(error, remediation)`` pair for an unknown kind, listing the valid kinds."""
+    valid = await get_valid_kinds_summary(ctx, branch=branch, client=client)
+    return f"Schema not found for kind: {kind}.", f"{valid}\n{next_step}"
+
+
+async def resolve_kind_schema(
+    ctx: "Context", client: "InfrahubClient", kind: str, branch: str | None
+) -> "MainSchemaTypesAPI":
+    """Return the schema of ``kind``, or raise the kind-not-found tool error."""
+    try:
+        return await get_cached_kind(ctx, kind=kind, branch=branch, client=client)
+    except SchemaNotFoundError:
+        await raise_tool_error(ctx, *await kind_not_found(ctx, client, kind, branch))

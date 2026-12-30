@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import string
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
@@ -184,6 +185,29 @@ class TestCreateAuthProvider:
         finally:
             asyncio.run(upstream.aclose())
         assert (tmp_path / "oauth-proxy").is_dir()
+
+
+class TestOAuthSurfaceUsedByFastMCP:
+    """FastMCP's OAuth proxy defines these two symbols itself. Earlier releases took them from authlib.
+
+    Checking them through FastMCP finds a change before the OIDC flow fails at runtime.
+    Imports stay local so a moved module fails only these tests.
+    """
+
+    def test_oauth_error_keeps_rfc6749_fields(self) -> None:
+        from fastmcp.server.auth.oauth_proxy.upstream import OAuthError  # noqa: PLC0415
+
+        error = OAuthError(error="invalid_grant", description="refresh token expired")
+        assert error.error == "invalid_grant"
+        assert error.description == "refresh token expired"
+
+    def test_generated_pkce_verifier_is_rfc7636_valid(self) -> None:
+        # RFC 7636 limits the PKCE code verifier to 43-128 characters from the unreserved set.
+        from fastmcp.server.auth.oauth_proxy import OAuthProxy  # noqa: PLC0415
+
+        verifier, _ = OAuthProxy._generate_pkce_pair(MagicMock(spec=OAuthProxy))  # noqa: SLF001
+        assert 43 <= len(verifier) <= 128
+        assert set(verifier) <= set(string.ascii_letters + string.digits + "-._~")
 
 
 class TestPassthroughTokenContextVar:

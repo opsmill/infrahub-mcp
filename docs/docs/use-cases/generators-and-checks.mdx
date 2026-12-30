@@ -35,7 +35,9 @@ Ask the agent to run the Generator, for one node or for every member of its grou
 The agent should:
 
 1. **Find the Generator**, with `get_generators()`.
+
 2. **Find the site**, with `get_generators(generator="generate-site")`. It lists the nodes for which the Generator can run, with their IDs.
+
 3. **Start the Generator**, with `run_generator(generator="generate-site", target_node_ids=["<site ID>"])`. The tool returns at once:
 
    ```json
@@ -156,6 +158,7 @@ The checks include the Generators whose definition has `execute_in_proposed_chan
 Infrahub does not run the checks again when nodes change on the source branch, so the agent starts them after the fix:
 
 1. **Change the data.** The session branch is still the source branch of the proposed change, so the fix becomes part of the same proposed change.
+
 2. **Start the checks**, with `mutate_graphql`:
 
    ```graphql

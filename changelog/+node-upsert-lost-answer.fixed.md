@@ -1,0 +1,1 @@
+When the connection to Infrahub is lost while `node_upsert` creates a node, your agent now reads that the node may exist, and how to look for it before it repeats the call. Before this fix, your agent only read that Infrahub is unreachable, so it could create the node a second time.

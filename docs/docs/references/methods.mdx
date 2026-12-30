@@ -451,6 +451,7 @@ mutation {
 - The relationship is read-only. Nothing is saved.
 - `data` contains `id` or `hfid` for a new node. To update a node, pass them as parameters of the tool. Nothing is saved.
 - Infrahub refused a peer of a relationship of cardinality many, for example because this peer already belongs to another node. On an update, Infrahub can have saved the other fields: the error lists them.
+- The connection to Infrahub was lost before Infrahub confirmed the change. For a new node, the error says that the node may exist: look for it before you call the tool again, because a second call can create a second node. On an update, the error lists the fields that are saved and those that may be saved.
 
 #### Refused values
 

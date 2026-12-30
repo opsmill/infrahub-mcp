@@ -2,9 +2,8 @@
 
 Each caller's writes go to its own session branch. This module keys the branch to
 the caller, creates it on the first write, checks it before reuse, recovers when it
-was merged or deleted, resets or switches it on request, and caches the instance's
-default branch. The state lives in a ``SessionBranches`` object that the server
-lifespan stores on ``AppContext``.
+was merged or deleted, and resets or switches it on request. The state lives in a
+``SessionBranches`` object that the server lifespan stores on ``AppContext``.
 """
 
 from __future__ import annotations
@@ -19,38 +18,35 @@ from datetime import UTC, datetime
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
-import httpx
 from fastmcp.exceptions import ToolError
 from infrahub_sdk.branch import BranchStatus
-from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError, ServerNotReachableError
+from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError
 
 from infrahub_mcp.auth import get_caller_identity, get_user_from_token
-from infrahub_mcp.connection import get_client
+from infrahub_mcp.connection import READ_BRANCHES_HINT, get_client, get_default_branch
 from infrahub_mcp.context import AppContext, get_app_context, runs_as_task
 from infrahub_mcp.errors import explain_errors, raise_tool_error
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable
+    from collections.abc import AsyncGenerator
 
     from fastmcp import Context
     from infrahub_sdk.branch import BranchData
 
-_FALLBACK_DEFAULT_BRANCH = "main"
 _UNWRITABLE_STATUSES = frozenset({BranchStatus.MERGED, BranchStatus.DELETING})
 _MAX_SESSION_ENTRIES = 1024
 _PROCESS_SESSION_KEY = "process"
-_READ_BRANCHES_HINT = "Check that your account can read the branches."
 
 
 class SessionBranches:
-    """State of each caller's session branch, plus the instance's default branch.
+    """State of each caller's session branch.
 
     The branch name and its lock are keyed by the string from ``_session_key``
     (authenticated caller and MCP session id, else the server process). The maps
     keep at most ``max_entries`` idle keys and drop the least recently used idle
     key first. Active keys may temporarily exceed the limit; their branches and
     locks stay until all holders and waiters finish. A reset or recovery for one
-    key never disturbs another. The default branch is instance-wide.
+    key never disturbs another.
 
     The methods are for this module's functions; other modules use the
     module-level functions. ``cached_count`` and ``lock_count`` are read-only
@@ -63,10 +59,6 @@ class SessionBranches:
         self._locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
         # Number of tasks holding or waiting for each key's lock; a key is absent when unused.
         self._lock_users: dict[str, int] = {}
-        self._default_branch: str | None = None
-        self._default_branch_lock = asyncio.Lock()
-        # A new error for each lookup that could not connect; only its identity and address are used.
-        self._last_unreachable: ServerNotReachableError | None = None
 
     @property
     def cached_count(self) -> int:
@@ -141,30 +133,6 @@ class SessionBranches:
                 del users[key]
                 self._trim_branches()
                 self._trim_locks()
-
-    async def default_branch(self, lookup: Callable[[], Awaitable[str | None]]) -> str:
-        """Return the cached default branch, calling ``lookup`` until it reports one.
-
-        ``lookup`` returns ``None`` when Infrahub reports no default branch. The
-        ``main`` fallback is then returned but not cached, so the next call looks
-        the default branch up again. When a lookup cannot connect to Infrahub, the
-        callers that waited for it fail too, so they do not wait for their own
-        connection timeouts one after the other. A connection that is lost after
-        it was established fails only its own caller.
-        """
-        unreachable_before_lock = self._last_unreachable
-        async with self._default_branch_lock:
-            if self._default_branch is None:
-                if self._last_unreachable is not unreachable_before_lock:
-                    msg = "The default branch is not known: another request could not connect to Infrahub."
-                    raise ToolError(msg) from self._last_unreachable
-                try:
-                    self._default_branch = await lookup()
-                except ServerNotReachableError as exc:
-                    if isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)):
-                        self._last_unreachable = ServerNotReachableError(address=exc.address)
-                    raise
-            return self._default_branch or _FALLBACK_DEFAULT_BRANCH
 
 
 def _state(ctx: Context) -> tuple[AppContext, SessionBranches]:
@@ -294,7 +262,7 @@ def assert_writable_branch(branch: str, *, default_branch: str) -> None:
     Session branches (``mcp/session-...``) and feature branches bypass this
     guard — only the instance's default branch (typically ``main``) is
     blocked. The default branch is resolved from the Infrahub server via
-    ``client.branch.all()`` and cached by ``SessionBranches``.
+    ``client.branch.all()`` and cached on ``AppContext``.
     """
     if branch == default_branch:
         msg = (
@@ -374,26 +342,8 @@ async def _create_branch_fixed(app_ctx: AppContext, ctx: Context) -> str:
 
 
 async def _get_branch(ctx: Context, branch_name: str) -> BranchData:
-    async with explain_errors(ctx, _READ_BRANCHES_HINT):
+    async with explain_errors(ctx, READ_BRANCHES_HINT):
         return await get_client(ctx).branch.get(branch_name=branch_name)
-
-
-async def get_default_branch(ctx: Context) -> str:
-    """Return the Infrahub default branch name, lazily resolved via the SDK and cached.
-
-    Queries ``client.branch.all()`` and picks the branch with ``is_default=True``.
-    The name is cached on ``SessionBranches`` for the lifetime of the server process,
-    so the round-trip happens once. When Infrahub reports no default branch, ``main``
-    is returned and nothing is cached.
-    """
-    _, state = _state(ctx)
-
-    async def lookup() -> str | None:
-        async with explain_errors(ctx, _READ_BRANCHES_HINT):
-            branches = await get_client(ctx).branch.all()
-        return next((b.name for b in branches.values() if b.is_default), None)
-
-    return await state.default_branch(lookup)
 
 
 async def _stale_branch_reason(ctx: Context, branch_name: str) -> str | None:
