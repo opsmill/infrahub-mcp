@@ -23,6 +23,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -34,13 +35,14 @@ from dataclasses import dataclass
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import UUID, uuid4
 
 import anyio
 import httpx
 from infrahub_sdk import InfrahubClientSync
-from pydantic import BaseModel, ConfigDict
+from infrahub_sdk.recorder import NoRecorder
+from pydantic import AfterValidator, BaseModel, ConfigDict
 
 from infrahub_mcp.config import AuthMode  # noqa: TC001  # pydantic reads the annotation at run time
 
@@ -63,6 +65,9 @@ _PAYLOAD_FORMAT = "20261230"
 _MCP_VERSION = version("infrahub-mcp")
 _SEND_TIMEOUT_SECONDS = 10.0
 _STORE_ATTEMPTS = 5
+_MAX_VERSION_LENGTH = 32
+# The normalized form of PEP 440 without the local part, for example ``1.13.0rc1`` or ``1.13.0.dev2``.
+_PUBLIC_VERSION = re.compile(r"[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?")
 
 
 def is_telemetry_active(config: ServerConfig) -> bool:
@@ -97,14 +102,31 @@ class Usage(BaseModel):
     tools: dict[str, ToolUsage]
 
 
+def _uuid_or_none(value: str | None) -> str | None:
+    """Return the UUID in its canonical form, or ``None`` when ``value`` is not a UUID."""
+    try:
+        return str(UUID(value)) if value else None
+    except ValueError:
+        return None
+
+
+def _public_version_or_none(value: str | None) -> str | None:
+    """Return the version without its local part (after ``+``), or ``None`` when ``value`` is not a version."""
+    public = (value or "").partition("+")[0]
+    return public if len(public) <= _MAX_VERSION_LENGTH and _PUBLIC_VERSION.fullmatch(public) else None
+
+
 class UsageReport(BaseModel):
     """The ``data`` of a report: the complete list of what the server sends.
 
     ``mcp_deployment_id_stored`` is ``False`` when the identifier could not be stored and is
-    valid for this process only. The two ``infrahub_`` fields are ``None`` when they were not
-    known yet. ``usage`` is ``None`` in the report sent at startup. No field may be a float:
-    the receiver computes the checksum from the parsed JSON, and other languages write floats
-    differently.
+    valid for this process only. ``usage`` is ``None`` in the report sent at startup. No field
+    may be a float: the receiver computes the checksum from the parsed JSON, and other languages
+    write floats differently.
+
+    The two ``infrahub_`` fields are ``None`` when they were not known yet. Their values come from
+    whatever answers at the address of Infrahub, so the model replaces a value that is not a UUID or
+    not a version with ``None``: no other text can get into a report.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -112,8 +134,8 @@ class UsageReport(BaseModel):
     mcp_deployment_id: str
     mcp_deployment_id_stored: bool
     mcp_version: str
-    infrahub_deployment_id: str | None
-    infrahub_version: str | None
+    infrahub_deployment_id: Annotated[str | None, AfterValidator(_uuid_or_none)]
+    infrahub_version: Annotated[str | None, AfterValidator(_public_version_or_none)]
     transport: Transport
     auth_mode: AuthMode
     read_only: bool
@@ -414,6 +436,7 @@ class InfrahubInformation:
         self._reading = None
         result = reading.result()
         if isinstance(result, str):
+            self._due = True
             self._not_before = time.monotonic() + self._timings.infrahub_retry_delay
             logger.debug("Could not read the deployment ID and version of Infrahub: %s", result)
         else:
@@ -426,15 +449,26 @@ def _read_server_information(config: Config, request_timeout: float) -> ServerIn
 
     Creates a synchronous SDK client from the settings of the server's own client, so that the
     host name lookup stays in this thread. There is one attempt: a failed read is repeated later.
+    An answer without a valid deployment ID is a failed read, because it may not come from Infrahub.
+
+    The reason names only the type of an error. Its message can contain the address or the answer.
     """
     try:
         settings = config.model_copy(
-            update={"timeout": request_timeout, "retry_on_failure": False, "rate_limit_retry_enabled": False}
+            update={
+                "timeout": request_timeout,
+                "retry_on_failure": False,
+                "rate_limit_retry_enabled": False,
+                # An operator can turn these two on to debug the SDK. The first one prints each query to stdout,
+                # which must contain only MCP messages on stdio. The second one writes each request to a file.
+                "echo_graphql_queries": False,
+                "custom_recorder": NoRecorder(),
+            }
         )
         information = InfrahubClientSync(config=settings).get_server_information()
     except Exception as exc:  # noqa: BLE001  # whatever goes wrong here must not reach the server
-        return f"{type(exc).__name__}: {exc}"
-    return information if information.deployment_id else "Infrahub returned no deployment ID"
+        return type(exc).__name__
+    return information if _uuid_or_none(information.deployment_id) else "the answer contains no valid deployment ID"
 
 
 # ---------------------------------------------------------------------------
@@ -561,7 +595,7 @@ class TelemetryReporter:  # pylint: disable=too-many-instance-attributes  # join
                 mcp_deployment_id_stored=deployment_id.stored,
                 mcp_version=_MCP_VERSION,
                 infrahub_deployment_id=infrahub.deployment_id if infrahub else None,
-                infrahub_version=(infrahub.version or None) if infrahub else None,
+                infrahub_version=infrahub.version if infrahub else None,
                 transport=self._transport,
                 auth_mode=self._config.auth_mode,
                 read_only=self._config.read_only,

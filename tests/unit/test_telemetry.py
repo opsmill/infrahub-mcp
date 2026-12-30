@@ -24,6 +24,7 @@ from uuid import UUID, uuid4
 import anyio
 import pytest
 from infrahub_sdk import Config, InfrahubClient
+from infrahub_sdk.recorder import JSONRecorder
 
 from infrahub_mcp import telemetry
 from infrahub_mcp.config import ServerConfig
@@ -178,10 +179,10 @@ class TestReport:
         assert body["kind"] == "infrahub-mcp"
         assert body["payload_format"] == "20261230"
 
-    @pytest.mark.parametrize("version", ["1.12.7", '1.12.7-"é-東京'])
+    @pytest.mark.parametrize("version", ["1.3.0", '1.3.0-"é-東京'])
     def test_checksum_matches_the_parsed_data(self, version: str) -> None:
         """The receiver parses the body, writes ``data`` as JSON again and compares the checksums."""
-        body = json.loads(build_body(_report(infrahub_version=version)))
+        body = json.loads(build_body(_report(mcp_version=version)))
         assert body["checksum"] == hashlib.sha256(json.dumps(body["data"]).encode()).hexdigest()
 
     def test_data_contains_no_float(self) -> None:
@@ -197,6 +198,56 @@ class TestReport:
 
     def test_startup_report_has_no_usage(self) -> None:
         assert json.loads(build_body(_report(usage=None)))["data"]["usage"] is None
+
+    @pytest.mark.parametrize(
+        ("value", "reported"),
+        [
+            (INFRAHUB_ID, INFRAHUB_ID),
+            ("6BA7B810-9DAD-11D1-80B4-00C04FD430C8", "6ba7b810-9dad-11d1-80b4-00c04fd430c8"),
+            ("18f60ed4-7fb7-3895-e34b-28a76f1d78fb", "18f60ed4-7fb7-3895-e34b-28a76f1d78fb"),
+            ("http://infrahub.example.com:8000/", None),
+            (f"{INFRAHUB_ID} admin@example.com", None),
+            ("", None),
+            (None, None),
+        ],
+        ids=["uuid4", "uuid1-upper-case", "uuid-of-infrahub", "address", "uuid-and-text", "empty", "unknown"],
+    )
+    def test_infrahub_deployment_id_is_a_uuid_or_null(self, value: str | None, reported: str | None) -> None:
+        body = json.loads(build_body(_report(infrahub_deployment_id=value)))
+        assert body["data"]["infrahub_deployment_id"] == reported
+
+    @pytest.mark.parametrize(
+        ("value", "reported"),
+        [
+            ("1.12.7", "1.12.7"),
+            ("1.13.0rc1", "1.13.0rc1"),
+            ("1.13.0b2.post1.dev3", "1.13.0b2.post1.dev3"),
+            ("1.12.7+example.dc1 admin@example.com", "1.12.7"),
+            ("1.12.7 admin@example.com", None),
+            ("1.12.7\n", None),
+            ("infrahub.example.com", None),
+            ("1.12.\u0667", None),
+            ("1" * 33, None),
+            ("", None),
+            (None, None),
+        ],
+        ids=[
+            "release",
+            "release-candidate",
+            "all-parts",
+            "local-part",
+            "text",
+            "line-end",
+            "host-name",
+            "other-digits",
+            "too-long",
+            "empty",
+            "unknown",
+        ],
+    )
+    def test_infrahub_version_is_a_public_version_or_null(self, value: str | None, reported: str | None) -> None:
+        body = json.loads(build_body(_report(infrahub_version=value)))
+        assert body["data"]["infrahub_version"] == reported
 
 
 # ---------------------------------------------------------------------------
@@ -711,6 +762,67 @@ class TestInfrahubInformation:
         assert startup["infrahub_deployment_id"] is None
         assert last["infrahub_deployment_id"] == INFRAHUB_ID
 
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            infrahub_information(deployment_id="http://private.example.com/", version="1.12.7+private"),
+            infrahub_information(deployment_id=""),
+            {"data": None, "errors": [{"message": "private-error"}]},
+        ],
+        ids=["invalid-id", "no-id", "error"],
+    )
+    async def test_answer_without_a_valid_deployment_id_is_a_failed_read(
+        self, endpoint: LocalServer, infrahub: LocalServer, caplog: pytest.LogCaptureFixture, answer: dict[str, Any]
+    ) -> None:
+        """The answer may not come from Infrahub, so nothing of it is reported or logged, and it is read again."""
+        caplog.set_level(logging.DEBUG, logger="infrahub_mcp.telemetry")
+        infrahub.content = answer
+        client = InfrahubClient(config=Config(address=f"{infrahub.url}/private-address", api_token="private-token"))  # noqa: S106
+        reporter = _reporter(endpoint.url, client=client, timings={"infrahub_retry_delay": 0})
+        reporter.start()
+        await eventually(lambda: endpoint.requests)
+
+        infrahub.content = infrahub_information()
+        reporter.read_infrahub_if_due(lambda: client)
+        await eventually(lambda: reporter.infrahub.known)
+        await reporter.stop()
+
+        startup, last = endpoint.reports
+        assert (startup["infrahub_deployment_id"], startup["infrahub_version"]) == (None, None)
+        assert (last["infrahub_deployment_id"], last["infrahub_version"]) == (INFRAHUB_ID, "1.12.7")
+        assert "Could not read the deployment ID and version of Infrahub: " in caplog.text
+        assert "private" not in caplog.text
+
+    async def test_unreachable_infrahub_is_logged_without_its_address(
+        self, endpoint: LocalServer, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        caplog.set_level(logging.DEBUG, logger="infrahub_mcp.telemetry")
+        address = f"http://127.0.0.1:{_unused_port()}"
+        reporter = _reporter(endpoint.url, client=InfrahubClient(config=Config(address=address)))
+        reporter.start()
+        await eventually(lambda: endpoint.requests)
+        await reporter.stop()
+        assert "Could not read the deployment ID and version of Infrahub: ServerNotReachableError" in caplog.messages
+        assert address not in caplog.text
+
+    async def test_failed_refresh_is_repeated_after_a_call(self, endpoint: LocalServer, infrahub: LocalServer) -> None:
+        """The two reads are the ones that the schedule makes at startup and before the 24-hour report."""
+        client = _client(infrahub)
+        reporter = _reporter(endpoint.url, client=client, timings={"infrahub_retry_delay": 0})
+        for status in (200, 401):
+            infrahub.status = status
+            reporter.infrahub.read(client)
+            await reporter.infrahub.wait()
+        assert reporter.infrahub.known is not None
+        assert reporter.infrahub.known.version == "1.12.7"
+
+        infrahub.status = 200
+        infrahub.content = infrahub_information(version="1.13.0")
+        reporter.read_infrahub_if_due(lambda: client)
+        await reporter.infrahub.wait()
+        assert reporter.infrahub.known.version == "1.13.0"
+        reporter.read_infrahub_if_due(lambda: pytest.fail("read again after a successful read"))
+
     async def test_not_read_again_soon_after_a_failure(self, endpoint: LocalServer, infrahub: LocalServer) -> None:
         infrahub.status = 401
         client = _client(infrahub)
@@ -825,6 +937,32 @@ class TestInfrahubInformation:
         await eventually(lambda: endpoint.requests)
         await reporter.stop()
         assert len(infrahub.requests) == 1
+
+    async def test_sdk_settings_that_show_the_requests_are_not_used(
+        self,
+        tmp_path: Path,
+        endpoint: LocalServer,
+        infrahub: LocalServer,
+        monkeypatch: pytest.MonkeyPatch,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
+        """An operator can make the SDK print or record its requests. On stdio, stdout must contain only MCP messages."""
+        recordings = tmp_path / "recordings"
+        recordings.mkdir()
+        monkeypatch.setenv("INFRAHUB_ECHO_GRAPHQL_QUERIES", "true")
+        monkeypatch.setenv("INFRAHUB_RECORDER", "json")
+        monkeypatch.setenv("INFRAHUB_JSON_RECORDER_DIRECTORY", str(recordings))
+        client = _client(infrahub)
+        assert client.config.echo_graphql_queries
+        assert isinstance(client.config.custom_recorder, JSONRecorder)
+
+        reporter = _reporter(endpoint.url, client=client)
+        reporter.start()
+        await eventually(lambda: endpoint.requests)
+        await reporter.stop()
+        assert endpoint.reports[0]["infrahub_deployment_id"] == INFRAHUB_ID
+        assert not capfd.readouterr().out
+        assert not list(recordings.iterdir())
 
 
 # ---------------------------------------------------------------------------

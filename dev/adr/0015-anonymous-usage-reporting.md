@@ -34,6 +34,13 @@ counts the tool calls and the sessions.
 - **The `UsageReport` model is the complete list of fields.** It rejects any other field. A new
   field needs a public announcement first. No field may be a float, because the endpoint
   computes the checksum from the parsed JSON.
+- **The model checks the two values that come from Infrahub.** Any system can answer at
+  `INFRAHUB_ADDRESS`, so these values could contain a name or an address. The model
+  sends a deployment ID only when it is a UUID, and of the version only the public part of a
+  PEP 440 version, without the local part after `+`. It replaces any other value with
+  `null`. An answer without a valid deployment ID is a failed read, as an answer without a
+  deployment ID is: the server reports nothing from it and reads the values again after a later
+  successful tool call.
 - **The envelope is the one of Infrahub** (`kind`, `payload_format`, `data`, `checksum`), so the
   same endpoint service receives both products.
 - **The middleware is registered directly after `MetricsMiddleware`**, outside
@@ -55,7 +62,9 @@ counts the tool calls and the sessions.
 - **All blocking work runs in daemon threads with synchronous clients**: the HTTP request to
   the endpoint, the read of the Infrahub deployment ID with the synchronous SDK client, and
   the access to the identifier file. The interpreter does not wait for a daemon thread at
-  exit. Each report is sent once, and a failed send is dropped.
+  exit. Each report is sent once, and a failed send is dropped. The SDK client for this read
+  ignores the SDK settings that print or record requests, because on stdio the standard output must
+  contain only MCP messages.
 - **The report at shutdown has a budget of 1.5 seconds**, protected from cancellation, so that
   it is sent before an MCP client kills the process.
 - **`SIGTERM` and `SIGINT` also start the last report.** Without a handler, the lifespan of the

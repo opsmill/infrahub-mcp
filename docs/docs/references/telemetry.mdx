@@ -98,8 +98,8 @@ The `data` part of a report contains these fields and no others:
 | `mcp_deployment_id` | Random identifier of this installation of the MCP server, from the [identifier file](#identifier-file) | `"3f8a1c52-6d0b-4e97-9b41-7c2e5da08f63"` |
 | `mcp_deployment_id_stored` | `true` when the identifier is in the identifier file. `false` when it is valid only until the server stops | `true` |
 | `mcp_version` | Version of the MCP server | `"1.4.0"` |
-| `infrahub_deployment_id` | Deployment ID of the Infrahub instance that the MCP server is connected to. `null` when the MCP server has not read it yet | `"b7d94e10-25c8-4f3a-8a6e-91f0c3d7e254"` |
-| `infrahub_version` | Version of that Infrahub instance. `null` when the MCP server has not read it yet | `"1.12.7"` |
+| `infrahub_deployment_id` | Deployment ID of the Infrahub instance that the MCP server is connected to. Always a UUID. `null` when the MCP server has not read a valid one yet | `"b7d94e10-25c8-4f3a-8a6e-91f0c3d7e254"` |
+| `infrahub_version` | Version number of that Infrahub instance. `null` when the MCP server has not read it yet, or when the value is [not a version number](#deployment-id-and-version-of-infrahub) | `"1.12.7"` |
 | `transport` | `"stdio"` or `"streamable-http"` | `"stdio"` |
 | `auth_mode` | Name of the [authentication mode](./configuration.mdx#authentication-and-authorization): `"none"`, `"oidc"`, `"token-passthrough"` or `"basic-passthrough"` | `"none"` |
 | `read_only` | Whether read-only mode is on | `false` |
@@ -290,7 +290,12 @@ In the `token-passthrough` and `basic-passthrough` modes, the server has no Infr
 - After the first successful tool call, the server reads the two values in the background, with the credentials of that request. It does not keep the credentials after the read. The next report contains the values.
 - After each 24-hour report, the server reads the values once more, in the same way, after the next successful tool call.
 
-In all modes, when a read fails, the server reads the values again after a later successful tool call, at least 60 seconds after the failed read.
+In all modes, when a read fails, the server reads the values again after a later successful tool call, at least 60 seconds after the failed read. Until then, the reports contain the values of the last successful read, or `null` when there was none.
+
+The two values come from the system that answers at `INFRAHUB_ADDRESS`, so the server checks them before it reports them:
+
+- The deployment ID must be a UUID. An answer without a valid deployment ID is a failed read, and the server reports neither of its values.
+- The version must be a version number of at most 32 characters, such as `1.12.7` or `1.13.0rc1`. The server removes a `+` and the text after it. When the rest is not a version number, the server reports the deployment ID, and `infrahub_version` is `null`.
 
 ## Turn off the reports of Infrahub
 

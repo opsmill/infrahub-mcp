@@ -180,7 +180,8 @@ not sent.
   installation in the data directory of the user.
 - `InfrahubInformation` reads the deployment ID and version of Infrahub: with the
   shared client at startup, or with the client of a request after a successful
-  tool call in the passthrough modes.
+  tool call in the passthrough modes. `UsageReport` replaces a deployment ID that
+  is not a UUID, and a version that is not a version number, with `null`.
 - `ReportSender` logs each report at debug level and sends it once.
 - `TelemetryReporter` joins these parts. `start()` runs the schedule in the
   background, and `stop()` sends the last report within the shutdown budget.
