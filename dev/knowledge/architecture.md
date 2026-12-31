@@ -87,7 +87,8 @@ resources and middleware share:
 - `connection.py`: the only module that reads `INFRAHUB_ADDRESS`,
   `INFRAHUB_API_TOKEN`, `INFRAHUB_USERNAME` and `INFRAHUB_PASSWORD` from the
   environment (`env_get()`, `infrahub_address()`). It also checks them at
-  startup and returns the Infrahub client for a request (`get_client()`).
+  startup and returns the Infrahub client for a request (`get_client()`) or
+  only its SDK settings (`get_client_config()`).
   `resolve_client()` lets a schema read reuse that request's client, and
   `get_default_branch()` caches the name of the default branch on `AppContext`.
 - `infrahub_errors.py`: what each error of `infrahub-sdk` and `httpx` means.
@@ -250,9 +251,10 @@ not sent.
 - `load_deployment_id()` reads or creates the random identifier of the
   installation in the data directory of the user.
 - `InfrahubInformation` reads the deployment ID and version of Infrahub: with the
-  shared client at startup, or with the client of a request after a successful
-  tool call in the passthrough modes. `UsageReport` replaces a deployment ID that
-  is not a UUID, and a version that is not a version number, with `null`.
+  settings of the shared client at startup, or with the credentials of a request
+  after a successful tool call in the passthrough modes. `UsageReport` replaces a
+  deployment ID that is not a UUID, and a version that is not a version number,
+  with `null`.
 - `ReportSender` logs each report at debug level and sends it once.
 - `TelemetryReporter` joins these parts. `start()` runs the schedule in the
   background, and `stop()` sends the last report within the shutdown budget.

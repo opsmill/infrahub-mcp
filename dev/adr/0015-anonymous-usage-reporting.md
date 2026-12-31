@@ -76,7 +76,9 @@ counts the tool calls and the sessions.
 - **All blocking work runs in daemon threads with synchronous clients**: the HTTP request to
   the endpoint, the read of the Infrahub deployment ID with the synchronous SDK client, and
   the access to the identifier file. The interpreter does not wait for a daemon thread at
-  exit. Each report is sent once, and a failed send is dropped. The SDK client for this read
+  exit. Each report is sent once, and a failed send is dropped. The SDK client is also created in
+  the thread, because it then loads the TLS certificates from disk, which can take long. A request
+  only provides the SDK settings: `get_client_config()` in `connection.py`. The SDK client for this read
   ignores the SDK settings that print or record requests, because on stdio the standard output must
   contain only MCP messages.
 - **The report at shutdown has a budget of 1.5 seconds**, protected from cancellation, so that
@@ -110,7 +112,7 @@ counts the tool calls and the sessions.
   A handler that a program installs later stays in place when the server stops. No other signal
   starts the last report, for example `SIGHUP` when a terminal is closed. On Windows, another
   process ends the server without a signal, so there is no last report in that case.
-- **In the passthrough modes, the deployment ID of Infrahub is read with the client of a
+- **In the passthrough modes, the deployment ID of Infrahub is read with the credentials of a
   request**, after a successful tool call. The startup report contains `null`. The
   credentials are not kept after the read.
 - **Containers keep the identifier in a named volume.** The published `docker-compose.yml`

@@ -55,7 +55,7 @@ from infrahub_sdk.exceptions import ServerNotReachableError
 from mcp import MCPError
 
 from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token, get_user_from_token
-from infrahub_mcp.connection import MISSING_BASIC_MSG, MISSING_TOKEN_MSG, get_client
+from infrahub_mcp.connection import MISSING_BASIC_MSG, MISSING_TOKEN_MSG, get_client_config
 from infrahub_mcp.constants import (
     AUTH_MODE_BASIC_PASSTHROUGH,
     AUTH_MODE_OIDC,
@@ -701,7 +701,7 @@ class UsageTelemetryMiddleware(Middleware):
             if validated_session_id(ctx) is None:
                 telemetry.usage.record_call_without_session_id()
             if isinstance(result, ToolResult) and not failed:
-                telemetry.read_infrahub_if_due(lambda: get_client(ctx))
+                telemetry.read_infrahub_if_due(lambda: get_client_config(ctx))
 
     @staticmethod
     @contextmanager

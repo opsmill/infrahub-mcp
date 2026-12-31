@@ -424,19 +424,19 @@ class InfrahubInformation:
         """Make the next ``read_if_due`` read the values again."""
         self._due = True
 
-    def read_if_due(self, get_client: Callable[[], InfrahubClient]) -> None:
+    def read_if_due(self, get_settings: Callable[[], Config]) -> None:
         """Start a read when the values are unknown or marked as due, and return immediately.
 
-        ``get_client`` is called only when a read starts.
+        ``get_settings`` is called only when a read starts.
         """
         if self._due and self._reading is None and time.monotonic() >= self._not_before:
-            self.read(get_client())
+            self.read(get_settings())
 
-    def read(self, client: InfrahubClient) -> None:
-        """Start a read with the address and credentials of ``client``, unless one is running."""
+    def read(self, settings: Config) -> None:
+        """Start a read with the address and credentials in the SDK ``settings``, unless one is running."""
         if self._reading is None:
             self._reading = _run_in_daemon_thread(
-                partial(_read_server_information, client.config, self._timings.infrahub_read_timeout)
+                partial(_read_server_information, settings, self._timings.infrahub_read_timeout)
             )
             self._reading.add_done_callback(self._finish)
 
@@ -460,8 +460,8 @@ class InfrahubInformation:
 def _read_server_information(config: Config, request_timeout: float) -> ServerInfo | str:
     """Read the deployment ID and version of Infrahub, or return the reason for the failure. Never raises.
 
-    Creates a synchronous SDK client from the settings of the server's own client, so that the
-    host name lookup stays in this thread. There is one attempt: a failed read is repeated later.
+    Creates a synchronous SDK client, so that the TLS certificates are loaded and the host name is looked
+    up in this thread. There is one attempt: a failed read is repeated later.
     An answer without a valid deployment ID is a failed read, because it may not come from Infrahub.
 
     The reason names only the type of an error. Its message can contain the address or the answer.
@@ -520,15 +520,15 @@ class TelemetryReporter:  # pylint: disable=too-many-instance-attributes  # join
         """Start the reporting schedule in the background and return immediately."""
         self._schedule = asyncio.create_task(self._run_schedule(), name="infrahub-mcp-telemetry")
 
-    def read_infrahub_if_due(self, get_client: Callable[[], InfrahubClient]) -> None:
+    def read_infrahub_if_due(self, get_settings: Callable[[], Config]) -> None:
         """Start reading the deployment ID of Infrahub when it is unknown or due for a refresh.
 
-        Call this after a successful tool call. ``get_client`` returns the client of that request. It is
-        called before this method returns, and only when a read starts. The credentials of that client
-        are not kept after the read.
+        Call this after a successful tool call. ``get_settings`` returns the SDK settings for that request,
+        with its credentials. It is called before this method returns, and only when a read starts, so it
+        must not block. The credentials are not kept after the read.
         """
         try:
-            self.infrahub.read_if_due(get_client)
+            self.infrahub.read_if_due(get_settings)
         except Exception:
             logger.debug("Could not start reading the deployment ID of Infrahub.", exc_info=True)
 
@@ -587,7 +587,7 @@ class TelemetryReporter:  # pylint: disable=too-many-instance-attributes  # join
     async def _read_with_shared_client(self) -> None:
         """Read the deployment ID and version of Infrahub, unless every request has its own credentials."""
         if self._client is not None:
-            self.infrahub.read(self._client)
+            self.infrahub.read(self._client.config)
             await self.infrahub.wait()
 
     def _load_deployment_id(self) -> asyncio.Future[DeploymentId]:

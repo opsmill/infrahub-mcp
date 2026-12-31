@@ -112,8 +112,12 @@ def identifier_file(data_home: Path) -> Path:
     return data_home / "infrahub-mcp" / "deployment_id"
 
 
-def _client(infrahub: LocalServer, token: str = "server-token") -> InfrahubClient:  # noqa: S107
-    return InfrahubClient(config=Config(address=infrahub.url, api_token=token))
+def _settings(infrahub: LocalServer, token: str = "server-token") -> Config:  # noqa: S107
+    return Config(address=infrahub.url, api_token=token)
+
+
+def _client(infrahub: LocalServer) -> InfrahubClient:
+    return InfrahubClient(config=_settings(infrahub))
 
 
 def _reporter(
@@ -792,7 +796,7 @@ class TestInfrahubInformation:
         await eventually(lambda: endpoint.requests)
 
         infrahub.status = 200
-        reporter.read_infrahub_if_due(lambda: client)
+        reporter.read_infrahub_if_due(lambda: client.config)
         await eventually(lambda: reporter.infrahub.known)
         await reporter.stop()
 
@@ -821,7 +825,7 @@ class TestInfrahubInformation:
         await eventually(lambda: endpoint.requests)
 
         infrahub.content = infrahub_information()
-        reporter.read_infrahub_if_due(lambda: client)
+        reporter.read_infrahub_if_due(lambda: client.config)
         await eventually(lambda: reporter.infrahub.known)
         await reporter.stop()
 
@@ -849,14 +853,14 @@ class TestInfrahubInformation:
         reporter = _reporter(endpoint.url, client=client, timings={"infrahub_retry_delay": 0})
         for status in (200, 401):
             infrahub.status = status
-            reporter.infrahub.read(client)
+            reporter.infrahub.read(client.config)
             await reporter.infrahub.wait()
         assert reporter.infrahub.known is not None
         assert reporter.infrahub.known.version == "1.12.7"
 
         infrahub.status = 200
         infrahub.content = infrahub_information(version="1.13.0")
-        reporter.read_infrahub_if_due(lambda: client)
+        reporter.read_infrahub_if_due(lambda: client.config)
         await reporter.infrahub.wait()
         assert reporter.infrahub.known.version == "1.13.0"
         reporter.read_infrahub_if_due(lambda: pytest.fail("read again after a successful read"))
@@ -874,21 +878,21 @@ class TestInfrahubInformation:
 
     async def test_one_read_at_a_time(self, endpoint: LocalServer, infrahub: LocalServer) -> None:
         infrahub.answering.clear()
-        created: list[InfrahubClient] = []
+        created: list[Config] = []
 
-        def get_client() -> InfrahubClient:
-            created.append(_client(infrahub, token=CALLER_TOKEN))
+        def get_settings() -> Config:
+            created.append(_settings(infrahub, token=CALLER_TOKEN))
             return created[-1]
 
         reporter = _reporter(endpoint.url, auth_mode="token-passthrough", transport="streamable-http")
         for _ in range(5):
-            reporter.read_infrahub_if_due(get_client)
+            reporter.read_infrahub_if_due(get_settings)
         await eventually(lambda: infrahub.requests)
-        reporter.read_infrahub_if_due(get_client)
+        reporter.read_infrahub_if_due(get_settings)
         assert len(created) == 1
         infrahub.answering.set()
         await eventually(lambda: reporter.infrahub.known)
-        reporter.read_infrahub_if_due(get_client)
+        reporter.read_infrahub_if_due(get_settings)
         assert len(created) == 1, "not read again once it is known"
         assert len(infrahub.requests) == 1
 
@@ -900,7 +904,7 @@ class TestInfrahubInformation:
         await eventually(lambda: endpoint.requests)
         assert not infrahub.requests
 
-        reporter.read_infrahub_if_due(lambda: _client(infrahub, token=CALLER_TOKEN))
+        reporter.read_infrahub_if_due(lambda: _settings(infrahub, token=CALLER_TOKEN))
         await eventually(lambda: reporter.infrahub.known)
         await reporter.stop()
 
@@ -915,7 +919,7 @@ class TestInfrahubInformation:
         caplog.set_level(logging.DEBUG, logger="infrahub_mcp.telemetry")
         infrahub.status = status
         reporter = _reporter(endpoint.url, auth_mode="token-passthrough", transport="streamable-http")
-        reporter.read_infrahub_if_due(lambda: _client(infrahub, token=CALLER_TOKEN))
+        reporter.read_infrahub_if_due(lambda: _settings(infrahub, token=CALLER_TOKEN))
         await eventually(lambda: reporter.infrahub.known or "Could not read the deployment ID" in caplog.text)
         gc.collect()
         assert not [item for item in gc.get_objects() if isinstance(item, Config) and item.api_token == CALLER_TOKEN]
@@ -948,21 +952,21 @@ class TestInfrahubInformation:
         self, endpoint: LocalServer, infrahub: LocalServer
     ) -> None:
         reporter = _reporter(endpoint.url, auth_mode="token-passthrough", timings={"report_interval": 0.05})
-        reporter.read_infrahub_if_due(lambda: _client(infrahub))
+        reporter.read_infrahub_if_due(lambda: _settings(infrahub))
         await eventually(lambda: reporter.infrahub.known)
         reporter.start()
         await eventually(lambda: len(endpoint.requests) >= 3)
         infrahub.content = infrahub_information(version="1.13.0")
-        reporter.read_infrahub_if_due(lambda: _client(infrahub))
+        reporter.read_infrahub_if_due(lambda: _settings(infrahub))
         await eventually(lambda: endpoint.reports[-1]["infrahub_version"] == "1.13.0")
         await reporter.stop()
 
-    async def test_error_of_get_client_does_not_reach_the_call(self, endpoint: LocalServer) -> None:
-        def get_client() -> InfrahubClient:
+    async def test_error_of_get_settings_does_not_reach_the_call(self, endpoint: LocalServer) -> None:
+        def get_settings() -> Config:
             msg = "no credentials"
             raise ValueError(msg)
 
-        _reporter(endpoint.url, auth_mode="token-passthrough").read_infrahub_if_due(get_client)
+        _reporter(endpoint.url, auth_mode="token-passthrough").read_infrahub_if_due(get_settings)
 
     async def test_sdk_retries_are_not_used(
         self, endpoint: LocalServer, infrahub: LocalServer, monkeypatch: pytest.MonkeyPatch
@@ -1296,7 +1300,7 @@ async def test_unexpected_error_does_not_reach_the_server(
     reporter = _reporter(endpoint.url)
     reporter.start()
     await eventually(lambda: caplog.messages)
-    reporter.read_infrahub_if_due(lambda: _client(endpoint))
+    reporter.read_infrahub_if_due(lambda: _settings(endpoint))
     await reporter.stop()
     assert caplog.messages == [
         "Usage reporting stopped because of an unexpected error.",

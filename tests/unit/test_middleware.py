@@ -7,12 +7,16 @@ import importlib
 import json
 import logging
 import pkgutil
+import ssl
+import time
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Generator, Sequence
+    from collections.abc import AsyncGenerator, Callable, Generator, Sequence
+
+    from tests.utils import LocalServer
 
 import httpx
 import mcp.types as mt
@@ -35,7 +39,7 @@ from opentelemetry import trace
 
 import infrahub_mcp.middleware as middleware_module
 import infrahub_mcp.tools
-from infrahub_mcp.auth import _passthrough_token, set_passthrough_token
+from infrahub_mcp.auth import _passthrough_token, set_passthrough_basic, set_passthrough_token
 from infrahub_mcp.config import ServerConfig
 from infrahub_mcp.context import AppContext
 from infrahub_mcp.mcp_tasks import RUNS_AS_TASK, InfrahubTasksExtension
@@ -61,6 +65,7 @@ from infrahub_mcp.middleware import (
 from infrahub_mcp.prompts.prompts import mcp as prompts_mcp
 from infrahub_mcp.session_branch import SessionBranches
 from infrahub_mcp.telemetry import TelemetryReporter
+from tests.utils import eventually, infrahub_information
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -2062,16 +2067,62 @@ class TestUsageTelemetryMiddleware:
         assert list_tools.call_count == 1
 
     async def test_infrahub_is_read_after_a_successful_call_only(self) -> None:
-        """The read uses the Infrahub client of the request."""
+        """The read uses the SDK settings of the client for the request."""
         server = self._server()
-        clients: list[object] = []
-        with patch.object(self.reporter, "read_infrahub_if_due", lambda get_client: clients.append(get_client())):
+        settings: list[object] = []
+        with patch.object(self.reporter, "read_infrahub_if_due", lambda get_settings: settings.append(get_settings())):
             async with Client(server) as client:
                 await client.call_tool("raises_tool_error", {}, raise_on_error=False)
                 await client.call_tool("returns_error_result", {}, raise_on_error=False)
-                assert not clients
+                assert not settings
                 await client.call_tool("get_nodes", {})
-        assert clients == [self.app_context.client]
+        assert self.app_context.client is not None
+        assert settings == [self.app_context.client.config]
+
+    @pytest.mark.parametrize("auth_mode", ["token-passthrough", "basic-passthrough"])
+    async def test_slow_tls_certificates_do_not_delay_the_call(
+        self, monkeypatch: pytest.MonkeyPatch, start_server: Callable[..., LocalServer], auth_mode: str
+    ) -> None:
+        """The read of the deployment ID loads the TLS certificates, which takes long with a slow disk or a large file."""
+        infrahub = start_server(content={**infrahub_information(), "access_token": "a", "refresh_token": "r"})
+        monkeypatch.setenv("INFRAHUB_ADDRESS", infrahub.url)
+        create_context = ssl.create_default_context
+        loaded: list[bool] = []
+
+        def load_slowly(*args: Any, **kwargs: Any) -> ssl.SSLContext:
+            time.sleep(0.3)
+            loaded.append(True)
+            return create_context(*args, **kwargs)
+
+        monkeypatch.setattr(ssl, "create_default_context", load_slowly)
+        pauses: list[float] = []
+
+        async def tick() -> None:
+            while True:
+                before = time.monotonic()
+                await asyncio.sleep(0.001)
+                pauses.append(time.monotonic() - before)
+
+        set_passthrough_token("caller-token")
+        set_passthrough_basic(("caller", "password"))
+        async with Client(self._server(auth_mode=auth_mode)) as client:
+            await client.list_tools()
+            timer = asyncio.create_task(tick())
+            started = time.monotonic()
+            await client.call_tool("get_nodes", {})
+            duration = time.monotonic() - started
+            assert not loaded, "the answer does not wait for the certificates"
+            await eventually(lambda: self.reporter.infrahub.known)
+            timer.cancel()
+        assert loaded
+        assert duration < 0.25
+        assert max(pauses) < 0.25
+        expected = {
+            "token-passthrough": ("x-infrahub-key", "caller-token"),
+            "basic-passthrough": ("authorization", "Bearer a"),
+        }
+        name, value = expected[auth_mode]
+        assert infrahub.requests[-1].headers[name] == value
 
     @pytest.mark.parametrize(
         ("mode", "stateless", "sessions"),
