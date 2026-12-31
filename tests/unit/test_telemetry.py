@@ -1222,43 +1222,35 @@ class TestUsageReporting:
         assert endpoint.reports[-1]["usage"] is not None
 
     @pytest.mark.parametrize("host", ["own-handler", "handler-of-the-event-loop", "keyboard-interrupt", "asyncio-run"])
-    async def test_server_in_a_host_program_that_continues_after_sigint(self, endpoint: LocalServer, host: str) -> None:
-        """The program runs the server with ``Client(server)``. The last report contains the calls after SIGINT."""
+    async def test_server_in_a_host_program_that_continues_after_sigint(
+        self, endpoint: LocalServer, monkeypatch: pytest.MonkeyPatch, host: str
+    ) -> None:
+        """The program runs the server with ``Client(server)``. The reports contain all calls after SIGINT."""
+        monkeypatch.setattr(telemetry, "TelemetryTimings", partial(TelemetryTimings, report_interval=0.05))
         before = signal.getsignal(signal.SIGINT)
+        handled: list[bool] = []
         try:
             if host == "own-handler":
-                signal.signal(signal.SIGINT, lambda *_: None)
+                signal.signal(signal.SIGINT, lambda *_: handled.append(True))
             elif host == "handler-of-the-event-loop":
-                asyncio.get_running_loop().add_signal_handler(signal.SIGINT, lambda: None)
+                asyncio.get_running_loop().add_signal_handler(signal.SIGINT, handled.append, True)
             elif host == "keyboard-interrupt":
                 signal.signal(signal.SIGINT, signal.default_int_handler)
             async with self._client_of_a_host_program(endpoint) as client:
-                await eventually(lambda: endpoint.requests)
                 await client.call_tool("get_nodes", {})
                 # Python and ``asyncio.run`` stop the program with an exception, which the program can catch.
                 with contextlib.suppress(KeyboardInterrupt, asyncio.CancelledError):
                     signal.raise_signal(signal.SIGINT)
-                    await asyncio.sleep(0.05)
+                    await eventually(lambda: handled)
+                # A report that SIGINT started could contain the next call, but not the one after it.
+                for calls in (2, 3):
+                    await client.call_tool("get_nodes", {})
+                    await eventually(lambda calls=calls: sum(self._calls(endpoint)) == calls)
                 await client.call_tool("get_nodes", {})
         finally:
             asyncio.get_running_loop().remove_signal_handler(signal.SIGINT)
             signal.signal(signal.SIGINT, before)
-        assert self._calls(endpoint) == [0, 2]
-
-    async def test_schedule_continues_after_sigint_in_a_host_program(
-        self, endpoint: LocalServer, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(telemetry, "TelemetryTimings", partial(TelemetryTimings, report_interval=0.05))
-        before = signal.signal(signal.SIGINT, lambda *_: None)
-        try:
-            async with self._client_of_a_host_program(endpoint) as client:
-                await eventually(lambda: endpoint.requests)
-                signal.raise_signal(signal.SIGINT)
-                await asyncio.sleep(0.05)
-                await client.call_tool("get_nodes", {})
-                await eventually(lambda: sum(self._calls(endpoint)) == 1)
-        finally:
-            signal.signal(signal.SIGINT, before)
+        assert sum(self._calls(endpoint)) == 4
 
     async def test_outside_the_main_thread(self, endpoint: LocalServer) -> None:
         async def serve() -> None:

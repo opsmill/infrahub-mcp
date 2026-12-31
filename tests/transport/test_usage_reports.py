@@ -53,13 +53,17 @@ class ServerProcess:
     url: str
     output: list[dict[str, Any]] = field(default_factory=list)
 
-    async def send(self, method: str, *, timeout: float = 20, **params: Any) -> dict[str, Any]:  # noqa: ASYNC109
-        """Send a request on the standard input and return the next message on the standard output."""
+    def write(self, method: str, **params: Any) -> None:
+        """Send a request on the standard input, without waiting for the answer."""
         assert self.process.stdin is not None
-        assert self.process.stdout is not None
         message = {"jsonrpc": "2.0", "id": len(self.output), "method": method, "params": params}
         self.process.stdin.write(f"{json.dumps(message)}\n".encode())
-        line = await asyncio.wait_for(self.process.stdout.readline(), timeout)
+
+    async def send(self, method: str, **params: Any) -> dict[str, Any]:
+        """Send a request on the standard input and return the next message on the standard output."""
+        assert self.process.stdout is not None
+        self.write(method, **params)
+        line = await asyncio.wait_for(self.process.stdout.readline(), 20)
         self.output.append(json.loads(line))
         return self.output[-1]
 
@@ -240,18 +244,25 @@ async def test_stdio_server_sends_the_last_report_before_a_signal_ends_it(
 
 
 async def test_sigint_keeps_its_effect_on_a_stdio_server(launch: Callable[..., Awaitable[ServerProcess]]) -> None:
-    """The server sends the last report at once. It ends when the MCP client closes stdin, with the status of SIGINT.
-
-    It answers no request in between, so no call is missing in the last report.
-    """
+    """The server sends the last report at once. It ends when the MCP client closes stdin, with the status of SIGINT."""
     server = await launch("stdio")
     await eventually(lambda: server.endpoint.requests)
     server.process.send_signal(signal.SIGINT)
     await eventually(lambda: len(server.endpoint.requests) == 2)
-    with pytest.raises(TimeoutError):
-        await server.send("tools/call", timeout=0.2, name="query_graphql", arguments=QUERY)
     assert await server.close_stdin() == -signal.SIGINT
     assert len(server.endpoint.requests) == 2
+
+
+async def test_stdio_server_answers_no_request_after_sigint(launch: Callable[..., Awaitable[ServerProcess]]) -> None:
+    """The next request ends the server, so no call is missing in the last report."""
+    server = await launch("stdio")
+    await eventually(lambda: server.endpoint.requests)
+    server.process.send_signal(signal.SIGINT)
+    await eventually(lambda: len(server.endpoint.requests) == 2)
+    server.write("tools/call", name="query_graphql", arguments=QUERY)
+    assert await server.exit_status() == -signal.SIGINT
+    assert server.process.stdout is not None
+    assert not await server.process.stdout.read()
     assert not server.infrahub.requests[1:], "Infrahub received only the query for the startup report"
 
 
@@ -320,7 +331,7 @@ async def test_passthrough_server_reads_infrahub_after_the_first_call(
 async def test_repeated_initialize_requests_are_one_session(launch: Callable[..., Awaitable[ServerProcess]]) -> None:
     """The first session is initialized twice, the second one after a refused attempt, and the third one once."""
     server = await launch("streamable-http")
-    async with httpx.AsyncClient(trust_env=False, headers=MCP_HEADERS) as http:
+    async with httpx.AsyncClient(trust_env=False, headers=MCP_HEADERS, timeout=20) as http:
         for attempts in ([True, True], [False, True], [True]):
             session: dict[str, str] = {}
             for valid in attempts:

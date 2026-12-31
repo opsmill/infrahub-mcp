@@ -8,7 +8,7 @@ import json
 import logging
 import pkgutil
 import ssl
-import time
+import threading
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -2087,36 +2087,37 @@ class TestUsageTelemetryMiddleware:
         infrahub = start_server(content={**infrahub_information(), "access_token": "a", "refresh_token": "r"})
         monkeypatch.setenv("INFRAHUB_ADDRESS", infrahub.url)
         create_context = ssl.create_default_context
+        release = threading.Event()
+        loading_threads: list[int] = []
         loaded: list[bool] = []
 
         def load_slowly(*args: Any, **kwargs: Any) -> ssl.SSLContext:
-            time.sleep(0.3)
+            loading_threads.append(threading.get_ident())
+            # The timeout ends the test when the event loop itself loads the certificates.
+            release.wait(5)
             loaded.append(True)
             return create_context(*args, **kwargs)
 
         monkeypatch.setattr(ssl, "create_default_context", load_slowly)
-        pauses: list[float] = []
+        ran_while_loading: list[bool] = []
 
-        async def tick() -> None:
+        async def unrelated_task() -> None:
             while True:
-                before = time.monotonic()
+                ran_while_loading.append(bool(loading_threads) and not loaded)
                 await asyncio.sleep(0.001)
-                pauses.append(time.monotonic() - before)
 
         set_passthrough_token("caller-token")
         set_passthrough_basic(("caller", "password"))
         async with Client(self._server(auth_mode=auth_mode)) as client:
-            await client.list_tools()
-            timer = asyncio.create_task(tick())
-            started = time.monotonic()
-            await client.call_tool("get_nodes", {})
-            duration = time.monotonic() - started
+            task = asyncio.create_task(unrelated_task())
+            assert (await client.call_tool("get_nodes", {})).data == "nodes"
             assert not loaded, "the answer does not wait for the certificates"
+            await eventually(lambda: any(ran_while_loading))
+            assert threading.get_ident() not in loading_threads
+            assert not loaded
+            release.set()
             await eventually(lambda: self.reporter.infrahub.known)
-            timer.cancel()
-        assert loaded
-        assert duration < 0.25
-        assert max(pauses) < 0.25
+            task.cancel()
         expected = {
             "token-passthrough": ("x-infrahub-key", "caller-token"),
             "basic-passthrough": ("authorization", "Bearer a"),
