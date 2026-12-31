@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 **Date:** 2026-12-29
-**Author:** Claude Code. No maintainer has approved these decisions yet.
+**Author:** Claude Code. A maintainer decided that skills are off by default. No maintainer has approved the other decisions yet.
 
 ## Context
 
@@ -19,6 +19,8 @@ With the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skill
 An operator turns skills on with `INFRAHUB_MCP_SKILLS_ENABLED`. The reason is the effect on clients that do not support skills. Each skill adds two entries to `resources/list`: `SKILL.md`, and `_manifest`, which lists the files of the skill. Every connected client receives them: seven entries instead of three in write mode, and five in read-only mode.
 
 When skills are off, the server does not advertise the extension, and `resources/list` does not change.
+
+If a later release turns skills on by default, the server can leave the skill files out of `resources/list`: in a test, `skills/list`, `skills/get` and reading a file still worked. A client with a protocol revision before 2026-07-28 then has no way to discover the skill files.
 
 ### Two skills
 
@@ -125,7 +127,6 @@ FastMCP supports this, and the text could then name the access mode of the serve
 
 ## Open Points
 
-- Whether skills become on by default. The longer `resources/list` is the reason against it. The server can leave the skill files out of that list: in a test, `skills/list`, `skills/get` and reading a file still worked. A client with a protocol revision before 2026-07-28 then has no way to discover the skill files.
 - What happens to `infrahub-analyzing-data`. A user who has both gets two skills for one question. A change to that skill is a decision for the maintainers of opsmill/infrahub-skills.
 - Whether `get_schema` returns which relationships delete their peers, and what is branch-agnostic. The schema of Infrahub contains both, but no tool or resource of this server returns them. `make-infra-change` therefore tells the agent to warn the user before every deletion, and not to say that nothing changes before the merge.
 - The skills were not run against an Infrahub instance, and no MCP client such as Claude Code has loaded them. The tests use the FastMCP client. The statements about Infrahub, such as the maximum of 500 entries for `find_reachable`, come from its source code at [commit 14da002](https://github.com/opsmill/infrahub/commit/14da002dc4cf545a2c2a00a819e7131ad613df2e). No test finds a later change in Infrahub.
