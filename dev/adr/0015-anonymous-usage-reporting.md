@@ -90,9 +90,9 @@ counts the tool calls and the sessions.
   - `SIGTERM` on streamable HTTP ends the process after uvicorn has closed its connections, because
     uvicorn then puts the earlier handler back and raises the signal again.
   - `SIGINT` on stdio stops the server, but the lifespan exits only when the MCP client closes the
-    standard input, because a thread reads it. The client can end the process before that. On
-    streamable HTTP, uvicorn stops the server after `SIGINT` and the lifespan exits, so no handler is
-    needed.
+    standard input or sends another message, because a thread reads the standard input. The server does
+    not answer this message. The client can end the process before that. On streamable HTTP, uvicorn
+    stops the server after `SIGINT` and the lifespan exits, so no handler is needed.
 - **A signal is taken over only when it stops the server.** Nothing is reported after the last
   report, so the calls of a server that continues to run would be missing. In every other case the
   handler of the signal is not touched, and the last report is sent when the lifespan exits:

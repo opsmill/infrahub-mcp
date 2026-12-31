@@ -683,7 +683,8 @@ class _SignalHandlers:
     - SIGTERM on HTTP ends the process after uvicorn has closed the connections, because uvicorn then
       puts the earlier handler back and raises the signal again.
     - SIGINT on stdio stops the server, but the lifespan exits only when the MCP client closes the standard
-      input, because a thread reads it. The client can end the process before that.
+      input or sends another message, because a thread reads the standard input. The client can end the
+      process before that.
 
     SIGTERM still ends the process with the status of that signal, at most ``budget`` seconds later.
 
