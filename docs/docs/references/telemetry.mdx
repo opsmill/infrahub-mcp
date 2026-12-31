@@ -107,7 +107,7 @@ The `data` part of a report contains these fields and no others:
 | `mcp_deployment_id` | Random identifier of this installation of the MCP server, from the [identifier file](#identifier-file) | `"3f8a1c52-6d0b-4e97-9b41-7c2e5da08f63"` |
 | `mcp_deployment_id_stored` | `true` when the identifier is in the identifier file. `false` when it is valid only until the server stops | `true` |
 | `mcp_version` | Version of the MCP server | `"1.4.0"` |
-| `infrahub_deployment_id` | Deployment ID of the Infrahub instance that the MCP server is connected to. Always a UUID. `null` when the MCP server has not read a valid one yet | `"b7d94e10-25c8-4f3a-8a6e-91f0c3d7e254"` |
+| `infrahub_deployment_id` | Deployment ID of the Infrahub instance that the MCP server is connected to. Always a UUID. `null` when the MCP server has not read a valid one yet. OpsMill can use it to [link the report to the reports of Infrahub](#link-to-the-reports-of-infrahub) | `"b7d94e10-25c8-4f3a-8a6e-91f0c3d7e254"` |
 | `infrahub_version` | Version number of that Infrahub instance. `null` when the MCP server has not read it yet, or when the value is [not a version number](#deployment-id-and-version-of-infrahub) | `"1.12.7"` |
 | `transport` | `"stdio"` or `"streamable-http"` | `"stdio"` |
 | `auth_mode` | Name of the [authentication mode](./configuration.mdx#authentication-and-authorization): `"none"`, `"oidc"`, `"token-passthrough"` or `"basic-passthrough"` | `"none"` |
@@ -117,8 +117,6 @@ The `data` part of a report contains these fields and no others:
 | `usage.sessions_opened` | Number of MCP sessions opened. `null` when they could not be counted | `1` |
 | `usage.tools.<tool>.calls` | Number of finished calls of this tool. Only the tools that were called are listed | `12` |
 | `usage.tools.<tool>.failed_calls` | Number of those calls that failed | `1` |
-
-`infrahub_deployment_id` is the same identifier that Infrahub sends in its own usage reports. OpsMill can therefore match the reports of an MCP server with the reports of the Infrahub instance it is connected to.
 
 `usage.sessions_opened` depends on the transport:
 
@@ -170,6 +168,14 @@ The report is sent in a JSON document with three more fields:
   "checksum": "10cf17a3643b5f7b9abac60d748c8df261d5ebd53ae8077b21fb7b1728226d0d"
 }
 ```
+
+### Link to the reports of Infrahub
+
+`infrahub_deployment_id` is the same identifier that Infrahub sends in its [own usage reports](#turn-off-the-reports-of-infrahub). OpsMill can therefore match the reports of an MCP server with the reports of the Infrahub instance it is connected to.
+
+OpsMill can also link the reports of the MCP server to an IP address in this way. When Infrahub sends a usage report, the OpsMill endpoint forwards the deployment ID and the full source IP address of that request to a service of another company. This is the address from which Infrahub sends its reports, not the address of the machine that runs the MCP server. The endpoint does not forward the reports of the MCP server to that service.
+
+To prevent this link, [turn reporting off](#turn-reporting-off) on the MCP server. When you turn off only the reports of Infrahub, the reports that Infrahub sent earlier can still be linked.
 
 ## Data that is never in a report
 
@@ -337,6 +343,8 @@ The endpoint stores the fields of the report, together with this data about the 
 - The `payload_format` of the report.
 
 The endpoint receives the full source address with the request, as every HTTPS server does, and shortens it before it stores the report. The endpoint runs on Cloudflare, and its request logs are turned on. This page describes the stored reports only, not the request logs.
+
+OpsMill can also link the reports to the full IP address from which Infrahub sends its own reports, as described in [Link to the reports of Infrahub](#link-to-the-reports-of-infrahub).
 
 ## Related reading
 
