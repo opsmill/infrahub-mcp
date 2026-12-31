@@ -18,6 +18,15 @@ CURRENT_DIRECTORY = Path(__file__).parent.resolve()
 ROOT_DIRECTORY = CURRENT_DIRECTORY.parent.resolve()
 
 INFRAHUB_ID = "17f0a3c2-0000-4000-8000-000000000001"
+MCP_HEADERS = {"Accept": "application/json, text/event-stream"}
+
+
+def initialize_request(*, valid: bool = True) -> dict[str, Any]:
+    """Return the JSON-RPC message that opens an MCP session, or one that the server refuses."""
+    params: dict[str, Any] = {"protocolVersion": "2025-06-18", "capabilities": {}}
+    if valid:
+        params["clientInfo"] = {"name": "test", "version": "1"}
+    return {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": params}
 
 
 @dataclass

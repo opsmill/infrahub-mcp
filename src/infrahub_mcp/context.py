@@ -101,3 +101,13 @@ def validated_session_id(ctx: Context) -> str | None:
     connection = getattr(session, "_connection", None)
     session_id = getattr(connection, "session_id", None)
     return session_id if isinstance(session_id, str) and session_id else None
+
+
+def is_session_initialized(ctx: Context) -> bool:
+    """Return whether an earlier ``initialize`` request of this MCP session succeeded.
+
+    The MCP SDK accepts another ``initialize`` request in a session that is already initialized. It
+    sets ``client_params`` after the middleware has returned the result of the request.
+    """
+    session = getattr(ctx.request_context, "session", None)
+    return getattr(session, "client_params", None) is not None

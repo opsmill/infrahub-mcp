@@ -62,7 +62,7 @@ from infrahub_mcp.constants import (
     AUTH_MODE_TOKEN_PASSTHROUGH,
     PASSTHROUGH_AUTH_MODES,
 )
-from infrahub_mcp.context import get_app_context, validated_session_id
+from infrahub_mcp.context import get_app_context, is_session_initialized, validated_session_id
 from infrahub_mcp.infrahub_errors import find_infrahub_error
 from infrahub_mcp.telemetry import is_telemetry_active
 
@@ -75,6 +75,7 @@ if TYPE_CHECKING:
     from fastmcp_tasks.models import CreateTaskResult
 
     from infrahub_mcp.config import ServerConfig
+    from infrahub_mcp.telemetry import TelemetryReporter
 
 logger = logging.getLogger("infrahub_mcp.middleware")
 
@@ -660,11 +661,15 @@ class UsageTelemetryMiddleware(Middleware):
         context: MiddlewareContext[mt.InitializeRequest],
         call_next: CallNext[mt.InitializeRequest, mt.InitializeResult | None],
     ) -> mt.InitializeResult | None:
-        result = await call_next(context)
+        ctx = context.fastmcp_context
+        telemetry: TelemetryReporter | None = None
         with self._log_errors():
-            ctx = context.fastmcp_context
-            telemetry = get_app_context(ctx).telemetry if ctx is not None else None
-            if ctx is not None and telemetry is not None and validated_session_id(ctx) is not None:
+            # Read before the request is handled, because a client can initialize its session again.
+            if ctx is not None and validated_session_id(ctx) is not None and not is_session_initialized(ctx):
+                telemetry = get_app_context(ctx).telemetry
+        result = await call_next(context)
+        if telemetry is not None:
+            with self._log_errors():
                 telemetry.usage.record_session_opened()
         return result
 

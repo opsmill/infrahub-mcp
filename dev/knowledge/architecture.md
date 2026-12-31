@@ -79,7 +79,8 @@ resources and middleware share:
 - `context.py`: the `AppContext` dataclass, `get_app_context()`, which
   returns it from a FastMCP `Context`, and `runs_as_task()`, which tells whether
   the tool runs as an MCP task. `validated_session_id()` returns the MCP
-  session id that the transport issued for a request, if any.
+  session id that the transport issued for a request, if any, and
+  `is_session_initialized()` tells whether that session is already initialized.
 - `session_branch.py`: the session-branch lifecycle. It keys each caller's
   branch, creates it on the first write, checks it before reuse, recovers it
   after a merge or deletion, and resets or switches it. The state lives in

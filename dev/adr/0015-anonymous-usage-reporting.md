@@ -65,7 +65,8 @@ counts the tool calls and the sessions.
   succeeds. The `tasks/*` requests that read or cancel a task are not tool calls and are not
   recorded.
 - **Sessions are counted only when the count is right.** On stdio, one process is one session.
-  On streamable HTTP, the count is the number of `initialize` requests that opened a session.
+  On streamable HTTP, the count is the number of `initialize` requests that opened a session. A
+  client can send `initialize` again in the same session, and this request is not counted.
   When a tool call in the period had no session identifier issued by the transport (stateless
   HTTP, or protocol version 2026-07-28, see
   [ADR 0009](0009-session-branch-key-without-mcp-sessions.md)), the report contains `null`.

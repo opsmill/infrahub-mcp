@@ -65,7 +65,7 @@ from infrahub_mcp.middleware import (
 from infrahub_mcp.prompts.prompts import mcp as prompts_mcp
 from infrahub_mcp.session_branch import SessionBranches
 from infrahub_mcp.telemetry import TelemetryReporter
-from tests.utils import eventually, infrahub_information
+from tests.utils import MCP_HEADERS, eventually, infrahub_information, initialize_request
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -2141,6 +2141,38 @@ class TestUsageTelemetryMiddleware:
             async with http.client(mode=mode):
                 pass
         assert self.reporter.usage.take().sessions_opened == sessions
+
+    @pytest.mark.parametrize(
+        ("requests", "sessions"),
+        [
+            pytest.param([("a", True), ("a", True)], 1, id="repeated"),
+            pytest.param([("a", True), ("b", True)], 2, id="two-sessions"),
+            pytest.param([("a", False), ("a", True)], 1, id="failed-then-successful"),
+            pytest.param([("a", True), ("a", False), ("a", True)], 1, id="repeated-after-a-failure"),
+            pytest.param([("a", False)], 0, id="failed"),
+        ],
+    )
+    async def test_session_counts_once(self, requests: list[tuple[str, bool]], sessions: int) -> None:
+        """A client can send ``initialize`` again in a session that is already open."""
+        session_ids: dict[str, str] = {}
+        async with asgi_server(self._server()) as http, http.http_client() as client:
+            for session, valid in requests:
+                sent_id = {"Mcp-Session-Id": session_ids[session]} if session in session_ids else {}
+                message = initialize_request(valid=valid)
+                response = await client.post(http.url, json=message, headers={**MCP_HEADERS, **sent_id})
+                assert ("serverInfo" in response.text) is valid
+                session_ids[session] = response.headers["mcp-session-id"]
+        assert len(set(session_ids.values())) == len(session_ids)
+        assert self.reporter.usage.take().sessions_opened == sessions
+
+    async def test_error_while_reading_the_session_does_not_reach_the_client(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        read = MagicMock(side_effect=RuntimeError("cannot read"))
+        monkeypatch.setattr(middleware_module, "is_session_initialized", read)
+        async with asgi_server(self._server()) as http, http.client(mode="legacy") as client:
+            assert (await client.call_tool("get_nodes", {})).data == "nodes"
+        read.assert_called_once()
 
     async def test_initialize_without_session_id_opens_no_session(self) -> None:
         async with asgi_server(self._server(), stateless_http=True) as http, http.client(mode="legacy"):

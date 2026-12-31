@@ -25,7 +25,7 @@ from fastmcp_tasks import call_tool_task
 from mcp import MCPError
 
 from infrahub_mcp.server import mcp
-from tests.utils import INFRAHUB_ID, eventually, infrahub_information
+from tests.utils import INFRAHUB_ID, MCP_HEADERS, eventually, infrahub_information, initialize_request
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
@@ -65,8 +65,7 @@ class ServerProcess:
 
     async def initialize(self) -> None:
         """Open an MCP session on stdio."""
-        client = {"name": "test", "version": "1"}
-        await self.send("initialize", protocolVersion="2025-06-18", capabilities={}, clientInfo=client)
+        await self.send("initialize", **initialize_request()["params"])
 
     async def close_stdin(self) -> int:
         """Stop a stdio server as MCP clients do, and return its exit status."""
@@ -316,6 +315,22 @@ async def test_passthrough_server_reads_infrahub_after_the_first_call(
     startup, last = server.endpoint.reports
     assert (startup["infrahub_deployment_id"], startup["infrahub_version"]) == (None, None)
     assert (last["infrahub_deployment_id"], last["infrahub_version"]) == (INFRAHUB_ID, "1.12.7")
+
+
+async def test_repeated_initialize_requests_are_one_session(launch: Callable[..., Awaitable[ServerProcess]]) -> None:
+    """The first session is initialized twice, the second one after a refused attempt, and the third one once."""
+    server = await launch("streamable-http")
+    async with httpx.AsyncClient(trust_env=False, headers=MCP_HEADERS) as http:
+        for attempts in ([True, True], [False, True], [True]):
+            session: dict[str, str] = {}
+            for valid in attempts:
+                message = initialize_request(valid=valid)
+                response = await http.post(f"{server.url}/mcp", json=message, headers=session)
+                assert ("serverInfo" in response.text) is valid
+                session = {"Mcp-Session-Id": response.headers["mcp-session-id"]}
+    server.process.send_signal(signal.SIGTERM)
+    await server.exit_status()
+    assert server.endpoint.reports[-1]["usage"] == {"sessions_opened": 3, "tools": {}}
 
 
 async def test_call_that_runs_as_a_task_is_in_the_last_report(
