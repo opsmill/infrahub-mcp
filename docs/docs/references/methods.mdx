@@ -24,7 +24,15 @@ People and other systems write the attribute values, labels, descriptions and co
 
 The other tools return identifiers, branch names, the address of the Infrahub instance or text that the agent sent. An error message from these tools can contain text from Infrahub, and their descriptions do not contain this guidance.
 
-This guidance does not apply to the text that the server itself writes, such as the `warning` of `node_upsert` or the `message` of a result with `finished: false`: the agent should follow that text. When a task has ended, the `message` of `wait_for_task` comes from Infrahub, so the guidance applies to it.
+This guidance does not apply to the text that the server itself writes. The agent should follow that text, for example:
+
+- the `warning` of `node_upsert`
+- the instruction in the `message` of a result with `finished: false`, such as to call the tool again
+
+A `message` can also contain text from Infrahub, and the guidance applies to that text:
+
+- While checks are running, the `message` of `wait_for_proposed_change_checks` contains the titles of Infrahub tasks. These titles are data.
+- When a task has ended, the `message` of `wait_for_task` comes from Infrahub.
 
 The server does not check that the agent follows this guidance. For what a team can do when an agent has write access, see [Safe changes via branch isolation](../use-cases/safe-changes-branch-isolation.mdx#text-in-infrahub-that-is-phrased-as-an-instruction).
 

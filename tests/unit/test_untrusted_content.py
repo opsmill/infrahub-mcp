@@ -67,7 +67,7 @@ asyncio.run(main())
 """
 
 
-def _client_view(read_only: bool) -> dict[str, Any]:
+def _client_view(read_only: bool, python_optimize: str = "") -> dict[str, Any]:
     # Drop inherited Infrahub settings (credentials, auth mode, transport) so a
     # developer's exported environment cannot change how the child server starts.
     env = {
@@ -76,6 +76,7 @@ def _client_view(read_only: bool) -> dict[str, Any]:
         "INFRAHUB_API_TOKEN": "unused",
         "INFRAHUB_MCP_ENV_FILE": "",
         "INFRAHUB_MCP_READ_ONLY": "true" if read_only else "false",
+        "PYTHONOPTIMIZE": python_optimize,
     }
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", _READ_CLIENT_VIEW], env=env, capture_output=True, text=True, check=True, timeout=60
@@ -192,6 +193,18 @@ def test_read_only_agent_prompt_contains_the_rule_without_write_tools(read_only_
     text = read_only_mode["prompts"]["infrahub_agent"]
     assert untrusted_content_rule(read_only=True) in text
     assert _WRITE_TOOL_SENTENCE not in text
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_server_without_docstrings_describes_the_tools_with_the_notice(
+    write_mode: dict[str, Any], read_only_mode: dict[str, Any], read_only: bool
+) -> None:
+    """Python removes every docstring with ``PYTHONOPTIMIZE=2``."""
+    expected = (read_only_mode if read_only else write_mode)["tools"]
+
+    tools = _client_view(read_only=read_only, python_optimize="2")["tools"]
+
+    assert tools == {name: None if name in _EXEMPT_TOOLS else UNTRUSTED_CONTENT_NOTICE for name in expected}
 
 
 def test_decorator_refuses_a_function_without_docstring() -> None:

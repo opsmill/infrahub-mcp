@@ -59,9 +59,11 @@ in the server instructions and in two prompts.
   from the log of the task in Infrahub. The server also writes its own text in
   results and errors, and the agent should follow that text:
   - the `warning` of `node_upsert`
-  - the `message` of `wait_for_task` and `wait_for_proposed_change_checks` with
-    `finished: false`, which says what to do next
-    ([ADR 0012](0012-mcp-tasks-for-long-operations.md))
+  - the instruction in the `message` of `wait_for_task` and
+    `wait_for_proposed_change_checks` with `finished: false`, such as to call the
+    tool again ([ADR 0012](0012-mcp-tasks-for-long-operations.md)). The titles of
+    running tasks in the `message` of `wait_for_proposed_change_checks` come from
+    Infrahub, so they are data
   - the `message` of `get_branch_diff`
   - the remediation of an error
 - **Each tool that returns text stored in Infrahub carries the notice in its
@@ -152,7 +154,7 @@ also limit what a generator writes was not tested.
   that text.
 - A text that the server writes can contain text from Infrahub, and the result
   does not mark which part comes from Infrahub. With `finished: false`, the
-  `message` of `wait_for_proposed_change_checks` contains the titles of the
+  `message` of `wait_for_proposed_change_checks` can contain the titles of the
   running tasks, and Infrahub writes the names of generators, checks and nodes in
   these titles. The `infrahub_agent` prompt tells the agent to follow this
   `message`, and the rule in the same prompt tells it that names stored in
