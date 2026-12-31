@@ -1750,6 +1750,114 @@ class TestForcedRevalidationDebounce:
         mock_client._get.assert_not_awaited()
 
 
+class TestRevalidate:
+    """``get_cached_branch_schema(revalidate=True)``: for a read that must not use an old schema."""
+
+    @pytest.mark.anyio
+    async def test_change_is_found_inside_the_skip_window(
+        self, mock_ctx: MagicMock, app_ctx: AppContext, mock_client: MagicMock, clock: _FakeClock
+    ) -> None:
+        old_schema, new_schema = _make_branch_schema(schema_hash="H1"), _make_branch_schema(schema_hash="H2")
+        app_ctx.schema_cache["main"] = _entry(
+            old_schema, fetched_at_monotonic=clock.now - 10, last_attempt_monotonic=clock.now - 10
+        )
+        mock_client._get.return_value = _make_response(json_body={"main": "H2"})
+        mock_client.schema._fetch.return_value = new_schema
+
+        assert await get_cached_branch_schema(mock_ctx) is old_schema
+        assert await get_cached_branch_schema(mock_ctx, revalidate=True) is new_schema
+        clock.advance(1)
+        assert await get_cached_branch_schema(mock_ctx, revalidate=True) is new_schema  # debounced
+
+        assert _summary_probes(mock_client) == 1
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("failure", [httpx.NetworkError("down"), _UNREACHABLE, _NOT_RESPONSIVE])
+    async def test_stale_schema_is_not_returned_after_a_failure(
+        self,
+        mock_ctx: MagicMock,
+        app_ctx: AppContext,
+        mock_client: MagicMock,
+        clock: _FakeClock,
+        failure: Exception,
+    ) -> None:
+        schema = _make_branch_schema(schema_hash="H1")
+        app_ctx.schema_cache["main"] = _entry(
+            schema, fetched_at_monotonic=clock.now - 10, last_attempt_monotonic=clock.now - 10
+        )
+        mock_client._get.side_effect = failure
+
+        for _ in range(3):  # a failed check, then inside its debounce, then inside the throttle
+            with pytest.raises(ToolError, match="temporarily unavailable") as error:
+                await get_cached_branch_schema(mock_ctx, revalidate=True)
+            assert isinstance(error.value.__cause__, ServerNotReachableError) == (failure is _UNREACHABLE)
+            clock.advance(1.5)
+
+        assert mock_client._get.await_count == 1
+        assert await get_cached_branch_schema(mock_ctx) is schema  # a read without it still gets the schema
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        ("answer", "changed"),
+        [
+            pytest.param(_make_response(json_body={"main": "H1"}), False, id="same-hash"),
+            pytest.param(_make_response(json_body={"main": "H2"}), True, id="other-hash"),
+            pytest.param(_make_response(status_code=404), True, id="no-summary-endpoint"),
+        ],
+    )
+    async def test_disabled_cache_fetches_the_schema_only_when_its_hash_changed(
+        self,
+        mock_ctx: MagicMock,
+        app_ctx: AppContext,
+        mock_client: MagicMock,
+        answer: MagicMock,
+        changed: bool,
+    ) -> None:
+        app_ctx.config = _make_config(schema_cache_enabled=False)
+        old_schema, new_schema = _make_branch_schema(schema_hash="H1"), _make_branch_schema(schema_hash="H2")
+        mock_client.schema.cache["main"] = old_schema
+        mock_client._get.return_value = answer
+        mock_client.schema._fetch.return_value = new_schema
+
+        result = await get_cached_branch_schema(mock_ctx, revalidate=True)
+
+        assert result is (new_schema if changed else old_schema)
+        assert mock_client.schema.cache["main"] is result
+        assert mock_client.schema._fetch.await_count == changed
+        assert _summary_probes(mock_client) == 1
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(
+        ("failure", "error"),
+        [
+            pytest.param(401, AuthenticationError, id="401"),
+            pytest.param(403, AuthenticationError, id="403"),
+            pytest.param(400, BranchNotFoundError, id="deleted-branch"),
+            pytest.param(503, ToolError, id="503"),
+            pytest.param(_UNREACHABLE, ToolError, id="unreachable"),
+        ],
+    )
+    async def test_disabled_cache_does_not_return_a_schema_that_was_not_checked(
+        self,
+        mock_ctx: MagicMock,
+        app_ctx: AppContext,
+        mock_client: MagicMock,
+        failure: int | Exception,
+        error: type[Exception],
+    ) -> None:
+        app_ctx.config = _make_config(schema_cache_enabled=False)
+        mock_client.schema.cache["main"] = _make_branch_schema(schema_hash="H1")
+        if isinstance(failure, int):
+            mock_client._get.return_value = _make_response(status_code=failure)
+        else:
+            mock_client._get.side_effect = failure
+
+        with pytest.raises(error):
+            await get_cached_branch_schema(mock_ctx, revalidate=True)
+
+        mock_client.schema._fetch.assert_not_awaited()
+
+
 # ---------------------------------------------------------------------------
 # US3 — Resilience
 # ---------------------------------------------------------------------------

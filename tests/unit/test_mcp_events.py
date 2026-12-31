@@ -560,6 +560,72 @@ class TestKind:
         assert _ids(result) == [router]
 
     @pytest.mark.parametrize("schema_cache_enabled", [True, False])
+    async def test_schema_change_of_an_existing_kind(
+        self, infrahub: FakeInfrahub, clock: Clock, schema_cache_enabled: bool
+    ) -> None:
+        """The server keeps a schema for longer than the two minutes that a poll reads again."""
+        config = ServerConfig(schema_cache_enabled=schema_cache_enabled, schema_cache_ttl=300)
+        async with _connect(clock, config) as subscribe:
+            subscription = subscribe(_CREATED, kind=GENERIC)
+            await subscription.start()
+            infrahub.generics[GENERIC] = [SITE, INTERFACE]
+            infrahub.add_node_event(ago(20), kind=DEVICE)
+            site = infrahub.add_node_event(ago(10), kind=SITE)
+            results = []
+            for _ in range(8):
+                results.append(await subscription.poll())
+                clock.advance(_POLL_INTERVAL)
+
+        assert [_ids(result) for result in results] == [[site], *[[]] * 7]
+        assert not any(result.truncated for result in results)
+
+    async def test_schema_change_directly_after_a_check_is_found_by_the_next_poll(
+        self, infrahub: FakeInfrahub, clock: Clock
+    ) -> None:
+        """The server checks the schema of a branch at most once in two seconds."""
+        async with _connect(clock) as subscribe:
+            subscription = subscribe(_CREATED, kind=GENERIC)
+            await subscription.start()
+            infrahub.add_node_event(ago(50), kind="InfraUnknown")
+            await subscription.poll()
+            infrahub.generics[GENERIC].append(SITE)
+            clock.advance(1)
+            site = infrahub.add_node_event(NOW, kind=SITE)
+            during = await subscription.poll()
+            clock.advance(_POLL_INTERVAL)
+            result = await subscription.poll()
+
+        assert (during.events, during.truncated) == ([], False)
+        assert (_ids(result), result.truncated) == ([site], False)
+
+    @pytest.mark.parametrize("kind", [GENERIC, DEVICE])
+    @pytest.mark.parametrize(
+        "config",
+        [
+            pytest.param({"schema_cache_ttl": 0}, id="ttl-0"),
+            pytest.param({"schema_cache_ttl": 300}, id="ttl-300"),
+            pytest.param({"schema_cache_enabled": False}, id="cache-disabled"),
+        ],
+    )
+    async def test_poll_checks_the_schema_once_for_all_the_other_kinds(
+        self, infrahub: FakeInfrahub, clock: Clock, config: dict[str, Any], kind: str
+    ) -> None:
+        others = [f"InfraOther{number}" for number in range(40)]
+        infrahub.kinds += others
+        async with _connect(clock, ServerConfig(**config)) as subscribe:
+            subscription = subscribe(_CREATED, kind=kind)
+            await subscription.start()
+            infrahub.requests.clear()
+            device = infrahub.add_node_event(ago(59))
+            for number in range(160):
+                infrahub.add_node_event(ago(50 - number / 10), kind=others[number % 40])
+            result = await subscription.poll()
+
+        assert _ids(result) == [device]
+        assert len(infrahub.queries) == 1 + 4
+        assert infrahub.requests == {"/api/schema/summary": 1}
+
+    @pytest.mark.parametrize("schema_cache_enabled", [True, False])
     async def test_schema_is_read_only_for_an_event_of_another_kind(
         self, infrahub: FakeInfrahub, clock: Clock, schema_cache_enabled: bool
     ) -> None:
@@ -593,9 +659,12 @@ class TestKind:
 
         assert error.value.code == INVALID_PARAMS
 
-    async def test_branch_deleted_during_the_subscription(self, infrahub: FakeInfrahub, clock: Clock) -> None:
+    @pytest.mark.parametrize("schema_cache_enabled", [True, False])
+    async def test_branch_deleted_during_the_subscription(
+        self, infrahub: FakeInfrahub, clock: Clock, schema_cache_enabled: bool
+    ) -> None:
         """Its last events are still sent, with the kinds that inherit from the generic on the default branch."""
-        async with _connect(clock) as subscribe:
+        async with _connect(clock, ServerConfig(schema_cache_enabled=schema_cache_enabled)) as subscribe:
             subscription = subscribe(_CREATED, kind=GENERIC, branch="feature")
             await subscription.start()
             infrahub.add_node_event(ago(40), kind=SITE, branch="feature")
@@ -806,6 +875,36 @@ class TestOutage:
         assert all((poll.events, poll.cursor) == ([], before.cursor) for poll in during)
         assert _ids(result) == [event]
 
+    @pytest.mark.parametrize("failure", [httpx.Response(503), ServerNotReachableError(address=ADDRESS)])
+    @pytest.mark.parametrize(
+        "config",
+        [
+            pytest.param({"schema_cache_ttl": 0}, id="ttl-0"),
+            pytest.param({"schema_cache_ttl": 300}, id="ttl-300"),
+            pytest.param({"schema_cache_enabled": False}, id="cache-disabled"),
+        ],
+    )
+    async def test_event_of_another_kind_waits_until_the_schema_can_be_checked(
+        self, infrahub: FakeInfrahub, clock: Clock, config: dict[str, Any], failure: Any
+    ) -> None:
+        """The events can be read, but the known schema can be too old to tell which ones to send."""
+        async with _connect(clock, ServerConfig(**config)) as subscribe:
+            subscription = subscribe(_CREATED, kind=GENERIC)
+            await subscription.start()
+            cursor = subscription.cursor
+            infrahub.generics[GENERIC].append(SITE)
+            site = infrahub.add_node_event(ago(10), kind=SITE)
+            infrahub.failure = lambda path: failure if path.startswith("/api/schema") else None
+            during = []
+            for _ in range(5):
+                during.append(await subscription.poll())
+                clock.advance(_POLL_INTERVAL)
+            infrahub.failure = lambda _: None
+            result = await subscription.poll()
+
+        assert all((poll.events, poll.cursor, poll.truncated) == ([], cursor, False) for poll in during)
+        assert (_ids(result), result.truncated) == ([site], False)
+
     @pytest.mark.parametrize("status", [401, 403])
     @pytest.mark.parametrize("cursor", [None, _cursor(ago(60))])
     async def test_refused_credentials_end_the_subscription(
@@ -918,6 +1017,46 @@ class TestTokenPassthrough:
                     used.append(set(infrahub.tokens))
 
         assert used == [{"alice"}, {"bob"}, {"alice"}]
+
+    @pytest.mark.parametrize("schema_cache_ttl", [0, 300])
+    async def test_schema_change_is_found_with_one_check_for_each_poll(
+        self, infrahub: FakeInfrahub, clock: Clock, schema_cache_ttl: int
+    ) -> None:
+        config = ServerConfig(auth_mode="token-passthrough", schema_cache_ttl=schema_cache_ttl)
+        async with serve_http(_server(config), config) as connect:
+            headers = {"Authorization": "Bearer alice"}
+            async with connect(headers, extensions=[EventsClientExtension()]) as client:
+                subscription = Subscription(client, clock, _CREATED, kind=GENERIC)
+                await subscription.start()
+                infrahub.requests.clear()
+                for kind in (SITE, "InfraOther", "InfraUnknown"):
+                    infrahub.add_node_event(ago(50), kind=kind)
+                unchanged = await subscription.poll()
+                requests = dict(infrahub.requests)
+                infrahub.generics[GENERIC].append(SITE)
+                clock.advance(_POLL_INTERVAL)
+                site = infrahub.add_node_event(NOW, kind=SITE, node_id=new_id(5))
+                changed = await subscription.poll()
+
+        assert unchanged.events == []
+        assert requests == {"/api/schema/summary": 1}
+        assert _ids(changed)[-1] == site
+
+    async def test_token_that_was_revoked_ends_the_subscription_at_the_check_of_the_schema(
+        self, infrahub: FakeInfrahub, clock: Clock
+    ) -> None:
+        config = ServerConfig(auth_mode="token-passthrough")
+        async with serve_http(_server(config), config) as connect:
+            headers = {"Authorization": "Bearer alice"}
+            async with connect(headers, extensions=[EventsClientExtension()]) as client:
+                subscription = Subscription(client, clock, _CREATED, kind=GENERIC)
+                await subscription.start()
+                infrahub.add_node_event(ago(10), kind=SITE)
+                infrahub.failure = lambda path: httpx.Response(401) if path.startswith("/api/schema") else None
+                with pytest.raises(MCPError) as error:
+                    await subscription.poll()
+
+        assert error.value.code == _FORBIDDEN
 
     async def test_missing_token_is_refused(self, infrahub: FakeInfrahub, clock: Clock) -> None:
         config = ServerConfig(auth_mode="token-passthrough")

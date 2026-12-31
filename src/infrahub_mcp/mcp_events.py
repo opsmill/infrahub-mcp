@@ -17,7 +17,6 @@ This module owns:
 from __future__ import annotations
 
 import logging
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Self, override
@@ -351,15 +350,20 @@ _EVENT_TYPES: dict[str, type[_InfrahubEvent]] = {
 
 
 class _KindFilter:
-    """Tells which kinds a subscription to ``kind`` includes: that kind, or those that inherit from it."""
+    """Tells which kinds a subscription to ``kind`` includes: that kind, and those that inherit from it.
+
+    It serves one poll, and reads the schema at the first event of another kind, so a poll checks at
+    most once with Infrahub that the cached schema is current. A kind can start to inherit from
+    ``kind`` after this check. The poll then leaves out its events, but the next polls read the last
+    two minutes again, with a newer schema.
+    """
 
     def __init__(self, ctx: Context, client: InfrahubClient, kind: str, branch: str) -> None:
         self._ctx = ctx
         self._client = client
         self._kind = kind
         self._branch = branch
-        # The schema is read only when an event has another kind.
-        self._known = {kind: True}
+        self._inheriting: list[str] | None = None
 
     async def check(self) -> None:
         """Refuse a kind or a branch that does not exist."""
@@ -371,21 +375,21 @@ class _KindFilter:
 
     async def includes(self, kind: str) -> bool:
         """Return whether an event of a node of ``kind`` is for this subscription."""
-        if kind not in self._known:
+        if kind == self._kind:
+            return True
+        if self._inheriting is None:
             try:
-                self._known[kind] = await self._inherits(kind)
+                self._inheriting = await self._read_inheriting(self._branch)
             except BranchNotFoundError:
                 # The branch was deleted after this event. The default branch has the nearest schema.
-                self._branch = await get_default_branch(self._ctx)
-                self._known[kind] = await self._inherits(kind)
-        return self._known[kind]
+                self._inheriting = await self._read_inheriting(await get_default_branch(self._ctx))
+        return kind in self._inheriting
 
-    async def _inherits(self, kind: str) -> bool:
-        with suppress(SchemaNotFoundError):
-            # Reads the schema again when the cached one is older than the kind of the event.
-            await get_cached_kind(self._ctx, kind, self._branch, client=self._client)
-        schema = await get_cached_branch_schema(self._ctx, self._branch, client=self._client)
-        return kind in getattr(schema.nodes.get(self._kind), "used_by", ())
+    async def _read_inheriting(self, branch: str) -> list[str]:
+        """Return the kinds that inherit from the kind of the subscription on ``branch``: none when it is no generic."""
+        # A cached schema can be older than the two minutes that a poll reads again, and an event would be lost.
+        schema = await get_cached_branch_schema(self._ctx, branch, client=self._client, revalidate=True)
+        return getattr(schema.nodes.get(self._kind), "used_by", [])
 
 
 def _to_mcp_error(exc: Exception) -> MCPError | None:

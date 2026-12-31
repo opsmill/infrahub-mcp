@@ -21,6 +21,8 @@ and checks it against the schema hash from ``GET /api/schema/summary``:
   caller without a validated client pays it on every read, after two
   ``/summary`` probes that answer 404, and these fetches run one at a time
   under the branch lock.
+- A read with ``revalidate`` checks the hash inside the skip-window too, and
+  fails instead of serving the stale entry after a transient failure.
 - In the passthrough modes a caller is served only after Infrahub accepted
   its own credential during the same request. A rejected credential fails
   that caller alone and leaves the cache untouched.
@@ -238,7 +240,7 @@ def _is_retried(exc: Exception, config: ServerConfig) -> bool:
 
 
 _FORCED_REVALIDATE_DEBOUNCE_SECONDS = 2
-"""Debounce, in seconds, on the revalidations that a missing kind forces.
+"""Debounce, in seconds, on the revalidations that a missing kind, an SDL read or ``revalidate`` forces.
 
 A tool call that looks up several unknown kinds, such as relationship peers,
 costs one ``/summary`` probe instead of one per kind. Any upstream attempt
@@ -1128,14 +1130,31 @@ def _sdk_branch(client: InfrahubClient, branch: str | None) -> str:
     return branch or client.default_branch
 
 
-async def _sdk_cached_branch_schema(client: InfrahubClient, branch: str) -> BranchSchema:
+async def _has_current_hash(client: InfrahubClient, branch: str, schema: BranchSchema) -> bool:
+    """Return whether ``/summary`` still reports the hash of *schema*, for the ``schema_cache_enabled=False`` path.
+
+    Returns False when ``/summary`` is not available (HTTP 404), so that the caller fetches the schema instead.
+    """
+    try:
+        return await _fetch_summary_hash(client, branch) == schema.hash
+    except _BranchGoneError as exc:
+        raise BranchNotFoundError(identifier=branch) from exc
+    except _ProbeUnsupportedError:
+        return False
+    except Exception as exc:
+        _raise_if_auth_error(exc, branch=branch)
+        raise _schema_unavailable(branch, f"schema revalidation failed. {_UNREACHABLE_HINT}") from exc
+
+
+async def _sdk_cached_branch_schema(client: InfrahubClient, branch: str, *, revalidate: bool) -> BranchSchema:
     """Return *branch* from *client*'s SDK cache, fetching and storing it on a miss.
 
     The ``schema_cache_enabled=False`` path. ``client.schema._fetch`` does not use
-    the SDK cache, so calling it alone would fetch on every read.
+    the SDK cache, so calling it alone would fetch on every read. The SDK never
+    checks its cache, so only *revalidate* finds a change.
     """
     cached = client.schema.cache.get(branch)
-    if cached is not None:
+    if cached is not None and (not revalidate or await _has_current_hash(client, branch, cached)):
         return cached
     branch_schema = await client.schema._fetch(branch=branch)  # noqa: SLF001  # pylint: disable=protected-access
     client.schema.set_cache(schema=branch_schema, branch=branch)
@@ -1147,6 +1166,7 @@ async def get_cached_branch_schema(
     branch: str | None = None,
     *,
     client: InfrahubClient | None = None,
+    revalidate: bool = False,
 ) -> BranchSchema:
     """Return the ``BranchSchema`` of *branch* (the default branch when ``None``).
 
@@ -1156,14 +1176,23 @@ async def get_cached_branch_schema(
     ``get_client`` builds a new client on every call. When *client* is omitted,
     one client is resolved here.
 
+    With *revalidate* the schema is at most
+    :data:`_FORCED_REVALIDATE_DEBOUNCE_SECONDS` old, whatever the skip-window.
+    When Infrahub cannot confirm it, this raises ``ToolError`` instead of
+    serving the stale schema.
+
     With ``schema_cache_enabled=False`` only the SDK's per-client cache is used.
     """
     app_ctx = get_app_context(ctx)
     client = resolve_client(ctx, client)
     if not app_ctx.config.schema_cache_enabled:
-        return await _sdk_cached_branch_schema(client, _sdk_branch(client, branch))
+        return await _sdk_cached_branch_schema(client, _sdk_branch(client, branch), revalidate=revalidate)
 
-    entry = await _ensure_entry(ctx=ctx, client=client, branch=branch, force_revalidate=False)
+    entry = await _ensure_entry(ctx=ctx, client=client, branch=branch, force_revalidate=revalidate)
+    if revalidate and entry.consecutive_failures:
+        raise _schema_unavailable(
+            entry.branch, f"the last schema revalidation failed. {_UNREACHABLE_HINT}"
+        ) from _connection_failure(client, entry)
     return entry.schema
 
 
