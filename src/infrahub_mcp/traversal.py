@@ -58,8 +58,8 @@ async def resolve_node_ref(
     A UUID is passed through unchanged and **not** verified here — the SDK accepts a
     UUID string directly, and a non-existent UUID surfaces later as a traversal error
     (existence cannot be checked without also knowing the kind). A non-UUID value is
-    treated as a kind-qualified HFID of the form ``Kind__part1__part2`` (the form
-    get_nodes emits) and resolved via the SDK, which validates existence.
+    treated as a kind-qualified HFID of the form ``Kind__part1__part2`` and resolved
+    via the SDK, which validates existence.
 
     Note: the ``__`` separator is shared between the kind prefix and HFID components,
     so a single component whose value contains ``__`` cannot be round-tripped

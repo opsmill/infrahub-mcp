@@ -39,9 +39,9 @@ In your MCP client, prompt something like:
 The agent should:
 
 1. **Discover the schema** — read `infrahub://schema` and then `infrahub://schema/{kind}` for the relevant device kind to confirm the attribute name.
-2. **Look up the node** — call `search_nodes(query="leaf-01", kind="...")` or `get_nodes` with a `name__value` filter to resolve the UUID or human-friendly ID.
+2. **Look up the node** — call `query_graphql` with a `name__value` filter, and read the `id` of the device. For the kind `DcimDevice`, the query is `{ DcimDevice(name__value: "leaf-01") { edges { node { id hfid } } } }`. When the query returns no node, the agent can find the exact name with `search_nodes(query="leaf-01", kind="DcimDevice")`, which returns labels and not IDs.
 3. **Create the session branch** — happens implicitly on the first write. You'll see it in the `infrahub://branches` resource.
-4. **Call `node_upsert`** with `id` or `hfid` to update the `description` attribute.
+4. **Call `node_upsert`** with the `id` that the query returned to update the `description` attribute. When the kind has a human-friendly ID, the agent can pass the `hfid` that the query returned instead, such as `["leaf-01"]`. Without `id` and `hfid`, the tool creates a node.
 5. **Confirm the write** — report the branch name and node ID.
 
 ## 2. Open a Proposed Change for review

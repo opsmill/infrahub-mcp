@@ -16,10 +16,13 @@ from infrahub_mcp.traversal import NodeResolutionError, run_find_paths, run_find
 mcp: FastMCP = FastMCP(name="Infrahub Traversal")
 
 _VERSION_REMEDIATION = "Graph traversal requires Infrahub 1.10 or later (infrahub-sdk >= 1.22)."
-_RESOLUTION_REMEDIATION = "Use get_nodes or search_nodes to obtain a valid node id or kind-qualified HFID."
+# search_nodes, and get_nodes without include_attributes, return labels, which these tools do not accept.
+_RESOLUTION_REMEDIATION = (
+    "Read the `id` of the node on the same branch with query_graphql, for example "
+    '{ InfraDevice(name__value: "atl1-edge1") { edges { node { id } } } }, and call this tool again with that `id`.'
+)
 _TRAVERSAL_ERROR_REMEDIATION = (
-    "Infrahub rejected the traversal query (e.g. an unknown node id). "
-    "Verify the node references with get_nodes or search_nodes."
+    f"Infrahub rejected the traversal query, for example because a node ID does not exist. {_RESOLUTION_REMEDIATION}"
 )
 
 

@@ -24,7 +24,7 @@ The agent already has the ticket text from the Jira MCP server (or its own Jira 
 search_nodes(query="spine-03", kind="DcimDevice", limit=5)
 ```
 
-Once the agent has the canonical name and UUID, it fetches the full record:
+The result lists the labels of the matching devices, such as `spine-03`, and not their IDs. With the exact name, the agent reads the full record of the device:
 
 ```text
 get_nodes(
@@ -33,21 +33,16 @@ get_nodes(
     include_attributes=True,
 )
 ```
+
+With `include_attributes=True`, the record contains:
+
+- The ID of the device, in the `index` field.
+- The value of each attribute.
+- The label of each peer, for every relationship of the device, such as its site and its interfaces.
 
 ### 3. Walk the relationships
 
-The interesting context lives in related nodes — interfaces, connected circuits, upstream/downstream peers, the rack, the site, any services that reference this device. Use `get_nodes` with `prefetch_relationships` to pull related objects in a single call, or drop to `query_graphql` for multi-hop traversals:
-
-```text
-get_nodes(
-    kind="DcimDevice",
-    filters={"name__value": "spine-03"},
-    prefetch_relationships=True,
-    include_attributes=True,
-)
-```
-
-For the specific interface:
+The record of the device names its peers, but does not contain their attributes. To read the attributes of a peer, or nodes that are more than one relationship away, the agent uses `query_graphql`. This query reads the interface of the ticket and the interface at the other end of the link:
 
 ```graphql
 query {
@@ -57,6 +52,7 @@ query {
   ) {
     edges {
       node {
+        id
         description { value }
         connected_endpoint {
           node {
@@ -68,6 +64,15 @@ query {
     }
   }
 }
+```
+
+To find the services that are connected to this interface, directly or through other nodes, the agent passes the `id` of the interface from this result to `find_reachable`, with the kinds that represent services in your schema. This tool requires Infrahub 1.10 or later:
+
+```text
+find_reachable(
+    source="<id of the interface>",
+    target_kinds=["<kind of a service>"],
+)
 ```
 
 ### 4. Correlate with change history
@@ -86,7 +91,7 @@ The agent synthesizes:
 
 ## Patterns
 
-- **Name → ID**: always resolve human-friendly names to UUIDs before fetching related data. Use `search_nodes` for fuzzy names, `get_nodes` with exact filters for clean ones.
+- **From a name to an ID**: `search_nodes`, and `get_nodes` without `include_attributes=True`, return labels. When the next call needs an ID, such as `find_reachable`, read the `id` field with `query_graphql`. To read related data, the agent needs no ID: it can filter on the name, as `device__name__value` does in step 3.
 - **Relationship names are schema-defined**: use `infrahub://schema/{kind}` to discover the exact relationship field names (`interfaces`, `connected_endpoint`, `site`, etc.) rather than guessing.
 - **GraphQL for multi-hop**: if you need to cross 3+ relationships in one call, write a GraphQL query via `query_graphql` — it's cheaper than chaining multiple `get_nodes` calls.
 - **Branch awareness**: if the ticket is about a pending change, pass `branch=...` to your queries. The same device can have different state on different branches.
