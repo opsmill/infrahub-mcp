@@ -85,7 +85,7 @@ def is_telemetry_active(config: ServerConfig) -> bool:
 
 
 class ToolUsage(BaseModel):
-    """Number of finished calls of one tool."""
+    """Number of calls of one tool that have ended or that run as an MCP task."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -166,7 +166,7 @@ def build_body(report: UsageReport) -> str:
 
 
 class UsageCounter:
-    """Count the finished tool calls and the opened sessions since the previous report.
+    """Count the tool calls and the opened sessions since the previous report.
 
     On stdio, one process is one session. The counter then reports one session the first time
     and none later, and ignores what the caller records about sessions.
@@ -180,7 +180,7 @@ class UsageCounter:
         self._sessions_countable = True
 
     def record_tool_call(self, tool: str, *, failed: bool) -> None:
-        """Count one finished call. ``tool`` must be the name of a tool that is registered on this server."""
+        """Count one call. ``tool`` must be the name of a tool that is registered on this server."""
         self._calls[tool] += 1
         if failed:
             self._failed_calls[tool] += 1

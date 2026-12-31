@@ -225,8 +225,9 @@ conditional are recorded in
 - `MetricsMiddleware` — request, error and latency counters for the
   `/metrics` endpoint
 - `UsageTelemetryMiddleware` — counts finished and failed calls per tool, and
-  opened sessions, for the anonymous usage reports. It is registered directly
-  after `MetricsMiddleware`, only when reporting is active
+  opened sessions, for the anonymous usage reports. It counts a call that runs
+  as an MCP task when the task starts. It is registered directly after
+  `MetricsMiddleware`, only when reporting is active
   (see [Usage Reporting](#usage-reporting))
 
 `RequestIdMiddleware` stores the request ID in a `ContextVar`

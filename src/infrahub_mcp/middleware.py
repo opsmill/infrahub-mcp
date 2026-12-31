@@ -72,6 +72,7 @@ if TYPE_CHECKING:
     import mcp.types as mt
     from fastmcp import FastMCP
     from fastmcp.tools.base import Tool
+    from fastmcp_tasks.models import CreateTaskResult
 
     from infrahub_mcp.config import ServerConfig
 
@@ -643,6 +644,10 @@ class UsageTelemetryMiddleware(Middleware):
     A cancelled call has no result and is not counted. In the ``oidc`` mode, a request without valid
     credentials is refused with HTTP status 401 before it reaches the middleware, so it is not counted.
 
+    A call that runs as an MCP task counts once, when the task starts, as a call that did not fail. The
+    middleware does not run when the task ends, so an error in the task is not counted. The ``tasks/*``
+    requests that read or cancel the task are not tool calls.
+
     An error in this class never reaches the client.
     """
 
@@ -678,20 +683,24 @@ class UsageTelemetryMiddleware(Middleware):
         return result
 
     async def _record_call(
-        self, context: MiddlewareContext[mt.CallToolRequestParams], result: ToolResult | None
+        self, context: MiddlewareContext[mt.CallToolRequestParams], result: ToolResult | CreateTaskResult | None
     ) -> None:
-        """Count one finished call. ``result`` is ``None`` when the call ended with an exception."""
+        """Count one call.
+
+        ``result`` is ``None`` when the call ended with an exception, and a ``CreateTaskResult`` when the
+        tool runs as an MCP task from now on. It is then not known yet whether the call succeeds.
+        """
         ctx = context.fastmcp_context
         with self._log_errors():
             if ctx is None or (telemetry := get_app_context(ctx).telemetry) is None:
                 return
-            failed = result is None or result.is_error
+            failed = result is None or (isinstance(result, ToolResult) and result.is_error)
             # A client can send any text as the name of a tool, so only the names of registered tools are counted.
             if context.message.name in await self._tool_names(ctx.fastmcp):
                 telemetry.usage.record_tool_call(context.message.name, failed=failed)
             if validated_session_id(ctx) is None:
                 telemetry.usage.record_call_without_session_id()
-            if not failed:
+            if isinstance(result, ToolResult) and not failed:
                 telemetry.read_infrahub_if_due(lambda: get_client(ctx))
 
     @staticmethod

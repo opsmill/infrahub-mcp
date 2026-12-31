@@ -125,9 +125,13 @@ The `data` part of a report contains these fields and no others:
 - On stdio, one process serves one session. The value is `1` in the first report that has `usage`, and `0` in the later reports of the same process.
 - On Streamable HTTP, the value is the number of sessions that MCP clients opened. It is `null` when at least one tool call since the previous report came without a session identifier issued by the server. This is the case for clients that use the MCP protocol version 2026-07-28.
 
-A call counts as failed when the tool returns an error, or when the server refuses the call, for example because the rate limit is reached or, in the passthrough modes, because credentials are missing. These calls are not counted:
+A call counts as failed when the tool returns an error, or when the server refuses the call, for example because the rate limit is reached or, in the passthrough modes, because credentials are missing.
 
-- A call that the client cancels.
+When a tool runs as an [MCP task](./configuration.mdx#mcp-tasks), the server counts the call once, when the task starts. An error that occurs while the task runs is not in `failed_calls`.
+
+These calls are not counted:
+
+- A call that the client cancels, or that has not finished when the server stops.
 - In the `oidc` mode, a call without valid credentials. The server refuses the request with HTTP status 401 before the call reaches the counter.
 - A call of a tool that the server does not have. The server does not record the name. In read-only mode, the server does not have the [write tools](./methods.mdx#write-operations), so a call of a write tool is not counted.
 

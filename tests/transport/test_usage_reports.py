@@ -14,12 +14,14 @@ import sys
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 import httpx
 import pytest
 from anyio import Path as AsyncPath
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
+from fastmcp_tasks import call_tool_task
 from mcp import MCPError
 
 from infrahub_mcp.server import mcp
@@ -308,6 +310,26 @@ async def test_passthrough_server_reads_infrahub_after_the_first_call(
     startup, last = server.endpoint.reports
     assert (startup["infrahub_deployment_id"], startup["infrahub_version"]) == (None, None)
     assert (last["infrahub_deployment_id"], last["infrahub_version"]) == (INFRAHUB_ID, "1.12.7")
+
+
+async def test_call_that_runs_as_a_task_is_in_the_last_report(
+    launch: Callable[..., Awaitable[ServerProcess]],
+) -> None:
+    """The client declares MCP tasks, and the tool still waits for Infrahub when the server stops."""
+    server = await launch("streamable-http")
+    await eventually(lambda: server.endpoint.requests)
+    task_id = str(uuid4())
+    node = {"id": task_id, "title": "Generator", "workflow": "generator", "state": "RUNNING", "branch": "main"}
+    server.infrahub.content = {"data": {"InfrahubTask": {"edges": [{"node": node}]}}}
+    async with Client(f"{server.url}/mcp", timeout=20, mode="2026-07-28") as client:
+        task = await call_tool_task(client, "wait_for_task", {"task_id": task_id})
+        await eventually(lambda: any(task_id in request.body for request in server.infrahub.requests))
+        assert (await task.status()).status == "working"
+    server.process.send_signal(signal.SIGTERM)
+    assert await server.exit_status() == -signal.SIGTERM
+
+    last = server.endpoint.reports[-1]
+    assert last["usage"] == {"sessions_opened": None, "tools": {"wait_for_task": {"calls": 1, "failed_calls": 0}}}
 
 
 async def test_reports_contain_no_private_data(launch: Callable[..., Awaitable[ServerProcess]]) -> None:

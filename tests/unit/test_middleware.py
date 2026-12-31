@@ -2008,6 +2008,29 @@ class TestUsageTelemetryMiddleware:
             await client.call_tool("get_nodes", {})
         assert self._usage() == {"get_nodes": (2, 0)}
 
+    async def test_call_that_runs_as_a_task_counts_once_when_the_task_starts(self) -> None:
+        """The tool fails later, in the background. The requests that read the task are not tool calls."""
+        server = self._server()
+        server.add_extension(InfrahubTasksExtension(self.app_context.config))
+        released = asyncio.Event()
+
+        @server.tool(task=RUNS_AS_TASK)
+        async def fails_in_the_background() -> None:
+            await released.wait()
+            msg = "no such node"
+            raise ToolError(msg)
+
+        with patch.object(self.reporter, "read_infrahub_if_due") as read_infrahub:
+            async with Client(server) as client:
+                task = await call_tool_task(client, "fails_in_the_background")
+                assert self._usage() == {"fails_in_the_background": (1, 0)}
+                assert (await task.status()).status == "working"
+                released.set()
+                with pytest.raises(ToolError, match="no such node"):
+                    await task.result()
+        assert self._usage() == {}
+        read_infrahub.assert_not_called()
+
     async def test_error_while_counting_does_not_reach_the_client(self, monkeypatch: pytest.MonkeyPatch) -> None:
         server = self._server()
         self.reporter.usage = MagicMock()

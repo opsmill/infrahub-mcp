@@ -56,6 +56,14 @@ counts the tool calls and the sessions.
   the same report. Only the names of tools that are registered on the server are recorded,
   because a client can send any text as a tool name. In read-only mode the write tools are not
   registered, so a call of a write tool is not recorded.
+- **A call that runs as an MCP task is recorded once, when the task starts, as a call that did not
+  fail.** The middleware runs when the client starts the task, but not when the task ends
+  ([ADR 0012](0012-mcp-tasks-for-long-operations.md)). At the start, it receives a
+  `CreateTaskResult` and not the result of the tool, so a failure in the task is not recorded.
+  The audit log and `/metrics` record these calls in the same way. The start of a task does not
+  start the read of the deployment ID of Infrahub, because it is not known yet whether the call
+  succeeds. The `tasks/*` requests that read or cancel a task are not tool calls and are not
+  recorded.
 - **Sessions are counted only when the count is right.** On stdio, one process is one session.
   On streamable HTTP, the count is the number of `initialize` requests that opened a session.
   When a tool call in the period had no session identifier issued by the transport (stateless
@@ -109,6 +117,8 @@ counts the tool calls and the sessions.
 ### Negative
 
 - A dropped report loses its counts, because the counters restart when a report is built.
+- `failed_calls` does not contain the failures of the tools that run as MCP tasks. For the tools that
+  wait for Infrahub, its value therefore depends on whether the MCP client supports MCP tasks.
 - When Infrahub is accessed with a user name and password, each read of the deployment ID logs
   in once more, because it uses a new synchronous client.
 - Stopping the server can take up to 1.5 seconds longer.
@@ -161,3 +171,4 @@ numbers would be estimates that a reader of the reports cannot tell apart from a
 - [Reported fields and operator instructions](../../docs/docs/references/telemetry.mdx)
 - [ADR 0002](0002-middleware-stack-ordering.md) for the order of the middleware
 - [ADR 0009](0009-session-branch-key-without-mcp-sessions.md) for requests without an MCP session
+- [ADR 0012](0012-mcp-tasks-for-long-operations.md) for the tools that run as MCP tasks
