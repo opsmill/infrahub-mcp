@@ -11,6 +11,7 @@ from infrahub_mcp.connection import get_client, get_config
 from infrahub_mcp.errors import format_error
 from infrahub_mcp.schema import get_schema_catalog, get_schema_detail, kind_not_found
 from infrahub_mcp.schema_cache import get_cached_graphql_sdl
+from infrahub_mcp.untrusted_content import UNTRUSTED_CONTENT_NOTICE
 
 mcp: FastMCP = FastMCP(name="Infrahub Schema Resources")
 
@@ -21,7 +22,8 @@ mcp: FastMCP = FastMCP(name="Infrahub Schema Resources")
     description=(
         "All non-internal schema kinds available in this Infrahub instance, "
         "as a JSON object mapping kind names to their human-readable labels. "
-        "Use this to discover what kinds exist before calling get_nodes or node_upsert."
+        "Use this to discover what kinds exist before calling get_nodes or node_upsert. "
+        f"{UNTRUSTED_CONTENT_NOTICE}"
     ),
     mime_type="application/json",
 )
@@ -40,7 +42,8 @@ async def schema_catalog(ctx: Context) -> str:
         "INFRAHUB_MCP_SCHEMA_EXPAND_PEERS is enabled (the default). "
         "Fetch this before filtering nodes of an unfamiliar kind. "
         "Arrays are encoded in TOON tabular format: "
-        "header declares fields once, each row is one entry."
+        "header declares fields once, each row is one entry. "
+        f"{UNTRUSTED_CONTENT_NOTICE}"
     ),
     mime_type="text/plain",
 )
@@ -65,7 +68,8 @@ async def schema_kind_detail(kind: str, ctx: Context) -> str:
     name="GraphQL Schema",
     description=(
         "Full GraphQL schema SDL for this Infrahub instance. "
-        "Use as a reference when constructing complex query_graphql calls."
+        "Use as a reference when constructing complex query_graphql calls. "
+        f"{UNTRUSTED_CONTENT_NOTICE}"
     ),
     mime_type="text/plain",
 )

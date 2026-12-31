@@ -17,6 +17,7 @@ from infrahub_mcp.session_branch import (
     get_session_branch,
     resolve_session_branch,
 )
+from infrahub_mcp.untrusted_content import returns_infrahub_content
 
 mcp: FastMCP = FastMCP(name="Infrahub Generators")
 write_mcp: FastMCP = FastMCP(name="Infrahub Generator Runs")
@@ -124,6 +125,7 @@ def _targets(definition: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 @mcp.tool(tags={"generators", "retrieve"}, annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+@returns_infrahub_content
 async def get_generators(
     ctx: Context,
     generator: Annotated[
@@ -234,6 +236,7 @@ async def _count_targets(ctx: Context, definition: dict[str, Any], node_ids: lis
     # Destructive: a generator deletes the nodes that it created earlier and no longer creates.
     annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False, destructive_hint=True),
 )
+@returns_infrahub_content
 async def run_generator(
     ctx: Context,
     generator: Annotated[

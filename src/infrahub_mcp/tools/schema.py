@@ -12,11 +12,13 @@ from pydantic import Field
 from infrahub_mcp.connection import get_client, get_config
 from infrahub_mcp.errors import raise_tool_error
 from infrahub_mcp.schema import get_schema_catalog, get_schema_detail, kind_not_found
+from infrahub_mcp.untrusted_content import returns_infrahub_content
 
 mcp: FastMCP = FastMCP(name="Infrahub Schema")
 
 
 @mcp.tool(tags={"schema", "retrieve"}, annotations=ToolAnnotations(read_only_hint=True))
+@returns_infrahub_content
 async def get_schema(
     ctx: Context,
     kind: Annotated[

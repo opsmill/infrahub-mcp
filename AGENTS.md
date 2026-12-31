@@ -20,6 +20,7 @@ Connects AI assistants to Infrahub over the open MCP standard, so agents can rea
   - `server.py` — FastMCP server construction and ASGI app
   - `config.py` — `ServerConfig` via pydantic-settings
   - `auth.py` — OIDC provider factory and identity helpers
+  - `untrusted_content.py` — text that tells the agent to read content stored in Infrahub as data, not as instructions
   - `schema.py`, `traversal.py` — shared schema-fetching and graph-traversal logic used by the tools and resources
   - `node_data.py` — reads the attributes and relationships that `node_upsert` receives, and finds the peers
   - `mcp_tasks.py` — MCP tasks: the FastMCP extension, who can read a task, and how long a tool call waits
@@ -90,7 +91,7 @@ Releases are not cut by hand, and merging to `stable` does not prepare one: disp
 
 Changes to MCP functionality typically span all three object types:
 
-- **Tools** (`src/infrahub_mcp/tools/`) — write tools MUST be tagged `"write"`
+- **Tools** (`src/infrahub_mcp/tools/`) — write tools MUST be tagged `"write"`, and tools that return text stored in Infrahub MUST have `@returns_infrahub_content` directly under `@mcp.tool(...)` ([ADR 0014](dev/adr/0014-infrahub-data-is-untrusted-content.md))
 - **Resources** (`src/infrahub_mcp/resources/`)
 - **Prompts** (`src/infrahub_mcp/prompts/`)
 

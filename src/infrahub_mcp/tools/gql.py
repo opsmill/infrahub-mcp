@@ -8,11 +8,13 @@ from pydantic import Field
 
 from infrahub_mcp.connection import get_client
 from infrahub_mcp.errors import check_graphql_document, explain_errors
+from infrahub_mcp.untrusted_content import returns_infrahub_content
 
 mcp: FastMCP = FastMCP(name="Infrahub GraphQL")
 
 
 @mcp.tool(tags={"graphql", "retrieve"}, annotations=ToolAnnotations(read_only_hint=True))
+@returns_infrahub_content
 async def query_graphql(
     ctx: Context,
     query: Annotated[

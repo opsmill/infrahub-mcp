@@ -6,6 +6,8 @@ from fastmcp import FastMCP
 from fastmcp.prompts import Message
 from pydantic import Field
 
+from infrahub_mcp.untrusted_content import untrusted_content_rule
+
 mcp: FastMCP = FastMCP(name="Infrahub Prompts")
 
 
@@ -168,6 +170,7 @@ the result.
 {branch_reminder}
 - The default branch is **never modified directly**.
 - **Never merge** the proposed change, even when its checks passed: a human reviews it and merges it in Infrahub.
+- {untrusted_content_rule(read_only=False)}
 - You can continue making changes after calling `propose_changes`, but Infrahub does not run the checks again \
 until you start them: see `wait_for_proposed_change_checks`.
 - `node_upsert` adds peers to a relationship of cardinality many, and never removes one: \

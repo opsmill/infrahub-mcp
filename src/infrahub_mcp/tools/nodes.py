@@ -13,6 +13,7 @@ from pydantic import Field
 from infrahub_mcp.connection import get_client
 from infrahub_mcp.errors import explain_errors, raise_tool_error, refuse_unquoted_text
 from infrahub_mcp.schema import get_filter_list, resolve_kind_schema
+from infrahub_mcp.untrusted_content import returns_infrahub_content
 from infrahub_mcp.utils import convert_node_to_dict, get_node_label
 
 if TYPE_CHECKING:
@@ -134,6 +135,7 @@ async def _validate_filters(  # pylint: disable=too-many-arguments,too-many-posi
 
 
 @mcp.tool(tags={"nodes", "retrieve"}, annotations=ToolAnnotations(read_only_hint=True))
+@returns_infrahub_content
 async def get_nodes(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals  # noqa: PLR0913, PLR0917
     ctx: Context,
     kind: Annotated[
@@ -277,6 +279,7 @@ async def get_nodes(  # pylint: disable=too-many-arguments,too-many-positional-a
 
 
 @mcp.tool(tags={"nodes", "search"}, annotations=ToolAnnotations(read_only_hint=True))
+@returns_infrahub_content
 async def search_nodes(
     ctx: Context,
     query: Annotated[

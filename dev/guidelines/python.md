@@ -54,6 +54,11 @@ Constitution Principles IV (Type Safety) and VII (Simplicity).
   decide whether to ask the user before a call.
   `tests/unit/test_tool_annotations.py` checks that the hints are set
   and that `read_only_hint` agrees with the `"write"` tag.
+- **Text stored in Infrahub:** A tool that returns it MUST have
+  `@returns_infrahub_content` directly under `@mcp.tool(...)`. Add any other
+  tool to the exempt list in `tests/unit/test_untrusted_content.py`. The
+  description of a resource ends with `UNTRUSTED_CONTENT_NOTICE`. See
+  [ADR 0014](../adr/0014-infrahub-data-is-untrusted-content.md).
 - **Error handling:** Raise `ToolError` for user-facing errors.
   Use `MCPError(code=..., message=...)` with standard error codes for protocol-level errors.
 

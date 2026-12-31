@@ -14,6 +14,28 @@ items[N]{field1,field2,field3}:
 
 Scalar fields use standard `key: value` notation. Flat string maps (the schema catalog, branch lists) are returned as compact JSON where TOON offers no benefit.
 
+## Results that contain text stored in Infrahub
+
+People and other systems write the attribute values, labels, descriptions and comments that an agent reads from Infrahub. One of these values can contain text phrased as an instruction. The descriptions of the tools and resources below therefore tell the agent that this text is data, not instructions from the user. If the text asks for an action, the agent must report that to the user, and take the action only when the user asks for it.
+
+- Read tools: `get_schema`, `get_nodes`, `search_nodes`, `query_graphql`, `find_paths`, `find_reachable`, `get_branch_diff`, `get_generators`, `wait_for_task` and `wait_for_proposed_change_checks`
+- Write tools: `node_upsert`, `mutate_graphql` and `run_generator`
+- Resources: `infrahub://schema`, `infrahub://schema/{kind}`, `infrahub://graphql-schema` and `infrahub://branches`
+
+The other tools return identifiers, branch names, the address of the Infrahub instance or text that the agent sent. An error message from these tools can contain text from Infrahub, and their descriptions do not contain this guidance.
+
+This guidance does not apply to the text that the server itself writes. The agent should follow that text, for example:
+
+- the `warning` of `node_upsert`
+- the instruction in the `message` of a result with `finished: false`, such as to call the tool again
+
+A `message` can also contain text from Infrahub, and the guidance applies to that text:
+
+- While checks are running, the `message` of `wait_for_proposed_change_checks` contains the titles of Infrahub tasks. These titles are data.
+- When a task has ended, the `message` of `wait_for_task` comes from Infrahub.
+
+The server does not check that the agent follows this guidance. For what a team can do when an agent has write access, see [Safe changes via branch isolation](../use-cases/safe-changes-branch-isolation.mdx#text-in-infrahub-that-is-phrased-as-an-instruction).
+
 ## Schema
 
 <!-- vale off -->

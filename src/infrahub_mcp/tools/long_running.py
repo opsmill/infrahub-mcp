@@ -26,6 +26,7 @@ from infrahub_mcp.proposed_change_checks import (
     read_result,
 )
 from infrahub_mcp.session_branch import get_session_branch
+from infrahub_mcp.untrusted_content import returns_infrahub_content
 
 mcp: FastMCP = FastMCP(name="Infrahub Long-Running Operations")
 
@@ -40,6 +41,7 @@ _PROPOSED_CHANGE_ID_HINT = (
 
 
 @mcp.tool(tags={"tasks", "retrieve"}, annotations=_READS_ONLY, task=RUNS_AS_TASK)
+@returns_infrahub_content
 async def wait_for_task(
     ctx: Context,
     task_id: Annotated[
@@ -135,6 +137,7 @@ def _unfinished_message(progress: ChecksProgress) -> str:
 
 
 @mcp.tool(tags={"branches", "tasks", "retrieve"}, annotations=_READS_ONLY, task=RUNS_AS_TASK)
+@returns_infrahub_content
 async def wait_for_proposed_change_checks(
     ctx: Context,
     proposed_change_id: Annotated[
@@ -262,6 +265,7 @@ async def _refresh_diff(ctx: Context, wait: Wait, client: InfrahubClient, branch
 
 
 @mcp.tool(tags={"branches", "retrieve"}, annotations=_READS_ONLY, task=RUNS_AS_TASK)
+@returns_infrahub_content
 async def get_branch_diff(
     ctx: Context,
     branch: Annotated[
