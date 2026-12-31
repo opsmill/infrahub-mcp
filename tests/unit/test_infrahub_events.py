@@ -459,6 +459,43 @@ class TestStart:
         assert (first.events, first.has_more) == (late[:1], True)
         assert (second.events, second.truncated) == ([], False)
 
+    @pytest.mark.parametrize("max_events", [None, 1])
+    @pytest.mark.parametrize(
+        ("read_until", "truncated"),
+        [pytest.param(ago(60), True, id="not-read-yet"), pytest.param(ago(20), False, id="stored-late")],
+    )
+    async def test_event_older_than_the_maximum_age_is_not_returned_later(
+        self, infrahub: FakeInfrahub, read_until: datetime, truncated: bool, max_events: int | None
+    ) -> None:
+        """The next poll of a client that sends no maximum age reads the last two minutes again."""
+        infrahub.add_node_event(ago(50))
+        recent = [infrahub.add_node_event(ago(seconds)) for seconds in (40, 30, 10)]
+
+        limited = await _read(
+            infrahub, Cursor(time=ago(60), read_until=read_until), max_age_ms=40_000, max_events=max_events
+        )
+        events, reads = await _read_all(infrahub, limited.cursor, now=NOW + timedelta(seconds=30))
+        reads.append(await _read(infrahub, reads[-1].cursor, now=NOW + timedelta(seconds=60)))
+
+        assert limited.truncated == truncated
+        assert limited.events + events == recent
+        assert reads[-1].events == []
+        assert not any(read.truncated for read in reads)
+
+    async def test_maximum_age_in_the_rest_of_a_read_applies_to_all_its_events(self, infrahub: FakeInfrahub) -> None:
+        """The read has passed the limit, but not the time at which the next read starts."""
+        early = [infrahub.add_node_event(ago(seconds)) for seconds in (90, 30, 20)]
+        first = await _read(infrahub, _from(ago(100)), max_events=2)
+        infrahub.add_node_event(ago(60), stored=NOW + timedelta(seconds=1))
+        late = infrahub.add_node_event(ago(35), stored=NOW + timedelta(seconds=1))
+
+        second = await _read(infrahub, first.cursor, now=NOW + timedelta(seconds=1), max_age_ms=40_000)
+        third = await _read(infrahub, second.cursor, now=NOW + timedelta(seconds=30))
+
+        assert (first.events, first.has_more) == (early[:2], True)
+        assert (second.events, second.has_more, second.truncated) == (early[2:], False, False)
+        assert (third.events, third.truncated) == ([late], False)
+
     @pytest.mark.parametrize(
         ("oldest", "truncated"),
         [

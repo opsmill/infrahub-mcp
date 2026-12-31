@@ -187,12 +187,15 @@ async def _start_poll(
     time, position = cursor.time, cursor.position or cursor.time
     if position <= time:
         # Each event before ``position`` was more than ``LATE_EVENTS`` old when this read passed it, so Infrahub had
-        # stored it. This is not certain once ``position`` is after ``time``: ``time`` then stays until the read ends.
+        # stored it, or it was older than ``max_age_ms``. This is not certain once ``position`` is after ``time``:
+        # ``time`` then stays until the read ends.
         time = max(time, now - LATE_EVENTS)
     # A ``timedelta`` cannot hold every number that a client can send, so the ages are compared as numbers.
-    if max_age_ms is not None and (now - position) / timedelta(milliseconds=1) > max_age_ms:
-        position = now - timedelta(milliseconds=max_age_ms)
-        if position > cursor.read_until:
+    if max_age_ms is not None and (now - min(time, position)) / timedelta(milliseconds=1) > max_age_ms:
+        oldest = now - timedelta(milliseconds=max_age_ms)
+        # The next read starts at ``oldest`` or later too, or it would return the events that this poll leaves out.
+        time, position = max(time, oldest), max(position, oldest)
+        if oldest > cursor.read_until:
             return time, position, True
     # Infrahub deletes its oldest events first. When none is as old as the cursor, later ones may be gone too.
     is_old = now - cursor.read_until > _CHECK_RETENTION_AFTER
@@ -246,7 +249,8 @@ async def read_events[T](  # noqa: PLR0913  # pylint: disable=too-many-arguments
 
     ``select`` returns ``None`` for an event that the caller does not want, and raises
     ``UnreadableEventError`` for one that it cannot use. The poll stops at ``max_events`` selected
-    events, or after ``MAX_PAGES`` pages. Events older than ``max_age_ms`` milliseconds are skipped.
+    events, or after ``MAX_PAGES`` pages. It skips the events that are older than ``max_age_ms``
+    milliseconds, and no later poll returns them.
     """
     time, position, truncated = await _start_poll(client, cursor, now=now, max_age_ms=max_age_ms)
     seen = dict(cursor.seen)
