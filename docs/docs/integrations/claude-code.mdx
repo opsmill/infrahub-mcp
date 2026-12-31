@@ -115,7 +115,9 @@ The Claude Code documentation has the [current requirements and the other cases]
 ### Other prompts and skills for the same request
 
 - The `/` menu also lists the `answer_infra_question` and `make_infra_change` prompts. Use the skill when it is available, because it has steps that the prompt does not have. For example, the skill tells Claude not to report the first page of a long list as the full list, and to check the session branch before the first write.
-- If you also installed the plugin from [opsmill/infrahub-skills](https://github.com/opsmill/infrahub-skills), its `infrahub-analyzing-data` skill covers the same questions as `answer-infra-question`. Claude Code can list both, and which one Claude loads is not known. To choose, type the name of the skill.
+- If you also installed the plugin from [opsmill/infrahub-skills](https://github.com/opsmill/infrahub-skills), Claude Code can list both its `infrahub-analyzing-data` skill and `answer-infra-question`, and which one Claude loads for a question is not known. To choose, type the name of the skill:
+  - `answer-infra-question` to look up data, for example which devices exist or how they are connected.
+  - `infrahub-analyzing-data` to check data against a policy, find drift or gaps, or write a report.
 
 ## CLAUDE.md conventions
 

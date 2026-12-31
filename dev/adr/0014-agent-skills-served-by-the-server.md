@@ -2,7 +2,7 @@
 
 **Status:** Proposed
 **Date:** 2026-12-29
-**Author:** Claude Code. A maintainer decided that skills are off by default. No maintainer has approved the other decisions yet.
+**Author:** Claude Code. A maintainer decided that skills are off by default, and that the skill `infrahub-analyzing-data` of opsmill/infrahub-skills is narrowed to compliance, drift and report work. No maintainer has approved the other decisions yet.
 
 ## Context
 
@@ -33,15 +33,25 @@ The `explore_schema` prompt has no skill, because its steps add little to the de
 
 A skill ships with the server when every step is a call to this server's tools or a read of its resources. It belongs in opsmill/infrahub-skills when any step needs a repository file, `infrahubctl`, the SDK or another system.
 
-There is no link between the two repositories in either direction: neither one loads or copies the skill files of the other.
+Neither of the two repositories loads or copies the skill files of the other.
 
 The rule gives no clear answer for three skills of opsmill/infrahub-skills:
 
-- `infrahub-analyzing-data`: every step uses this server, so the rule places it here, but it is published in opsmill/infrahub-skills. It also explains how to analyze data, for example how to write a compliance report or when to write a check instead.
+- `infrahub-analyzing-data`: every step uses this server, so the rule places it here, but it is published in opsmill/infrahub-skills. It also explains how to analyze data, for example how to write a compliance report or when to write a check instead. A maintainer decided to narrow its scope, as described below this list.
 - `infrahub-teaching-concepts`: it can work with an instance through this server, with an instance through `infrahubctl`, or without an instance. It writes a progress file, so the rule keeps it in opsmill/infrahub-skills.
 - `infrahub-common`: it holds references for the other skills and is not a workflow. One of its rules describes how this server isolates writes.
 
-`infrahub-analyzing-data` overlaps with both skills of the server today. Its description covers "querying infrastructure data", which is the same request as for `answer-infra-question`. Its tool reference also contains the steps to write to a branch and open a proposed change, but its description does not mention changes.
+On 31 December 2026, a maintainer decided to narrow `infrahub-analyzing-data` to compliance, drift and report work, because a user who has both skills gets two skills for one question. The change is [commit fcd4063](https://github.com/opsmill/infrahub-skills/commit/fcd40639c28c97c8f7e07e4aeda6b9f74122dc60) in opsmill/infrahub-skills. On that date it was on a branch, not merged and not released. With this change:
+
+- The skill covers compliance with a policy, drift from a design, gaps in the data, and reports that combine several kinds.
+- For a question that only looks up data, the description of the skill sends the agent to `answer-infra-question` when that skill is available. Otherwise `infrahub-analyzing-data` still answers the question, because the skills of this server are off by default and not every client can load skills from a server.
+
+Until the change is released, the description of the published skill still covers "querying infrastructure data", which is the same request as for `answer-infra-question`. Once the change is released, the description of `infrahub-analyzing-data` names `answer-infra-question`, so a new name for that skill also needs a change in opsmill/infrahub-skills.
+
+The change leaves two things as they are:
+
+- The tool reference of the skill still contains the steps to write to a branch and open a proposed change, which overlap with `make-infra-change`. The description of the skill does not mention these steps.
+- The skill still describes version 1.1.7 of the server.
 
 ### Two folders, `read/` and `write/`
 
@@ -127,7 +137,6 @@ FastMCP supports this, and the text could then name the access mode of the serve
 
 ## Open Points
 
-- What happens to `infrahub-analyzing-data`. A user who has both gets two skills for one question. A change to that skill is a decision for the maintainers of opsmill/infrahub-skills.
 - Whether `get_schema` returns which relationships delete their peers, and what is branch-agnostic. The schema of Infrahub contains both, but no tool or resource of this server returns them. `make-infra-change` therefore tells the agent to warn the user before every deletion, and not to say that nothing changes before the merge.
 - The skills were not run against an Infrahub instance, and no MCP client such as Claude Code has loaded them. The tests use the FastMCP client. The statements about Infrahub, such as the maximum of 500 entries for `find_reachable`, come from its source code at [commit 14da002](https://github.com/opsmill/infrahub/commit/14da002dc4cf545a2c2a00a819e7131ad613df2e). No test finds a later change in Infrahub.
 
