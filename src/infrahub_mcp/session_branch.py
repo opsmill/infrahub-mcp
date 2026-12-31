@@ -24,7 +24,7 @@ from infrahub_sdk.exceptions import BranchNotFoundError, GraphQLError
 
 from infrahub_mcp.auth import get_caller_identity, get_user_from_token
 from infrahub_mcp.connection import READ_BRANCHES_HINT, get_client, get_default_branch
-from infrahub_mcp.context import AppContext, get_app_context, runs_as_task
+from infrahub_mcp.context import AppContext, get_app_context, runs_as_task, validated_session_id
 from infrahub_mcp.errors import explain_errors, raise_tool_error
 
 if TYPE_CHECKING:
@@ -172,29 +172,10 @@ def _session_key(ctx: Context) -> str:
     identity = get_caller_identity()
     if identity is not None:
         parts.append(f"caller:{identity}")
-    session_id = _validated_session_id(ctx)
+    session_id = validated_session_id(ctx)
     if session_id is not None:
         parts.append(f"session:{session_id}")
     return "|".join(parts) or _PROCESS_SESSION_KEY
-
-
-def _validated_session_id(ctx: Context) -> str | None:
-    """Return the MCP session id that the transport issued for this connection, or ``None``.
-
-    The MCP SDK sets ``Connection.session_id`` only for a stateful streamable-HTTP
-    session whose id the session manager generated. The manager checks that the
-    request's credentials match the ones that created the session only when an MCP
-    auth provider authenticated the request (``auth_mode=oidc``). In the passthrough
-    modes it does not, so any caller can send another caller's session id;
-    ``_session_key`` puts the caller identity first for that reason. The id is
-    ``None`` for stdio, stateless HTTP and the 2026-07-28 protocol. The SDK exposes
-    the connection on the session only as ``_connection`` (FastMCP reads it the
-    same way).
-    """
-    session = getattr(ctx.request_context, "session", None)
-    connection = getattr(session, "_connection", None)
-    session_id = getattr(connection, "session_id", None)
-    return session_id if isinstance(session_id, str) and session_id else None
 
 
 def get_session_branch(ctx: Context) -> str | None:

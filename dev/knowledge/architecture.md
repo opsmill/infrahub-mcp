@@ -28,7 +28,11 @@ variables with `connection.validate_startup()`, and creates the shared
 passthrough auth modes). It yields an `AppContext` that holds the client, the
 configuration and the `SessionBranches` state. Tools and resources read it with
 `context.get_app_context(ctx)`. It also holds the process-wide branch schema
-cache and its per-branch locks, which `schema_cache.py` manages.
+cache and its per-branch locks, which `schema_cache.py` manages, and
+`telemetry`, the `TelemetryReporter` in which `UsageTelemetryMiddleware` counts
+the tool calls and the sessions. `telemetry` is `None` when the server builds no
+usage reports. `telemetry.usage_reporting()` provides it and runs for the whole
+lifespan (see [Usage Reporting](#usage-reporting)).
 
 A tool that runs as an MCP task has no request, so the lifespan also publishes
 the `AppContext` in a `ContextVar`, which `get_app_context(ctx)` reads in that
@@ -74,7 +78,9 @@ resources and middleware share:
 
 - `context.py`: the `AppContext` dataclass, `get_app_context()`, which
   returns it from a FastMCP `Context`, and `runs_as_task()`, which tells whether
-  the tool runs as an MCP task.
+  the tool runs as an MCP task. `validated_session_id()` returns the MCP
+  session id that the transport issued for a request, if any, and
+  `is_session_initialized()` tells whether that session is already initialized.
 - `session_branch.py`: the session-branch lifecycle. It keys each caller's
   branch, creates it on the first write, checks it before reuse, recovers it
   after a merge or deletion, and resets or switches it. The state lives in
@@ -82,7 +88,8 @@ resources and middleware share:
 - `connection.py`: the only module that reads `INFRAHUB_ADDRESS`,
   `INFRAHUB_API_TOKEN`, `INFRAHUB_USERNAME` and `INFRAHUB_PASSWORD` from the
   environment (`env_get()`, `infrahub_address()`). It also checks them at
-  startup and returns the Infrahub client for a request (`get_client()`).
+  startup and returns the Infrahub client for a request (`get_client()`) or
+  only its SDK settings (`get_client_config()`).
   `resolve_client()` lets a schema read reuse that request's client, and
   `get_default_branch()` caches the name of the default branch on `AppContext`.
 - `infrahub_errors.py`: what each error of `infrahub-sdk` and `httpx` means.
@@ -130,6 +137,8 @@ resources and middleware share:
   and their result.
 - `branch_diff.py`: updating the diff of a branch, and one page of it in a
   shorter form than the GraphQL response.
+- `telemetry.py`: the anonymous usage reports, described in
+  [Usage Reporting](#usage-reporting).
 
 `utils.py` holds only `get_node_label()` and `convert_node_to_dict()`.
 
@@ -178,7 +187,7 @@ via `configure_middleware()`.
 - `DereferenceRefsMiddleware` — JSON Schema `$ref` resolution
 - `AuthMiddleware` — OAuth scope enforcement
 
-The full order (17 layers, outermost first) and which layers are
+The full order (18 layers, outermost first) and which layers are
 conditional are recorded in
 [ADR 0002](../adr/0002-middleware-stack-ordering.md).
 
@@ -217,11 +226,64 @@ conditional are recorded in
   a JSON-RPC error on resource reads
 - `MetricsMiddleware` — request, error and latency counters for the
   `/metrics` endpoint
+- `UsageTelemetryMiddleware` — counts finished and failed calls per tool, and
+  opened sessions, for the anonymous usage reports. It counts a call that runs
+  as an MCP task when the task starts. It is registered directly after
+  `MetricsMiddleware`, only when reporting is active
+  (see [Usage Reporting](#usage-reporting))
 
 `RequestIdMiddleware` stores the request ID in a `ContextVar`
 (`current_request_id`). No other middleware, tool or log filter reads it
 yet, so the request ID appears only in the `request_start` and
 `request_end` records.
+
+## Usage Reporting
+
+`telemetry.py` sends anonymous usage reports to OpsMill at startup, every 24
+hours and at shutdown. `is_telemetry_active()` returns whether the server builds
+reports: always, unless `telemetry_optout` is on and the log level is not
+`debug`. With the opt-out on and the log level `debug`, the reports are logged and
+not sent.
+
+- `UsageReport` is the complete, public list of reported fields. It rejects any
+  other field.
+- `UsageCounter` holds the counts since the previous report.
+  `UsageTelemetryMiddleware` fills it.
+- `load_deployment_id()` reads or creates the random identifier of the
+  installation in the data directory of the user.
+- `InfrahubInformation` reads the deployment ID and version of Infrahub: with the
+  settings of the shared client at startup, or with the credentials of a request
+  after a successful tool call in the passthrough modes. `UsageReport` replaces a
+  deployment ID that is not a UUID, and a version that is not a version number,
+  with `null`.
+- `ReportSender` logs each report at debug level and sends it once.
+- `TelemetryReporter` joins these parts. `start()` runs the schedule in the
+  background, and `stop()` sends the last report within the shutdown budget.
+
+`usage_reporting()` is the context manager that `app_lifespan()` enters. When
+reporting is not active, it yields `None` and does nothing else. Otherwise it:
+
+1. Adds a stderr handler to the `infrahub_mcp.telemetry` logger, unless a handler
+   already receives the lines of this logger. The other `infrahub_mcp` loggers
+   have no handler, so Python drops their lines below `warning`.
+2. Logs at `info` that reporting is on, with the name of the opt-out and the
+   address of the documentation page, unless the opt-out is on. This line is
+   written at every `INFRAHUB_MCP_LOG_LEVEL`: the logger gets the configured level
+   after it.
+3. Installs `_SignalHandlers`, so that `SIGTERM`, and on stdio also `SIGINT`,
+   start the last report before the signal takes its usual effect. A signal is
+   taken over only when it stops the server. A program that runs the server and
+   handles the signal itself keeps its handler. When the lifespan
+   exits, the earlier handlers are put back, except where the program has installed
+   another handler since then.
+4. Calls `start()`, yields the reporter, and calls `stop()` when the lifespan
+   exits.
+
+The HTTP requests, the read from Infrahub and the file access run in daemon
+threads, so that they never delay a tool call or the exit of the process beyond
+the shutdown budget of 1.5 seconds. The reasons are in
+[ADR 0015](../adr/0015-anonymous-usage-reporting.md), and the operator
+documentation is `docs/docs/references/telemetry.mdx`.
 
 ## Tool Organization
 
@@ -299,6 +361,6 @@ HTTP-level middleware in `server.py` (wraps the FastMCP ASGI app):
 - Env prefix: `INFRAHUB_MCP_`
 - Frozen (immutable after construction)
 - Key groups: read-only mode, branch patterns, logging, rate limiting,
-  retry, caching, MCP tasks, observability (OTEL, Prometheus), auth (OIDC
-  fields, passthrough header).
+  retry, caching, MCP tasks, observability (OTEL, Prometheus), usage reporting,
+  auth (OIDC fields, passthrough header).
 - OIDC fields are validated as a complete set at `load_config()` time.

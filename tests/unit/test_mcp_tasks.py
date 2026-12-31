@@ -39,7 +39,13 @@ from infrahub_mcp import mcp_tasks
 from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token
 from infrahub_mcp.config import AuthMode, ServerConfig
 from infrahub_mcp.connection import MISSING_BASIC_MSG, MISSING_TOKEN_MSG
-from infrahub_mcp.context import AppContext, get_app_context, publish_app_context, runs_as_task
+from infrahub_mcp.context import (
+    AppContext,
+    get_app_context,
+    publish_app_context,
+    runs_as_task,
+    validated_session_id,
+)
 from infrahub_mcp.mcp_tasks import (
     REQUEST_WAIT_SECONDS,
     RUNS_AS_TASK,
@@ -173,6 +179,9 @@ class TestTaskOrRequest:
     def test_app_context_of_a_task_without_a_running_server_is_an_error(self) -> None:
         with pytest.raises(RuntimeError, match="request_context must not be None"):
             get_app_context(Context(FastMCP("test"), task_id="task"))
+
+    def test_task_has_no_session_id(self) -> None:
+        assert validated_session_id(Context(FastMCP("test"), task_id="task")) is None
 
     async def test_task_state_stays_in_this_process_when_a_shared_store_is_configured(
         self, monkeypatch: pytest.MonkeyPatch

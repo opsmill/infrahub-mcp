@@ -20,6 +20,7 @@ Connects AI assistants to Infrahub over the open MCP standard, so agents can rea
   - `server.py` — FastMCP server construction and ASGI app
   - `config.py` — `ServerConfig` via pydantic-settings
   - `auth.py` — OIDC provider factory and identity helpers
+  - `telemetry.py` — anonymous usage reports: fields, counters, identifier file, sending and schedule ([ADR 0015](dev/adr/0015-anonymous-usage-reporting.md))
   - `schema.py`, `traversal.py` — shared schema-fetching and graph-traversal logic used by the tools and resources
   - `node_data.py` — reads the attributes and relationships that `node_upsert` receives, and finds the peers
   - `mcp_tasks.py` — MCP tasks: the FastMCP extension, who can read a task, and how long a tool call waits
@@ -96,7 +97,7 @@ Changes to MCP functionality typically span all three object types:
 
 ## Middleware
 
-The stack is composed once at startup via `configure_middleware()` in `middleware.py`. Keep all middleware classes there; do not scatter them. Wire activation through `ServerConfig` flags. The 17-layer ordering (outermost → innermost) and rationale live in [dev/knowledge/architecture.md](dev/knowledge/architecture.md) and [dev/adr/0002-middleware-stack-ordering.md](dev/adr/0002-middleware-stack-ordering.md).
+The stack is composed once at startup via `configure_middleware()` in `middleware.py`. Keep all middleware classes there; do not scatter them. Wire activation through `ServerConfig` flags. The 18-layer ordering (outermost → innermost) and rationale live in [dev/knowledge/architecture.md](dev/knowledge/architecture.md) and [dev/adr/0002-middleware-stack-ordering.md](dev/adr/0002-middleware-stack-ordering.md).
 
 ## Coding Standards
 

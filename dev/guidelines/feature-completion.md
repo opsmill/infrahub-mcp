@@ -21,7 +21,7 @@ Adding a new `INFRAHUB_MCP_*` environment variable touches four files plus the u
 1. **`src/infrahub_mcp/config.py`** — add the field on the `ServerConfig` pydantic model with a sensible default and a docstring entry. Pydantic-settings derives the env-var name from the field name (`INFRAHUB_MCP_<UPPERCASE>`). Constraints (`Field(..., ge=0, le=...)`) belong here.
 2. **`server.json`** — add an entry in `packages[0].environmentVariables` so MCP registries surface the variable. The `invoke validate-serverjson` task (run by CI) flags missing or stale entries; `--update` regenerates them automatically.
 3. **`docker-compose.yml`** — add the variable to the `x-infrahub-mcp-config` anchor. The list **must be sorted alphabetically** because `invoke validate-dockercomposeenv` regenerates and diffs against the committed file. Run `invoke gen-config-env --update` to apply the canonical sort, or hand-edit and re-sort.
-4. **`development/docker-compose.yml`** — same shape as `docker-compose.yml`. Not validated by CI but kept in sync by convention so dev-mode operators get the same defaults.
+4. **`development/docker-compose.yml`** — same shape as `docker-compose.yml`. Not validated by CI but kept in sync by convention so dev-mode operators get the same defaults. The exception is `INFRAHUB_MCP_TELEMETRY_OPTOUT`, which defaults to `true` there because a development stack is not an installation.
 5. **`docs/docs/references/configuration.mdx`** — describe the variable with its default and behavioural impact. Place it in the section that matches the feature area; do not bury it under an unrelated heading. CI style-checks this page with Vale but never checks that your variable is present.
 
 Local verification:

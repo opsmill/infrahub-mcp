@@ -20,6 +20,7 @@ from infrahub_mcp.connection import (
     create_shared_client,
     env_get,
     get_client,
+    get_client_config,
     get_config,
     infrahub_address,
     is_passthrough,
@@ -31,8 +32,10 @@ from infrahub_mcp.tools.session import get_session_info
 from tests.unit.conftest import make_app_context
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
     from pathlib import Path
+
+    from fastmcp import Context
 
     from infrahub_mcp.context import AppContext
 
@@ -270,28 +273,57 @@ class TestGetClient:
         assert result is not shared
         assert result is mock_cls.return_value
 
-    def test_token_passthrough_without_token_raises_even_with_shared_client(self) -> None:
+    @pytest.mark.parametrize("get", [get_client, get_client_config])
+    def test_token_passthrough_without_token_raises_even_with_shared_client(
+        self, get: Callable[[Context], object]
+    ) -> None:
         ctx = _passthrough_ctx("token-passthrough", client=MagicMock(name="shared-client"))
         with patch.dict(os.environ, {"INFRAHUB_ADDRESS": "http://infrahub"}, clear=True):
             with pytest.raises(ToolError) as exc:
-                get_client(ctx)
+                get(ctx)
         assert str(exc.value) == MISSING_TOKEN_MSG
 
-    def test_basic_passthrough_without_credentials_raises(self) -> None:
+    @pytest.mark.parametrize("get", [get_client, get_client_config])
+    def test_basic_passthrough_without_credentials_raises(self, get: Callable[[Context], object]) -> None:
         ctx = _passthrough_ctx("basic-passthrough", client=MagicMock(name="shared-client"))
         with patch.dict(os.environ, {"INFRAHUB_ADDRESS": "http://infrahub"}, clear=True):
             with pytest.raises(ToolError) as exc:
-                get_client(ctx)
+                get(ctx)
         assert str(exc.value) == MISSING_BASIC_MSG
 
+    @pytest.mark.parametrize("get", [get_client, get_client_config])
     @pytest.mark.parametrize("mode", _PASSTHROUGH_MODES)
-    def test_passthrough_without_address_raises(self, mode: str) -> None:
+    def test_passthrough_without_address_raises(self, mode: str, get: Callable[[Context], object]) -> None:
         set_passthrough_token("request-token")
         set_passthrough_basic(("alice", "s3cret"))
         with patch.dict(os.environ, {}, clear=True):
             with pytest.raises(ToolError) as exc:
-                get_client(_passthrough_ctx(mode))
+                get(_passthrough_ctx(mode))
         assert str(exc.value) == MISSING_ADDRESS_MSG
+
+    @pytest.mark.parametrize(
+        ("mode", "credentials"),
+        [
+            ("token-passthrough", ("request-token", None, None)),
+            ("basic-passthrough", (None, "alice", "s3cret")),
+        ],
+    )
+    def test_client_config_has_the_credentials_of_the_request(
+        self, mode: str, credentials: tuple[str | None, str | None, str | None]
+    ) -> None:
+        set_passthrough_token("request-token")
+        set_passthrough_basic(("alice", "s3cret"))
+        with (
+            patch.dict(os.environ, {"INFRAHUB_ADDRESS": "http://infrahub"}, clear=True),
+            patch("infrahub_mcp.connection.InfrahubClient") as mock_cls,
+        ):
+            config = get_client_config(_passthrough_ctx(mode, client=MagicMock(name="shared-client")))
+        assert (config.address, config.api_token, config.username, config.password) == ("http://infrahub", *credentials)
+        mock_cls.assert_not_called()
+
+    def test_client_config_of_the_shared_client(self) -> None:
+        shared = MagicMock(name="shared-client")
+        assert get_client_config(_make_ctx(make_app_context(client=shared))) is shared.config
 
     def test_get_config_returns_app_config(self) -> None:
         config = ServerConfig(auth_mode="none")

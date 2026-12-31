@@ -51,7 +51,7 @@ jobs:
           --filename capabilities-check.md
           --template md
           --
-          env INFRAHUB_ADDRESS=http://localhost:8080 INFRAHUB_API_TOKEN=dummy
+          env INFRAHUB_ADDRESS=http://localhost:8080 INFRAHUB_API_TOKEN=dummy INFRAHUB_MCP_TELEMETRY_OPTOUT=true
           uv run fastmcp run src/infrahub_mcp/server.py:mcp
 
       - name: Validate CAPABILITIES.md is up to date

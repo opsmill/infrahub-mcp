@@ -219,6 +219,38 @@ def create_shared_client(auth_mode: str) -> InfrahubClient | None:
     return InfrahubClient()
 
 
+def get_client_config(ctx: Context) -> Config:
+    """Return the SDK settings of the client for the current request, without creating a client.
+
+    In the passthrough modes, they contain the address and the credentials from the current
+    request, and this function raises ``ToolError`` when no credentials are present. Unlike the
+    creation of a client, which loads the TLS certificates, it reads no file.
+
+    In other modes, returns the settings of the shared lifespan client.
+    """
+    auth_mode = get_app_context(ctx).config.auth_mode
+    return _passthrough_config(auth_mode) if is_passthrough(auth_mode) else get_client(ctx).config
+
+
+def _passthrough_config(auth_mode: str) -> Config:
+    """Build the SDK settings from the credentials in the current request's ContextVar."""
+    address = infrahub_address()
+    if not address:
+        raise ToolError(MISSING_ADDRESS_MSG)
+
+    if auth_mode == AUTH_MODE_TOKEN_PASSTHROUGH:
+        token = get_passthrough_token()
+        if token is None:
+            raise ToolError(MISSING_TOKEN_MSG)
+        return Config(address=address, api_token=token)
+
+    credentials = get_passthrough_basic()
+    if credentials is None:
+        raise ToolError(MISSING_BASIC_MSG)
+    username, password = credentials
+    return Config(address=address, username=username, password=password)
+
+
 def get_client(ctx: Context) -> InfrahubClient:
     """Get the Infrahub client for the current request.
 
@@ -233,21 +265,7 @@ def get_client(ctx: Context) -> InfrahubClient:
     auth_mode = app_ctx.config.auth_mode
 
     if is_passthrough(auth_mode):
-        address = infrahub_address()
-        if not address:
-            raise ToolError(MISSING_ADDRESS_MSG)
-
-        if auth_mode == AUTH_MODE_TOKEN_PASSTHROUGH:
-            token = get_passthrough_token()
-            if token is None:
-                raise ToolError(MISSING_TOKEN_MSG)
-            return InfrahubClient(config=Config(address=address, api_token=token))
-
-        credentials = get_passthrough_basic()
-        if credentials is None:
-            raise ToolError(MISSING_BASIC_MSG)
-        username, password = credentials
-        return InfrahubClient(config=Config(address=address, username=username, password=password))
+        return InfrahubClient(config=_passthrough_config(auth_mode))
 
     if app_ctx.client is None:
         msg = "No Infrahub client available."

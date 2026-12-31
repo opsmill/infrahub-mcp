@@ -2,7 +2,7 @@
 title: Configuration reference
 ---
 
-The Infrahub MCP server is configured entirely through environment variables. All middleware features are **opt-in** — the server works out of the box with only the required connection variables set.
+The Infrahub MCP server is configured entirely through environment variables. The server works out of the box with only the required connection variables set. Rate limiting, retries, response caching, OpenTelemetry tracing and read-only mode are off until you turn them on. [Anonymous usage reporting](#anonymous-usage-reporting) is on until you turn it off.
 
 ## Connection
 
@@ -37,7 +37,7 @@ The [Docker image](../guides/docker.mdx) reads `MCP_HOST` (default `0.0.0.0`) an
 | `INFRAHUB_MCP_READ_ONLY` | Disable all write operations (`true`, `1`, or `yes`) | `false` |
 | `INFRAHUB_MCP_BRANCH_PATTERN` | Branch naming pattern. Supports `{date}`, `{hex}`, `{user}` placeholders. Fixed names (no placeholders) must not already exist. | `mcp/session-{date}-{hex}` |
 | `INFRAHUB_MCP_MAX_BRANCH_RETRIES` | Max collision retries when generating branch names (1–20) | `5` |
-| `INFRAHUB_MCP_LOG_LEVEL` | Set to `debug` to log tool errors with their tracebacks. `info`, `warning` and `error` behave the same | `info` |
+| `INFRAHUB_MCP_LOG_LEVEL` | `debug`, `info`, `warning` or `error`. With `debug`, the server logs tool errors with their tracebacks and the full content of each [usage report](./telemetry.mdx#read-the-reports-in-the-log). The other three levels have the same effect. At every level, the server logs at startup that usage reporting is on, unless you turned it off | `info` |
 | `INFRAHUB_MCP_SCHEMA_EXPAND_PEERS` | When `true`, `get_schema` returns one level of each relationship's peer schema inline. The `expand` argument of `get_schema` overrides it per call | `true` |
 
 ## MCP tasks
@@ -225,6 +225,15 @@ Schema cache counters are aggregate (no per-branch labels) to avoid Prometheus c
 
 The JSON format also includes `error_stats` (per-exception-type counts from error handling) and `cache` statistics when caching is enabled.
 
+## Anonymous usage reporting
+
+The server sends OpsMill an anonymous report at startup, every 24 hours and when it stops. [Anonymous usage reporting](./telemetry.mdx) lists every field of a report, describes what is never sent, and shows how to turn reporting off for an MCP client, Docker Compose and Kubernetes.
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `INFRAHUB_MCP_TELEMETRY_OPTOUT` | Set to `true` to turn reporting off. The server then sends no request to OpsMill. `INFRAHUB_TELEMETRY_OPTOUT`, the setting of Infrahub, has no effect on the MCP server | `false` |
+| `INFRAHUB_MCP_TELEMETRY_ENDPOINT` | URL that receives the reports. The server does not start when the value is not an `http://` or `https://` URL | `https://telemetry.opsmill.cloud/infrahub-mcp` |
+
 ## Client compatibility
 
 | Variable | Description | Default |
@@ -242,21 +251,22 @@ The server applies middleware in registration order. The full stack when all fea
 | --- | --- | --- |
 | 1 | **RequestIdMiddleware** — unique correlation ID per request | yes |
 | 2 | **MetricsMiddleware** — request/error/latency counters for `/metrics` | yes |
-| 3 | **OTelTracingMiddleware** — OpenTelemetry spans | no |
-| 4 | **ToolResultErrorHandlingMiddleware** — exception-to-MCP-error mapping with error tracking; an error raised while a tool runs, invalid arguments and an OIDC scope denial return a result with `isError: true`, and an unknown tool returns JSON-RPC `-32602` outside OIDC and read-only mode | yes |
-| 5 | **InfrahubConnectionMiddleware** — errors with a remediation hint when Infrahub is unreachable, does not respond, answers with an HTTP 5xx status or without JSON, limits the number of requests or rejects the credentials, or when the branch does not exist; on a tool call they return a result with `isError: true` | yes |
-| 6 | **TaskAwareRateLimitingMiddleware** — token bucket rate limiting; a request counts once, whatever the number of attempts, and the requests that read or cancel an MCP task are not counted | no |
-| 7 | **SafeRetryMiddleware** — sends a request again, with exponential backoff, when the server cannot connect to Infrahub; retries only tools annotated as idempotent or read-only, except the tools that wait for Infrahub | no |
-| 8 | **StructuredLoggingMiddleware** — JSON logs with token estimates | yes |
-| 9 | **DetailedTimingMiddleware** — per-operation timing breakdown | yes |
-| 10 | **AuthMiddleware** — scope-based write tool authorization (HTTP only) | no |
-| 11 | **TokenPassthroughMiddleware** — fail-closed gate for token/basic passthrough modes | no |
-| 12 | **ReadOnlyMiddleware** — tag-based write tool blocking | no |
-| 13 | **AuditMiddleware** — structured audit trail for tool/resource access | yes |
-| 14 | **ResponseCachingMiddleware** — TTL-based response caching (schema URIs excluded when the [schema cache](#schema-cache) is on) | no |
-| 15 | **DereferenceRefsMiddleware** — inline `$ref` in JSON schemas | no |
-| 16 | **PingMiddleware** — periodic keepalive pings | no |
-| 17 | **StrictResponseLimitingMiddleware** — rejects tool responses over 500 KB with a remediation hint; for a successful write result, the error says the change was applied and the tool must not be called again | yes |
+| 3 | **UsageTelemetryMiddleware** — counts finished and failed tool calls and opened sessions for [anonymous usage reporting](./telemetry.mdx); on by default, not registered when `INFRAHUB_MCP_TELEMETRY_OPTOUT` is `true` and the log level is not `debug` | no |
+| 4 | **OTelTracingMiddleware** — OpenTelemetry spans | no |
+| 5 | **ToolResultErrorHandlingMiddleware** — exception-to-MCP-error mapping with error tracking; an error raised while a tool runs, invalid arguments and an OIDC scope denial return a result with `isError: true`, and an unknown tool returns JSON-RPC `-32602` outside OIDC and read-only mode | yes |
+| 6 | **InfrahubConnectionMiddleware** — errors with a remediation hint when Infrahub is unreachable, does not respond, answers with an HTTP 5xx status or without JSON, limits the number of requests or rejects the credentials, or when the branch does not exist; on a tool call they return a result with `isError: true` | yes |
+| 7 | **TaskAwareRateLimitingMiddleware** — token bucket rate limiting; a request counts once, whatever the number of attempts, and the requests that read or cancel an MCP task are not counted | no |
+| 8 | **SafeRetryMiddleware** — sends a request again, with exponential backoff, when the server cannot connect to Infrahub; retries only tools annotated as idempotent or read-only, except the tools that wait for Infrahub | no |
+| 9 | **StructuredLoggingMiddleware** — JSON logs with token estimates | yes |
+| 10 | **DetailedTimingMiddleware** — per-operation timing breakdown | yes |
+| 11 | **AuthMiddleware** — scope-based write tool authorization (HTTP only) | no |
+| 12 | **TokenPassthroughMiddleware** — fail-closed gate for token/basic passthrough modes | no |
+| 13 | **ReadOnlyMiddleware** — tag-based write tool blocking | no |
+| 14 | **AuditMiddleware** — structured audit trail for tool/resource access | yes |
+| 15 | **ResponseCachingMiddleware** — TTL-based response caching (schema URIs excluded when the [schema cache](#schema-cache) is on) | no |
+| 16 | **DereferenceRefsMiddleware** — inline `$ref` in JSON schemas | no |
+| 17 | **PingMiddleware** — periodic keepalive pings | no |
+| 18 | **StrictResponseLimitingMiddleware** — rejects tool responses over 500 KB with a remediation hint; for a successful write result, the error says the change was applied and the tool must not be called again | yes |
 
 <!-- vale on -->
 

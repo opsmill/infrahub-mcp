@@ -46,6 +46,8 @@ class TestServerConfig:
         assert config.oidc_user_claim == "email"
         assert config.token_passthrough_header == "Authorization"  # noqa: S105
         assert config.task_timeout == 3600
+        assert config.telemetry_optout is False
+        assert config.telemetry_endpoint == "https://telemetry.opsmill.cloud/infrahub-mcp"
 
     def test_frozen(self) -> None:
         with patch.dict(os.environ, {}, clear=True):
@@ -499,6 +501,35 @@ class TestAuthModeConfig:
             config = load_config()
         assert config.auth_mode == "none"
         assert config.oidc_config_url == "https://example.com/.well-known/openid-configuration"
+
+    @pytest.mark.parametrize(("value", "expected"), [("true", True), ("1", True), ("false", False)])
+    def test_telemetry_optout(self, value: str, expected: bool) -> None:
+        with patch.dict(os.environ, {"INFRAHUB_MCP_TELEMETRY_OPTOUT": value}, clear=True):
+            config = load_config()
+        assert config.telemetry_optout is expected
+
+    def test_telemetry_optout_of_infrahub_has_no_effect(self) -> None:
+        with patch.dict(os.environ, {"INFRAHUB_TELEMETRY_OPTOUT": "true"}, clear=True):
+            config = load_config()
+        assert config.telemetry_optout is False
+
+    @pytest.mark.parametrize(
+        "endpoint", ["http://127.0.0.1:8080/reports", "https://telemetry.example.com/infrahub-mcp"]
+    )
+    def test_telemetry_endpoint(self, endpoint: str) -> None:
+        with patch.dict(os.environ, {"INFRAHUB_MCP_TELEMETRY_ENDPOINT": endpoint}, clear=True):
+            config = load_config()
+        assert config.telemetry_endpoint == endpoint
+
+    @pytest.mark.parametrize(
+        "endpoint", ["", "telemetry.example.com", "ftp://telemetry.example.com", "https://", "http://example.com:port/"]
+    )
+    def test_telemetry_endpoint_invalid(self, endpoint: str) -> None:
+        with (
+            patch.dict(os.environ, {"INFRAHUB_MCP_TELEMETRY_ENDPOINT": endpoint}, clear=True),
+            pytest.raises(ValidationError, match="INFRAHUB_MCP_TELEMETRY_ENDPOINT must be an http"),
+        ):
+            load_config()
 
 
 class TestDotenv:

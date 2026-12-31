@@ -38,6 +38,10 @@ infrahub-mcp
 infrahub-mcp --transport streamable-http --host 0.0.0.0 --port 8001
 ```
 
+### Anonymous usage reporting
+
+The server sends OpsMill anonymous reports about its version, how it runs and how many times each tool is called. Reporting is on by default: set `INFRAHUB_MCP_TELEMETRY_OPTOUT=true` in the environment of the server to turn it off. [Anonymous usage reporting](https://docs.infrahub.app/mcp/references/telemetry) lists every reported field and what is never sent.
+
 ## What you can do with it
 
 - **Query your infrastructure data from natural language** — find devices, interfaces, IP addresses, or any kind in your schema, with attribute filtering and partial-match search.
@@ -58,6 +62,7 @@ Full documentation, including client configuration for Cursor, VS Code, Claude D
 - [Authentication modes](https://docs.infrahub.app/mcp/references/authentication)
 - [Configuration reference](https://docs.infrahub.app/mcp/references/configuration)
 - [Methods reference — tools](https://docs.infrahub.app/mcp/references/methods)
+- [Anonymous usage reporting](https://docs.infrahub.app/mcp/references/telemetry)
 
 ## About Infrahub
 

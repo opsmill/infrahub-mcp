@@ -5,7 +5,7 @@ from __future__ import annotations
 import string
 from typing import Literal
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, AnyHttpUrl, Field, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from infrahub_mcp.constants import (
@@ -32,7 +32,10 @@ class ServerConfig(BaseSettings):
             and ``{user}`` placeholders. If no placeholders are present it is treated as a
             fixed branch name. Defaults to ``mcp/session-{date}-{hex}``.
         max_branch_retries: Max collision retries for branch name generation (1-20).
-        log_level: Logging verbosity (``debug``, ``info``, ``warning``, ``error``).
+        log_level: Logging verbosity (``debug``, ``info``, ``warning``, ``error``). ``debug`` adds
+            tracebacks to the logged errors, and the content of each anonymous usage report to
+            stderr, also with ``telemetry_optout``. At every level, the server writes a line to
+            stderr at startup when usage reporting is on.
         rate_limit_rps: Max sustained requests per second (0 disables).
         rate_limit_burst: Token-bucket burst capacity (0 = auto, 2x ``rate_limit_rps``).
         retry_max_attempts: Max retry attempts for transient failures (0 disables).
@@ -103,6 +106,11 @@ class ServerConfig(BaseSettings):
             waits for Infrahub. Past it, the tool returns what it knows and the agent
             can call it again. A finished result stays available for one more hour, unless
             10,000 newer tasks have started in a passthrough mode.
+        telemetry_optout: When True, the server sends no anonymous usage reports. The server
+            reads only its own setting: ``INFRAHUB_TELEMETRY_OPTOUT``, which turns off the
+            usage reports of Infrahub itself, has no effect here.
+        telemetry_endpoint: URL that receives the anonymous usage reports. Must be an
+            ``http://`` or ``https://`` URL.
     """
 
     model_config = SettingsConfigDict(
@@ -148,6 +156,8 @@ class ServerConfig(BaseSettings):
     schema_cache_max_staleness_seconds: int = Field(default=900, ge=0)
     schema_cache_max_branches: int = Field(default=64, ge=0)
     task_timeout: int = Field(default=3600, ge=60, le=86_400)
+    telemetry_optout: bool = False
+    telemetry_endpoint: str = "https://telemetry.opsmill.cloud/infrahub-mcp"
 
     @property
     def log_level_debug(self) -> bool:
@@ -198,6 +208,18 @@ class ServerConfig(BaseSettings):
             )
             raise ValueError(msg)
         return pattern
+
+    @field_validator("telemetry_endpoint")
+    @classmethod
+    def _validate_telemetry_endpoint(cls, endpoint: str) -> str:
+        try:
+            return str(AnyHttpUrl(endpoint))
+        except ValidationError as exc:
+            msg = (
+                f"INFRAHUB_MCP_TELEMETRY_ENDPOINT must be an http:// or https:// URL, got {endpoint!r}. "
+                "To turn off usage reporting, set INFRAHUB_MCP_TELEMETRY_OPTOUT=true instead."
+            )
+            raise ValueError(msg) from exc
 
 
 def _validate_auth_requirements(config: ServerConfig) -> None:

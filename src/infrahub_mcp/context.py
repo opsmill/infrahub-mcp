@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from infrahub_mcp.config import ServerConfig
     from infrahub_mcp.schema_cache import CachedSchemaEntry
     from infrahub_mcp.session_branch import SessionBranches
+    from infrahub_mcp.telemetry import TelemetryReporter
 
 from infrahub_mcp.keyed_locks import KeyedLocks
 
@@ -33,13 +34,15 @@ class AppContext:  # pylint: disable=too-many-instance-attributes  # context agg
     cache the instance's default branch name and the last failed connection while
     looking it up; they are owned by ``infrahub_mcp.connection.get_default_branch``.
     The schema cache fields hold process-wide branch snapshots and their
-    per-branch locks.
+    per-branch locks. ``telemetry`` counts the usage for the anonymous usage
+    reports; it is ``None`` when the server builds no reports.
     """
 
     client: InfrahubClient | None
     config: ServerConfig
     session_branches: SessionBranches
     stopping: asyncio.Event = field(default_factory=asyncio.Event)
+    telemetry: TelemetryReporter | None = None
     default_branch: str | None = None
     default_branch_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # A new error for each lookup that could not connect; only its identity and address are used.
@@ -79,3 +82,32 @@ def get_app_context(ctx: Context) -> AppContext:
         msg = "request_context must not be None"
         raise RuntimeError(msg)
     return app_ctx
+
+
+def validated_session_id(ctx: Context) -> str | None:
+    """Return the MCP session id that the transport issued for this connection, or ``None``.
+
+    The MCP SDK sets ``Connection.session_id`` only for a stateful streamable-HTTP
+    session whose id the session manager generated. The manager checks that the
+    request's credentials match the ones that created the session only when an MCP
+    auth provider authenticated the request (``auth_mode=oidc``). In the passthrough
+    modes it does not, so any caller can send another caller's session id;
+    ``infrahub_mcp.session_branch`` puts the caller identity first for that reason. The id is
+    ``None`` for stdio, stateless HTTP and the 2026-07-28 protocol, and in a background
+    task, which has no request. The SDK exposes the connection on the session only as
+    ``_connection`` (FastMCP reads it the same way).
+    """
+    session = getattr(ctx.request_context, "session", None)
+    connection = getattr(session, "_connection", None)
+    session_id = getattr(connection, "session_id", None)
+    return session_id if isinstance(session_id, str) and session_id else None
+
+
+def is_session_initialized(ctx: Context) -> bool:
+    """Return whether an earlier ``initialize`` request of this MCP session succeeded.
+
+    The MCP SDK accepts another ``initialize`` request in a session that is already initialized. It
+    sets ``client_params`` after the middleware has returned the result of the request.
+    """
+    session = getattr(ctx.request_context, "session", None)
+    return getattr(session, "client_params", None) is not None

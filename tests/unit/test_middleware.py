@@ -7,12 +7,16 @@ import importlib
 import json
 import logging
 import pkgutil
+import ssl
+import threading
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Generator, Sequence
+    from collections.abc import AsyncGenerator, Callable, Generator, Sequence
+
+    from tests.utils import LocalServer
 
 import httpx
 import mcp.types as mt
@@ -26,6 +30,7 @@ from fastmcp.server.middleware.middleware import CallNext, Middleware, Middlewar
 from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
 from fastmcp.tools.base import ToolResult
 from fastmcp.utilities.tasks import TaskConfig
+from fastmcp.utilities.tests import asgi_server
 from fastmcp_tasks import ToolTask, call_tool_task
 from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError, ServerNotResponsiveError
 from mcp import MCPError
@@ -34,8 +39,9 @@ from opentelemetry import trace
 
 import infrahub_mcp.middleware as middleware_module
 import infrahub_mcp.tools
-from infrahub_mcp.auth import _passthrough_token, set_passthrough_token
+from infrahub_mcp.auth import _passthrough_token, set_passthrough_basic, set_passthrough_token
 from infrahub_mcp.config import ServerConfig
+from infrahub_mcp.context import AppContext
 from infrahub_mcp.mcp_tasks import RUNS_AS_TASK, InfrahubTasksExtension
 from infrahub_mcp.middleware import (
     WRITE_TAG,
@@ -50,12 +56,16 @@ from infrahub_mcp.middleware import (
     TaskAwareRateLimitingMiddleware,
     TokenPassthroughMiddleware,
     ToolResultErrorHandlingMiddleware,
+    UsageTelemetryMiddleware,
     configure_middleware,
     get_caching_middleware,
     get_error_handling,
     get_metrics,
 )
 from infrahub_mcp.prompts.prompts import mcp as prompts_mcp
+from infrahub_mcp.session_branch import SessionBranches
+from infrahub_mcp.telemetry import TelemetryReporter
+from tests.utils import MCP_HEADERS, eventually, infrahub_information, initialize_request
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -1838,3 +1848,334 @@ class TestStrictResponseLimitingMiddleware:
         types = [type(m).__name__ for m in mock_mcp.middleware]
         assert "StrictResponseLimitingMiddleware" in types
         assert "ResponseLimitingMiddleware" not in [t for t in types if t != "StrictResponseLimitingMiddleware"]
+
+
+# ---------------------------------------------------------------------------
+# UsageTelemetryMiddleware
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("_reset_middleware_globals")
+class TestUsageTelemetryMiddleware:
+    """The calls go through the complete middleware stack of the server."""
+
+    @pytest.fixture(autouse=True)
+    def _prepare(self) -> None:
+        self.started = asyncio.Event()
+        self.cancelled = asyncio.Event()
+        self.connection_errors: list[Exception] = []
+
+    def _server(self, **settings: Any) -> FastMCP:
+        """Return a server with one tool for each outcome of a call. ``self.reporter`` counts its usage."""
+        config = ServerConfig(telemetry_optout=False, **settings)
+        self.reporter = TelemetryReporter(config, "streamable-http", None)
+        self.app_context = AppContext(
+            client=MagicMock(), config=config, session_branches=SessionBranches(), telemetry=self.reporter
+        )
+
+        @asynccontextmanager
+        async def lifespan(server: FastMCP) -> AsyncGenerator[AppContext]:
+            yield self.app_context
+
+        server = FastMCP("usage", lifespan=lifespan)
+
+        @server.tool(annotations=mt.ToolAnnotations(read_only_hint=True))
+        def get_nodes() -> str:
+            if self.connection_errors:
+                raise self.connection_errors.pop()
+            return "nodes"
+
+        @server.tool
+        def raises_tool_error() -> str:
+            msg = "no such node"
+            raise ToolError(msg)
+
+        @server.tool
+        def raises_unexpected_error() -> str:
+            msg = "unexpected"
+            raise ValueError(msg)
+
+        @server.tool
+        def returns_error_result() -> ToolResult:
+            return ToolResult(content="refused", is_error=True)
+
+        @server.tool(tags={"write"})
+        def node_delete() -> str:
+            return "deleted"
+
+        @server.tool
+        async def waits() -> None:
+            self.started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                self.cancelled.set()
+
+        configure_middleware(server, config)
+        return server
+
+    def _usage(self) -> dict[str, tuple[int, int]]:
+        """Return the calls and the failed calls of each tool."""
+        return {name: (tool.calls, tool.failed_calls) for name, tool in self.reporter.usage.take().tools.items()}
+
+    @pytest.mark.parametrize(
+        ("optout", "log_level", "registered"),
+        [(False, "info", True), (True, "debug", True), (True, "info", False)],
+    )
+    def test_position_in_the_stack(self, optout: bool, log_level: str, registered: bool) -> None:
+        """It is outside every layer that refuses or repeats a call, and no other layer moves."""
+
+        def layers(telemetry_optout: bool, level: str) -> list[str]:
+            server = FastMCP("layers")
+            config = ServerConfig(
+                telemetry_optout=telemetry_optout,
+                log_level=level,
+                otel_enabled=True,
+                rate_limit_rps=10.0,
+                retry_max_attempts=1,
+                read_only=True,
+                auth_mode="token-passthrough",
+            )
+            configure_middleware(server, config)
+            return [type(layer).__name__ for layer in server.middleware]
+
+        expected = layers(True, "info")
+        if registered:
+            expected.insert(expected.index("MetricsMiddleware") + 1, "UsageTelemetryMiddleware")
+        assert layers(optout, log_level) == expected
+
+    async def test_successful_call(self) -> None:
+        async with Client(self._server()) as client:
+            assert (await client.call_tool("get_nodes", {})).data == "nodes"
+            await client.call_tool("get_nodes", {})
+        assert self._usage() == {"get_nodes": (2, 0)}
+
+    @pytest.mark.parametrize("tool", ["raises_tool_error", "raises_unexpected_error", "returns_error_result"])
+    async def test_failed_call(self, tool: str) -> None:
+        async with Client(self._server()) as client:
+            assert (await client.call_tool(tool, {}, raise_on_error=False)).is_error
+        assert self._usage() == {tool: (1, 1)}
+
+    async def test_call_with_invalid_arguments_is_a_failed_call(self) -> None:
+        async with Client(self._server()) as client:
+            assert (await client.call_tool("get_nodes", {"unknown": 1}, raise_on_error=False)).is_error
+        assert self._usage() == {"get_nodes": (1, 1)}
+
+    @pytest.mark.parametrize(
+        ("settings", "tool", "message"),
+        [
+            pytest.param({"read_only": True}, "node_delete", "read-only mode", id="read-only"),
+            pytest.param(
+                {"auth_mode": "token-passthrough"}, "get_nodes", "no Infrahub API token", id="no-token-in-the-request"
+            ),
+            pytest.param(
+                {"auth_mode": "basic-passthrough"}, "get_nodes", "no Basic credentials", id="no-password-in-the-request"
+            ),
+        ],
+    )
+    async def test_refused_call_is_a_failed_call(self, settings: dict[str, Any], tool: str, message: str) -> None:
+        async with Client(self._server(**settings)) as client:
+            with pytest.raises(MCPError, match=message):
+                await client.call_tool(tool, {})
+        assert self._usage() == {tool: (1, 1)}
+
+    async def test_call_over_the_rate_limit_is_a_failed_call(self) -> None:
+        async with Client(self._server(rate_limit_rps=0.001, rate_limit_burst=5)) as client:
+            listings = [client.list_tools() for _ in range(5)]
+            await asyncio.gather(*listings, return_exceptions=True)
+            with pytest.raises(MCPError, match="rate limit exceeded"):
+                await client.call_tool("get_nodes", {})
+        assert self._usage() == {"get_nodes": (1, 1)}
+
+    async def test_retried_call_counts_once(self) -> None:
+        server = self._server(retry_max_attempts=2, retry_base_delay=0.001)
+        self.connection_errors = [ConnectionResetError(), ConnectionResetError()]
+        async with Client(server) as client:
+            await client.call_tool("get_nodes", {})
+        assert not self.connection_errors
+        assert self._usage() == {"get_nodes": (1, 0)}
+
+    @pytest.mark.parametrize("settings", [{}, {"read_only": True}], ids=["read-write", "read-only"])
+    async def test_unknown_tool_name_is_not_recorded(self, settings: dict[str, Any]) -> None:
+        """A client can send any text as the name of a tool, for example a device name."""
+        async with Client(self._server(**settings)) as client:
+            with pytest.raises(MCPError, match="atl1-edge1"):
+                await client.call_tool("atl1-edge1", {})
+        assert self._usage() == {}
+
+    async def test_cancelled_call_is_not_counted(self) -> None:
+        async with Client(self._server()) as client:
+            await client.call_tool("get_nodes", {})
+            call = asyncio.create_task(client.call_tool("waits", {}))
+            await asyncio.wait_for(self.started.wait(), 10)
+            call.cancel()
+            await asyncio.wait_for(self.cancelled.wait(), 10)
+            await client.call_tool("get_nodes", {})
+        assert self._usage() == {"get_nodes": (2, 0)}
+
+    async def test_call_that_runs_as_a_task_counts_once_when_the_task_starts(self) -> None:
+        """The tool fails later, in the background. The requests that read the task are not tool calls."""
+        server = self._server()
+        server.add_extension(InfrahubTasksExtension(self.app_context.config))
+        released = asyncio.Event()
+
+        @server.tool(task=RUNS_AS_TASK)
+        async def fails_in_the_background() -> None:
+            await released.wait()
+            msg = "no such node"
+            raise ToolError(msg)
+
+        with patch.object(self.reporter, "read_infrahub_if_due") as read_infrahub:
+            async with Client(server) as client:
+                task = await call_tool_task(client, "fails_in_the_background")
+                assert self._usage() == {"fails_in_the_background": (1, 0)}
+                assert (await task.status()).status == "working"
+                released.set()
+                with pytest.raises(ToolError, match="no such node"):
+                    await task.result()
+        assert self._usage() == {}
+        read_infrahub.assert_not_called()
+
+    async def test_error_while_counting_does_not_reach_the_client(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        server = self._server()
+        self.reporter.usage = MagicMock()
+        self.reporter.usage.record_tool_call.side_effect = RuntimeError("cannot count")
+        self.reporter.usage.record_session_opened.side_effect = RuntimeError("cannot count")
+        async with asgi_server(server) as http, http.client(mode="legacy") as client:
+            assert (await client.call_tool("get_nodes", {})).data == "nodes"
+            with pytest.raises(ToolError, match="no such node"):
+                await client.call_tool("raises_tool_error", {})
+        assert self.reporter.usage.record_session_opened.call_count == 1
+        assert self.reporter.usage.record_tool_call.call_count == 2
+
+    async def test_server_without_reports_answers(self) -> None:
+        """The lifespan of another server, for example in a test, can leave the reporter out."""
+        server = self._server()
+        self.app_context = AppContext(
+            client=None, config=ServerConfig(), session_branches=SessionBranches(), telemetry=None
+        )
+        async with Client(server, mode="legacy") as client:
+            assert (await client.call_tool("get_nodes", {})).data == "nodes"
+
+    async def test_tools_are_listed_once(self) -> None:
+        """Finding out whether a tool is registered must not cost time in each call."""
+        server = self._server()
+        layer = next(layer for layer in server.middleware if isinstance(layer, UsageTelemetryMiddleware))
+        with patch.object(server, "list_tools", wraps=server.list_tools) as list_tools:
+            for _ in range(3):
+                assert "get_nodes" in await layer._tool_names(server)  # noqa: SLF001
+        assert list_tools.call_count == 1
+
+    async def test_infrahub_is_read_after_a_successful_call_only(self) -> None:
+        """The read uses the SDK settings of the client for the request."""
+        server = self._server()
+        settings: list[object] = []
+        with patch.object(self.reporter, "read_infrahub_if_due", lambda get_settings: settings.append(get_settings())):
+            async with Client(server) as client:
+                await client.call_tool("raises_tool_error", {}, raise_on_error=False)
+                await client.call_tool("returns_error_result", {}, raise_on_error=False)
+                assert not settings
+                await client.call_tool("get_nodes", {})
+        assert self.app_context.client is not None
+        assert settings == [self.app_context.client.config]
+
+    @pytest.mark.parametrize("auth_mode", ["token-passthrough", "basic-passthrough"])
+    async def test_slow_tls_certificates_do_not_delay_the_call(
+        self, monkeypatch: pytest.MonkeyPatch, start_server: Callable[..., LocalServer], auth_mode: str
+    ) -> None:
+        """The read of the deployment ID loads the TLS certificates, which takes long with a slow disk or a large file."""
+        infrahub = start_server(content={**infrahub_information(), "access_token": "a", "refresh_token": "r"})
+        monkeypatch.setenv("INFRAHUB_ADDRESS", infrahub.url)
+        create_context = ssl.create_default_context
+        release = threading.Event()
+        loading_threads: list[int] = []
+        loaded: list[bool] = []
+
+        def load_slowly(*args: Any, **kwargs: Any) -> ssl.SSLContext:
+            loading_threads.append(threading.get_ident())
+            # The timeout ends the test when the event loop itself loads the certificates.
+            release.wait(5)
+            loaded.append(True)
+            return create_context(*args, **kwargs)
+
+        monkeypatch.setattr(ssl, "create_default_context", load_slowly)
+        ran_while_loading: list[bool] = []
+
+        async def unrelated_task() -> None:
+            while True:
+                ran_while_loading.append(bool(loading_threads) and not loaded)
+                await asyncio.sleep(0.001)
+
+        set_passthrough_token("caller-token")
+        set_passthrough_basic(("caller", "password"))
+        async with Client(self._server(auth_mode=auth_mode)) as client:
+            task = asyncio.create_task(unrelated_task())
+            assert (await client.call_tool("get_nodes", {})).data == "nodes"
+            assert not loaded, "the answer does not wait for the certificates"
+            await eventually(lambda: any(ran_while_loading))
+            assert threading.get_ident() not in loading_threads
+            assert not loaded
+            release.set()
+            await eventually(lambda: self.reporter.infrahub.known)
+            task.cancel()
+        expected = {
+            "token-passthrough": ("x-infrahub-key", "caller-token"),
+            "basic-passthrough": ("authorization", "Bearer a"),
+        }
+        name, value = expected[auth_mode]
+        assert infrahub.requests[-1].headers[name] == value
+
+    @pytest.mark.parametrize(
+        ("mode", "stateless", "sessions"),
+        [
+            pytest.param("legacy", False, 2, id="session-id-from-the-server"),
+            pytest.param("legacy", True, None, id="stateless-server"),
+            pytest.param("auto", False, None, id="protocol-without-sessions"),
+        ],
+    )
+    async def test_opened_sessions(self, mode: str, stateless: bool, sessions: int | None) -> None:
+        """Two clients connect. The first one calls two tools, the second one calls none."""
+        async with asgi_server(self._server(), stateless_http=stateless) as http:
+            async with http.client(mode=mode) as client:
+                await client.call_tool("get_nodes", {})
+                await client.call_tool("raises_tool_error", {}, raise_on_error=False)
+            async with http.client(mode=mode):
+                pass
+        assert self.reporter.usage.take().sessions_opened == sessions
+
+    @pytest.mark.parametrize(
+        ("requests", "sessions"),
+        [
+            pytest.param([("a", True), ("a", True)], 1, id="repeated"),
+            pytest.param([("a", True), ("b", True)], 2, id="two-sessions"),
+            pytest.param([("a", False), ("a", True)], 1, id="failed-then-successful"),
+            pytest.param([("a", True), ("a", False), ("a", True)], 1, id="repeated-after-a-failure"),
+            pytest.param([("a", False)], 0, id="failed"),
+        ],
+    )
+    async def test_session_counts_once(self, requests: list[tuple[str, bool]], sessions: int) -> None:
+        """A client can send ``initialize`` again in a session that is already open."""
+        session_ids: dict[str, str] = {}
+        async with asgi_server(self._server()) as http, http.http_client() as client:
+            for session, valid in requests:
+                sent_id = {"Mcp-Session-Id": session_ids[session]} if session in session_ids else {}
+                message = initialize_request(valid=valid)
+                response = await client.post(http.url, json=message, headers={**MCP_HEADERS, **sent_id})
+                assert ("serverInfo" in response.text) is valid
+                session_ids[session] = response.headers["mcp-session-id"]
+        assert len(set(session_ids.values())) == len(session_ids)
+        assert self.reporter.usage.take().sessions_opened == sessions
+
+    async def test_error_while_reading_the_session_does_not_reach_the_client(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        read = MagicMock(side_effect=RuntimeError("cannot read"))
+        monkeypatch.setattr(middleware_module, "is_session_initialized", read)
+        async with asgi_server(self._server()) as http, http.client(mode="legacy") as client:
+            assert (await client.call_tool("get_nodes", {})).data == "nodes"
+        read.assert_called_once()
+
+    async def test_initialize_without_session_id_opens_no_session(self) -> None:
+        async with asgi_server(self._server(), stateless_http=True) as http, http.client(mode="legacy"):
+            pass
+        assert self.reporter.usage.take().sessions_opened == 0

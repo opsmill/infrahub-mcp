@@ -178,6 +178,17 @@ mcp:
 
 When `existingSecret` is set, the chart uses it instead of `mcp.oidc.clientSecret.value`. A client secret in `mcp.oidc.clientSecret.value` is written into the pod specification as plain text. Leave both empty when the client uses PKCE without a client secret.
 
+## Turn off anonymous usage reporting
+
+The MCP server sends anonymous usage reports to OpsMill by default. To turn them off, set the opt-out variable in `extraEnv`:
+
+```yaml
+extraEnv:
+  INFRAHUB_MCP_TELEMETRY_OPTOUT: "true"
+```
+
+[Anonymous usage reporting](../references/telemetry.mdx) lists every reported field and describes how to [keep the identifier of the reports](../references/telemetry.mdx#keep-the-identifier-when-a-container-is-recreated) when Kubernetes replaces the pod.
+
 ## Install the chart
 
 The following values set the in-cluster Infrahub address, require a token from each client, block write operations and expose the MCP server on the Infrahub host.
@@ -320,7 +331,7 @@ The chart defines no persistent volumes, so removing the MCP server deletes no I
 
 ## Troubleshooting
 
-To read the server logs, run `kubectl logs --namespace infrahub deploy/<fullname>`. For more detail, set `mcp.logLevel: debug`.
+To read the server logs, run `kubectl logs --namespace infrahub deploy/<fullname>`. To log tool errors with tracebacks and the full content of each [usage report](../references/telemetry.mdx#read-the-reports-in-the-log), set `mcp.logLevel: debug`.
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
