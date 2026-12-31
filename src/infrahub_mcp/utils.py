@@ -44,7 +44,7 @@ async def convert_node_to_dict(  # noqa: C901, PLR0912  # pylint: disable=too-ma
                 await rel.fetch()
             try:
                 peer_node = rel.peer
-            except (NodeNotFoundError, SdkError):
+            except SdkError:
                 data[rel_name] = rel.id
                 continue
             related_node = obj._client.store.get(  # noqa: SLF001

@@ -98,7 +98,7 @@ class TestCreateAuthProvider:
 
     def test_mode_oidc_builds_real_proxy(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         # The tests above replace OIDCProxy, so a renamed keyword or a broken import in
-        # FastMCP's OAuth proxy (which pulls in authlib) would pass them. Build the real
+        # FastMCP's OAuth proxy would pass them. Build the real
         # class here; only the discovery fetch is stubbed, so no network is used. The
         # imports stay local so a moved FastMCP module fails this test, not the file.
         import fastmcp  # noqa: PLC0415
@@ -178,8 +178,6 @@ class TestCreateAuthProvider:
 
         assert isinstance(result, OIDCProxy)
         # Check the client that sends the token request, not only the constructor value.
-        # FastMCP before 4.1.3 falls back to client_secret_basic here and sends a Basic
-        # header with no secret to the identity provider's token endpoint.
         upstream = result._create_upstream_oauth_client()  # noqa: SLF001
         try:
             assert upstream.token_endpoint_auth_method == "none"  # noqa: S105
@@ -190,9 +188,9 @@ class TestCreateAuthProvider:
 
 
 class TestOAuthSurfaceUsedByFastMCP:
-    """FastMCP's OAuth proxy took these two symbols from authlib and later releases define them itself.
+    """FastMCP's OAuth proxy defines these two symbols itself. Earlier releases took them from authlib.
 
-    Checking them through FastMCP covers both cases before the OIDC flow fails at runtime.
+    Checking them through FastMCP finds a change before the OIDC flow fails at runtime.
     Imports stay local so a moved module fails only these tests.
     """
 

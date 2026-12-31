@@ -1,6 +1,10 @@
+from functools import cache
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
+from fastmcp import Context
+from graphql import DocumentNode, ExecutionResult, GraphQLSchema, execute_sync, parse, validate
 
 from infrahub_mcp.config import ServerConfig
 from infrahub_mcp.context import AppContext
@@ -10,6 +14,37 @@ from infrahub_mcp.session_branch import SessionBranches
 def make_app_context(client: Any = None, config: ServerConfig | None = None) -> AppContext:
     """Build an ``AppContext`` with fresh session-branch state, as the server lifespan does."""
     return AppContext(client=client, config=config or ServerConfig(), session_branches=SessionBranches())
+
+
+@cache
+def _parse_document(schema: GraphQLSchema, document: str) -> DocumentNode:
+    parsed = parse(document)
+    if errors := validate(schema, parsed):
+        raise errors[0]
+    return parsed
+
+
+def execute_document(
+    schema: GraphQLSchema,
+    document: str,
+    resolvers: dict[str, Any],
+    *,
+    variables: dict[str, Any] | None = None,
+    context: Any = None,
+) -> ExecutionResult:
+    """Execute a GraphQL document as ``graphql_sync`` does, but parse and validate it only once.
+
+    These two steps take longer than the execution, and a tool that waits sends the same query many times.
+    """
+    return execute_sync(schema, _parse_document(schema, document), resolvers, context, variables)
+
+
+def make_request_context(app_ctx: AppContext) -> MagicMock:
+    """Build the ``Context`` of a tool call that runs in a request; each async method is an ``AsyncMock``."""
+    ctx = MagicMock(spec=Context)
+    ctx.request_context.lifespan_context = app_ctx
+    ctx.request_context.session._connection.session_id = "s-1"  # noqa: SLF001
+    return ctx
 
 
 @pytest.fixture(autouse=True)

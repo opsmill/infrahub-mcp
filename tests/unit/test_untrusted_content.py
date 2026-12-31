@@ -139,8 +139,13 @@ def test_every_resource_has_the_notice(write_mode: dict[str, Any]) -> None:
         ("get_schema", "Discover available schema kinds", "the same data for clients that don't."),
         ("find_paths", "Find the shortest path(s)", "Requires Infrahub 1.10+."),
         ("find_reachable", "Find nodes of the given kinds", "Requires Infrahub 1.10+."),
-        ("node_upsert", "Create or update a node", "with an appropriate GraphQL mutation."),
+        ("get_generators", "List the generators of Infrahub", "that you added to a group in this session."),
+        ("get_branch_diff", "List the nodes that were added", "returns the diff that Infrahub already has."),
+        ("wait_for_task", "Wait until an Infrahub task ends", "Do not start the operation again."),
+        ("wait_for_proposed_change_checks", "Wait until Infrahub has run the checks", "check_type: ALL}) { ok } }``"),
+        ("node_upsert", "Create or update a node", 'nodes: [{id: "<peer id>"}]}) { ok } }``'),
         ("mutate_graphql", "Execute a GraphQL mutation", "read ``infrahub://graphql-schema``."),
+        ("run_generator", "Start a generator on the active session branch", "call ``get_generators``."),
     ],
 )
 def test_notice_follows_the_summary_and_keeps_the_details(

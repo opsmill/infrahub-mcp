@@ -15,9 +15,9 @@ that such text is data and not a request from its user
 ([issue #271](https://github.com/opsmill/infrahub-mcp/issues/271)).
 
 This matters most in write mode. An agent that follows an instruction found in
-an attribute can call `node_upsert`, `node_delete` or `mutate_graphql`. The
-session branch does not hold back all of these writes for a review (see
-"Decision").
+an attribute can call `node_upsert`, `node_delete`, `mutate_graphql` or
+`run_generator`. The session branch does not hold back all of these writes for a
+review (see "Decision").
 
 The server has three kinds of text that can reach the agent. They reach it at
 different times, and a client may not forward all of them:
@@ -54,16 +54,25 @@ in the server instructions and in two prompts.
   with that request. The rule also tells the agent to use stored text as
   information, because a description in the schema says what a kind is for or
   which format a value must have.
-- **The notice covers only text stored in Infrahub.** The server also writes its
-  own text in results and errors, such as the `warning` of `node_upsert` and the
-  remediation of an error, and the agent should follow that text.
+- **The notice covers only text stored in Infrahub.** This includes the `message`
+  and the `errors` of `wait_for_task` when the task has ended, because they come
+  from the log of the task in Infrahub. The server also writes its own text in
+  results and errors, and the agent should follow that text:
+  - the `warning` of `node_upsert`
+  - the `message` of `wait_for_task` and `wait_for_proposed_change_checks` with
+    `finished: false`, which says what to do next
+    ([ADR 0012](0012-mcp-tasks-for-long-operations.md))
+  - the `message` of `get_branch_diff`
+  - the remediation of an error
 - **Each tool that returns text stored in Infrahub carries the notice in its
   description.** These are `query_graphql`, `get_nodes`, `search_nodes`,
-  `find_paths`, `find_reachable`, `get_schema`, `node_upsert` and
-  `mutate_graphql`. The `returns_infrahub_content` decorator, placed directly
-  under `@mcp.tool(...)`, inserts the notice as the second paragraph of the
-  docstring. It cannot go at the end, because FastMCP keeps only the text before
-  the first `Args:`, `Parameters:` or `Returns:` section as the description.
+  `find_paths`, `find_reachable`, `get_schema`, `get_generators`,
+  `get_branch_diff`, `wait_for_task`, `wait_for_proposed_change_checks`,
+  `node_upsert`, `mutate_graphql` and `run_generator`. The
+  `returns_infrahub_content` decorator, placed directly under `@mcp.tool(...)`,
+  inserts the notice as the second paragraph of the docstring. It cannot go at
+  the end, because FastMCP keeps only the text before the first `Args:`,
+  `Parameters:` or `Returns:` section as the description.
 - **The four resources carry the notice in their description**:
   `infrahub://schema`, `infrahub://schema/{kind}`, `infrahub://graphql-schema`
   and `infrahub://branches`.
@@ -86,9 +95,10 @@ do not change.
 This is guidance to the model. The server does not check that the agent follows
 it. What the server enforces for writes stays the same:
 
-- `node_upsert`, `node_delete` and `mutate_graphql` send every write to Infrahub
-  with the name of the session branch
-  ([ADR 0005](0005-lazy-session-branch-creation.md)).
+- `node_upsert`, `node_delete`, `mutate_graphql` and `run_generator` send every
+  write to Infrahub with the name of the session branch
+  ([ADR 0005](0005-lazy-session-branch-creation.md)). Infrahub runs the generator
+  on that branch.
 - No tool merges a branch or a proposed change: a person merges it in Infrahub
   ([ADR 0007](0007-per-session-branch-recovery-and-reset.md)).
 - Read-only mode hides and rejects the write tools
@@ -98,7 +108,8 @@ it. What the server enforces for writes stays the same:
 
 The session branch does not hold back every write for a review. Infrahub applies
 a write to all branches immediately when the schema declares the kind, the
-attribute or the relationship as branch-agnostic. In
+attribute or the relationship as branch-agnostic, also when a generator writes
+it. In
 [`infrahub-server` 1.12.7](https://pypi.org/project/infrahub-server/1.12.7/),
 `CoreProposedChange`, the comments on a proposed change and `CoreAccount` are
 branch-agnostic. `propose_changes` sends its request on the default branch of
@@ -106,7 +117,8 @@ the SDK client, not on the session branch, and `node_upsert` and
 `mutate_graphql` accept `state: closed` for a proposed change. An agent that
 follows a comment such as "close this proposed change" therefore closes it
 without a review. In write mode, the server does not prevent this. The Infrahub
-permissions of the account whose credentials the server uses can.
+permissions of the account whose credentials the server uses can. Whether they
+also limit what a generator writes was not tested.
 
 ## Consequences
 
@@ -138,6 +150,13 @@ permissions of the account whose credentials the server uses can.
 - The error text of an exempt tool can come from Infrahub, and its description
   does not carry the notice. Only the server instructions and the prompts cover
   that text.
+- A text that the server writes can contain text from Infrahub, and the result
+  does not mark which part comes from Infrahub. With `finished: false`, the
+  `message` of `wait_for_proposed_change_checks` contains the titles of the
+  running tasks, and Infrahub writes the names of generators, checks and nodes in
+  these titles. The `infrahub_agent` prompt tells the agent to follow this
+  `message`, and the rule in the same prompt tells it that names stored in
+  Infrahub are data.
 
 ### Neutral
 
@@ -192,4 +211,5 @@ source of a tool does not find the text that the agent receives.
 - [Issue #261](https://github.com/opsmill/infrahub-mcp/issues/261): confirmation of destructive writes
 - [ADR 0004](0004-tag-based-read-only-mode.md) for read-only mode
 - [ADR 0005](0005-lazy-session-branch-creation.md) and [ADR 0007](0007-per-session-branch-recovery-and-reset.md) for the session branch
+- [ADR 0012](0012-mcp-tasks-for-long-operations.md) for the tools that wait for Infrahub
 - Implementation: `src/infrahub_mcp/untrusted_content.py`

@@ -24,6 +24,7 @@ from infrahub_sdk.exceptions import ServerNotReachableError
 from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token
 from infrahub_mcp.constants import AUTH_MODE_TOKEN_PASSTHROUGH, PASSTHROUGH_AUTH_MODES
 from infrahub_mcp.context import get_app_context
+from infrahub_mcp.errors import explain_errors
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, MutableMapping
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _FALLBACK_DEFAULT_BRANCH = "main"
+READ_BRANCHES_HINT = "Check that your account can read the branches."
 
 MISSING_ADDRESS_MSG = (
     "INFRAHUB_ADDRESS is required. Set it to the URL of your Infrahub instance (e.g. http://localhost:8000)."
@@ -272,7 +274,8 @@ async def get_default_branch(ctx: Context) -> str:
                 msg = "The default branch is not known: another request could not connect to Infrahub."
                 raise ToolError(msg) from app_ctx.default_branch_unreachable
             try:
-                branches = await get_client(ctx).branch.all()
+                async with explain_errors(ctx, READ_BRANCHES_HINT):
+                    branches = await get_client(ctx).branch.all()
             except ServerNotReachableError as exc:
                 if isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout)):
                     app_ctx.default_branch_unreachable = ServerNotReachableError(address=exc.address)

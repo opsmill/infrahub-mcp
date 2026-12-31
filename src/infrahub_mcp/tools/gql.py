@@ -3,12 +3,11 @@
 from typing import Annotated, Any
 
 from fastmcp import Context, FastMCP
-from infrahub_sdk.exceptions import GraphQLError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.connection import get_client
-from infrahub_mcp.errors import check_graphql_document, raise_tool_error
+from infrahub_mcp.errors import check_graphql_document, explain_errors
 from infrahub_mcp.untrusted_content import returns_infrahub_content
 
 mcp: FastMCP = FastMCP(name="Infrahub GraphQL")
@@ -50,15 +49,7 @@ async def query_graphql(
     check_graphql_document(query, allow="query")
 
     client = get_client(ctx)
-    try:
-        data = await client.execute_graphql(query=query, branch_name=branch)
-    except GraphQLError as exc:
-        await raise_tool_error(
-            ctx,
-            exc,
-            remediation=(
-                "Call get_schema() to list valid kinds, or get_schema(kind='...') to see attributes and filters."
-            ),
-        )
-
-    return data
+    async with explain_errors(
+        ctx, "Call get_schema() to list valid kinds, or get_schema(kind='...') to see attributes and filters."
+    ):
+        return await client.execute_graphql(query=query, branch_name=branch)

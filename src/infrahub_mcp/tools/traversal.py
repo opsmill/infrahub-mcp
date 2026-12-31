@@ -5,12 +5,12 @@ from typing import Annotated, Any
 
 import toon
 from fastmcp import Context, FastMCP
-from infrahub_sdk.exceptions import GraphQLError, VersionNotSupportedError
+from infrahub_sdk.exceptions import VersionNotSupportedError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.connection import get_client
-from infrahub_mcp.errors import raise_tool_error
+from infrahub_mcp.errors import explain_errors, raise_tool_error
 from infrahub_mcp.traversal import NodeResolutionError, run_find_paths, run_find_reachable
 from infrahub_mcp.untrusted_content import returns_infrahub_content
 
@@ -30,13 +30,12 @@ async def _run_traversal(ctx: Context, coro: Coroutine[Any, Any, dict[str, Any]]
     Single source of truth for the exception → remediation mapping shared by both tools.
     """
     try:
-        result = await coro
+        async with explain_errors(ctx, _TRAVERSAL_ERROR_REMEDIATION):
+            result = await coro
     except VersionNotSupportedError as exc:
-        await raise_tool_error(ctx=ctx, error=str(exc), remediation=_VERSION_REMEDIATION)
+        await raise_tool_error(ctx, exc, _VERSION_REMEDIATION)
     except NodeResolutionError as exc:
-        await raise_tool_error(ctx=ctx, error=str(exc), remediation=_RESOLUTION_REMEDIATION)
-    except GraphQLError as exc:
-        await raise_tool_error(ctx=ctx, error=str(exc), remediation=_TRAVERSAL_ERROR_REMEDIATION)
+        await raise_tool_error(ctx, exc, _RESOLUTION_REMEDIATION)
     return toon.encode(result)
 
 

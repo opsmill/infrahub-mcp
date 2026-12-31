@@ -7,11 +7,12 @@ import importlib
 import json
 import logging
 import pkgutil
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import AsyncGenerator, Generator, Sequence
 
 import httpx
 import mcp.types as mt
@@ -22,7 +23,10 @@ from fastmcp.server.auth import AccessToken
 from fastmcp.server.middleware.caching import ResponseCachingMiddleware
 from fastmcp.server.middleware.error_handling import RetryMiddleware
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
+from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
 from fastmcp.tools.base import ToolResult
+from fastmcp.utilities.tasks import TaskConfig
+from fastmcp_tasks import ToolTask, call_tool_task
 from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError, ServerNotResponsiveError
 from mcp import MCPError
 from mcp.types import INVALID_PARAMS, TextContent
@@ -32,6 +36,7 @@ import infrahub_mcp.middleware as middleware_module
 import infrahub_mcp.tools
 from infrahub_mcp.auth import _passthrough_token, set_passthrough_token
 from infrahub_mcp.config import ServerConfig
+from infrahub_mcp.mcp_tasks import RUNS_AS_TASK, InfrahubTasksExtension
 from infrahub_mcp.middleware import (
     WRITE_TAG,
     AuditMiddleware,
@@ -42,6 +47,7 @@ from infrahub_mcp.middleware import (
     RequestIdMiddleware,
     SafeRetryMiddleware,
     StrictResponseLimitingMiddleware,
+    TaskAwareRateLimitingMiddleware,
     TokenPassthroughMiddleware,
     ToolResultErrorHandlingMiddleware,
     configure_middleware,
@@ -99,6 +105,7 @@ class _FakeTool:
         self.name = name
         self.tags = tags or set()
         self.annotations = annotations
+        self.task_config = TaskConfig(mode="forbidden")
 
 
 def _make_tool(name: str, *, tags: set[str] | None = None) -> Any:
@@ -582,8 +589,7 @@ class TestConfigureMiddleware:
         config = ServerConfig(rate_limit_rps=10.0, rate_limit_burst=20)
         configure_middleware(mock_mcp, config)
 
-        types = [type(m).__name__ for m in mock_mcp.middleware]
-        assert "RateLimitingMiddleware" in types
+        assert any(isinstance(m, TaskAwareRateLimitingMiddleware) for m in mock_mcp.middleware)
 
     def test_rate_limiting_disabled_by_default(self) -> None:
         mock_mcp = MagicMock()
@@ -597,8 +603,7 @@ class TestConfigureMiddleware:
         config = ServerConfig()
         configure_middleware(mock_mcp, config)
 
-        types = [type(m).__name__ for m in mock_mcp.middleware]
-        assert "RateLimitingMiddleware" not in types
+        assert not any(isinstance(m, RateLimitingMiddleware) for m in mock_mcp.middleware)
 
     def test_retry_middleware_enabled(self) -> None:
         mock_mcp = MagicMock()
@@ -823,7 +828,7 @@ class TestConfigureMiddleware:
         configure_middleware(mock_mcp, config)
 
         types = [type(m).__name__ for m in mock_mcp.middleware]
-        assert "RateLimitingMiddleware" in types
+        assert "TaskAwareRateLimitingMiddleware" in types
         assert "SafeRetryMiddleware" in types
         # The schema cache subclass _SchemaAwareResponseCachingMiddleware IS-A
         # ResponseCachingMiddleware; check by isinstance rather than name string.
@@ -834,7 +839,7 @@ class TestConfigureMiddleware:
         assert "AuthMiddleware" in types
         assert "ReadOnlyMiddleware" in types
         # The retry is inside the rate limiter, so a request takes one token whatever the number of attempts.
-        assert types.index("RateLimitingMiddleware") < types.index("SafeRetryMiddleware")
+        assert types.index("TaskAwareRateLimitingMiddleware") < types.index("SafeRetryMiddleware")
 
     def test_rate_limit_auto_burst(self) -> None:
         """Burst capacity auto-calculated as 2x RPS when not specified."""
@@ -849,8 +854,73 @@ class TestConfigureMiddleware:
         config = ServerConfig(rate_limit_rps=10.0, rate_limit_burst=0)
         configure_middleware(mock_mcp, config)
 
-        rate_limiter = next(m for m in mock_mcp.middleware if type(m).__name__ == "RateLimitingMiddleware")
-        assert rate_limiter.burst_capacity == 20  # type: ignore[attr-defined]
+        rate_limiter = next(m for m in mock_mcp.middleware if isinstance(m, RateLimitingMiddleware))
+        assert rate_limiter.burst_capacity == 20
+
+
+# ---------------------------------------------------------------------------
+# TaskAwareRateLimitingMiddleware
+# ---------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def _task_at_the_rate_limit(released: asyncio.Event) -> AsyncGenerator[tuple[Client, ToolTask]]:
+    """Yield a client whose task runs until ``released`` is set, once the server refuses its next request."""
+    # The limit allows a new request only after 1000 seconds, so it stays reached during the test.
+    config = ServerConfig(rate_limit_rps=0.001, rate_limit_burst=10)
+    server = FastMCP("rate-limit")
+    server.add_extension(InfrahubTasksExtension(config))
+    configure_middleware(server, config)
+
+    @server.tool(task=RUNS_AS_TASK)
+    async def wait_for_release() -> str:
+        await released.wait()
+        return "done"
+
+    @server.tool
+    def get_schema() -> str:
+        return "schema"
+
+    async def use_up_the_limit(client: Client) -> None:
+        for _ in range(config.rate_limit_burst + 1):
+            await client.call_tool("get_schema")
+
+    async with asyncio.timeout(10), Client(server) as client:
+        task = await call_tool_task(client, "wait_for_release")
+        with pytest.raises(MCPError, match="rate limit exceeded"):
+            await use_up_the_limit(client)
+        try:
+            yield client, task
+        finally:
+            released.set()
+
+
+@pytest.mark.usefixtures("_reset_middleware_globals")
+class TestTaskAwareRateLimitingMiddleware:
+    async def test_task_is_read_to_its_end_while_other_requests_are_refused(self) -> None:
+        released = asyncio.Event()
+
+        async with _task_at_the_rate_limit(released) as (client, task):
+            status = await task.status()
+            with pytest.raises(MCPError, match="rate limit exceeded"):
+                await client.call_tool("get_schema")
+            released.set()
+            result = await task.result()
+
+        assert status.status == "working"
+        assert result.data == "done"
+
+    async def test_task_is_cancelled_while_other_requests_are_refused(self) -> None:
+        async with _task_at_the_rate_limit(asyncio.Event()) as (_, task):
+            await task.cancel()
+            status = await task.wait()
+
+        assert status.status == "cancelled"
+
+    async def test_start_of_a_task_is_refused_at_the_limit(self) -> None:
+        async with _task_at_the_rate_limit(asyncio.Event()) as (client, _):
+            with pytest.raises(MCPError, match="rate limit exceeded"):
+                await call_tool_task(client, "wait_for_release")
 
 
 # ---------------------------------------------------------------------------
@@ -1195,17 +1265,21 @@ class TestSafeRetryMiddlewareRouting:
         assert calls == {"node_upsert": 1, "get_nodes": 3}
 
     @staticmethod
-    def _server(errors: list[Exception], *, read_only: bool = True) -> FastMCP:
+    def _server(errors: list[Exception], *, read_only: bool = True, runs_as_task: bool = False) -> FastMCP:
         """Return a server that retries twice, with one tool that raises *errors* one after the other, then answers."""
+        config = ServerConfig(retry_max_attempts=2, retry_base_delay=0.001)
         server = FastMCP("retry-infrahub-errors")
+        server.add_extension(InfrahubTasksExtension(config))
 
-        @server.tool(annotations=mt.ToolAnnotations(read_only_hint=read_only))
-        def query() -> str:
+        @server.tool(
+            annotations=mt.ToolAnnotations(read_only_hint=read_only), task=RUNS_AS_TASK if runs_as_task else None
+        )
+        async def query() -> str:  # noqa: RUF029
             if errors:
                 raise errors.pop(0)
             return "answer"
 
-        configure_middleware(server, ServerConfig(retry_max_attempts=2, retry_base_delay=0.001))
+        configure_middleware(server, config)
         return server
 
     @staticmethod
@@ -1255,6 +1329,16 @@ class TestSafeRetryMiddlewareRouting:
         errors = [error, error]
         async with Client(self._server(errors, read_only=read_only)) as client:
             await client.call_tool("query", {}, raise_on_error=False)
+        assert len(errors) == 1
+
+    @pytest.mark.usefixtures("_reset_middleware_globals")
+    async def test_tool_that_waits_for_infrahub_runs_once(self) -> None:
+        """A retry would start the wait of the tool again, and the answer could come after the timeout of the client."""
+        error = ServerNotReachableError(address="http://infrahub")
+        errors: list[Exception] = [error, error]
+        async with Client(self._server(errors, runs_as_task=True), mode="legacy") as client:
+            with pytest.raises(ToolError, match="Infrahub is unreachable"):
+                await client.call_tool("query", {})
         assert len(errors) == 1
 
 
