@@ -267,9 +267,10 @@ reporting is not active, it yields `None` and does nothing else. Otherwise it:
    address of the documentation page, unless the opt-out is on. This line is
    written at every `INFRAHUB_MCP_LOG_LEVEL`: the logger gets the configured level
    after it.
-3. Installs `_SignalHandlers`, so that `SIGTERM` and `SIGINT` start the last
-   report before the signal takes its usual effect. They are installed only in
-   the main thread and when nothing else handles `SIGTERM`. When the lifespan
+3. Installs `_SignalHandlers`, so that `SIGTERM`, and on stdio also `SIGINT`,
+   start the last report before the signal takes its usual effect. A signal is
+   taken over only when it stops the server. A program that runs the server and
+   handles the signal itself keeps its handler. When the lifespan
    exits, the earlier handlers are put back, except where the program has installed
    another handler since then.
 4. Calls `start()`, yields the reporter, and calls `stop()` when the lifespan

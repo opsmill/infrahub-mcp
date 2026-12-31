@@ -192,6 +192,7 @@ The server sends the last report when the MCP client closes the connection on st
 
 - On Linux and macOS, when another signal ends the process. Examples are `SIGHUP`, which the server receives when you close the terminal in which it runs, and `SIGKILL`.
 - On Windows, when another process ends the server.
+- When you run `docker stop` on a container in which the server uses the stdio transport. `SIGTERM` has no effect on the first process of a container by default, so Docker ends the server with `SIGKILL`.
 
 When the server stops before the startup report is ready, it sends only the last report, which has the same fields and the usage counts.
 

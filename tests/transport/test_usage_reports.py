@@ -53,13 +53,13 @@ class ServerProcess:
     url: str
     output: list[dict[str, Any]] = field(default_factory=list)
 
-    async def send(self, method: str, **params: Any) -> dict[str, Any]:
+    async def send(self, method: str, *, timeout: float = 20, **params: Any) -> dict[str, Any]:  # noqa: ASYNC109
         """Send a request on the standard input and return the next message on the standard output."""
         assert self.process.stdin is not None
         assert self.process.stdout is not None
         message = {"jsonrpc": "2.0", "id": len(self.output), "method": method, "params": params}
         self.process.stdin.write(f"{json.dumps(message)}\n".encode())
-        line = await asyncio.wait_for(self.process.stdout.readline(), 20)
+        line = await asyncio.wait_for(self.process.stdout.readline(), timeout)
         self.output.append(json.loads(line))
         return self.output[-1]
 
@@ -241,13 +241,19 @@ async def test_stdio_server_sends_the_last_report_before_a_signal_ends_it(
 
 
 async def test_sigint_keeps_its_effect_on_a_stdio_server(launch: Callable[..., Awaitable[ServerProcess]]) -> None:
-    """The server sends the last report at once. It ends when the MCP client closes stdin, with the status of SIGINT."""
+    """The server sends the last report at once. It ends when the MCP client closes stdin, with the status of SIGINT.
+
+    It answers no request in between, so no call is missing in the last report.
+    """
     server = await launch("stdio")
     await eventually(lambda: server.endpoint.requests)
     server.process.send_signal(signal.SIGINT)
     await eventually(lambda: len(server.endpoint.requests) == 2)
+    with pytest.raises(TimeoutError):
+        await server.send("tools/call", timeout=0.2, name="query_graphql", arguments=QUERY)
     assert await server.close_stdin() == -signal.SIGINT
     assert len(server.endpoint.requests) == 2
+    assert not server.infrahub.requests[1:], "Infrahub received only the query for the startup report"
 
 
 async def test_server_exits_when_the_endpoint_never_answers(launch: Callable[..., Awaitable[ServerProcess]]) -> None:

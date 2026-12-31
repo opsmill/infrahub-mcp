@@ -81,20 +81,35 @@ counts the tool calls and the sessions.
   contain only MCP messages.
 - **The report at shutdown has a budget of 1.5 seconds**, protected from cancellation, so that
   it is sent before an MCP client kills the process.
-- **`SIGTERM` and `SIGINT` also start the last report.** Without a handler, the lifespan of the
-  server does not exit when it is stopped with a signal, and the last report is lost:
-  - On stdio, `SIGTERM` ends the process at once. After `SIGINT`, the server waits for the
-    thread that reads the standard input, until the MCP client closes it.
-  - On streamable HTTP, uvicorn closes its connections, puts the earlier handlers back and raises
-    the signal again. `SIGTERM` then ends the process.
+- **`SIGTERM`, and on stdio also `SIGINT`, start the last report.** Without a handler, the last report
+  is lost or late in these cases:
+  - `SIGTERM` on stdio ends the process at once.
+  - `SIGTERM` on streamable HTTP ends the process after uvicorn has closed its connections, because
+    uvicorn then puts the earlier handler back and raises the signal again.
+  - `SIGINT` on stdio stops the server, but the lifespan exits only when the MCP client closes the
+    standard input, because a thread reads it. The client can end the process before that. On
+    streamable HTTP, uvicorn stops the server after `SIGINT` and the lifespan exits, so no handler is
+    needed.
+- **A signal is taken over only when it stops the server.** Nothing is reported after the last
+  report, so the calls of a server that continues to run would be missing. In every other case the
+  handler of the signal is not touched, and the last report is sent when the lifespan exits:
+  - A program that runs this server and handles `SIGTERM` itself keeps its own handlers for both signals.
+  - `SIGINT` is taken over only from the handler of `asyncio.run`, and only when this handler cancels the
+    task that runs the server. This is the case for `infrahub-mcp` and `fastmcp run`, with and without
+    uvloop. A program that has its own handler, or that runs the server in another task (for example with
+    `Client(mcp)`), can continue after `SIGINT`.
+  - Python's own handler of `SIGINT` is not taken over either. It stops the event loop with a
+    `KeyboardInterrupt`, so no report could be sent at that moment, and a program can catch the
+    exception and run the event loop again.
+  - `SIGTERM` is not taken over in process 1 of a container, where it has no effect by default. On
+    streamable HTTP, uvicorn handles the signal and the lifespan exits. On stdio, the server continues to
+    run. When `docker stop` then ends the container with `SIGKILL`, the last report is lost.
 - **The signals keep their effect.** After the report, or after 1.5 seconds, the server ends
   itself with `SIGTERM`, and `SIGINT` runs the handler that was there before, so the exit status
-  does not change. The handlers are installed only when reporting is active, in the main thread,
-  and when nothing else handles `SIGTERM`: a program that runs this server and handles the
-  signal itself keeps its own behavior. A handler that this program installs later also stays in
-  place when the server stops. No other signal starts the last report, for example `SIGHUP` when a
-  terminal is closed. On Windows, another process ends the server without a signal, so there is no
-  last report in that case.
+  does not change. The handlers are installed only when reporting is active and in the main thread.
+  A handler that a program installs later stays in place when the server stops. No other signal
+  starts the last report, for example `SIGHUP` when a terminal is closed. On Windows, another
+  process ends the server without a signal, so there is no last report in that case.
 - **In the passthrough modes, the deployment ID of Infrahub is read with the client of a
   request**, after a successful tool call. The startup report contains `null`. The
   credentials are not kept after the read.

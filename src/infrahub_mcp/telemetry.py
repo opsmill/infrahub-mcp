@@ -646,7 +646,7 @@ async def usage_reporting(
     logger.setLevel(config.log_level.upper())
     timings = TelemetryTimings()
     reporter = TelemetryReporter(config, transport, client, timings)
-    with _SignalHandlers(reporter, timings.stop_budget):
+    with _SignalHandlers(reporter, transport, timings.stop_budget):
         reporter.start()
         try:
             yield reporter
@@ -665,25 +665,47 @@ def _log_to_stderr() -> None:
         logger.addHandler(handler)
 
 
+def _cancels_current_task(handler: _Handler) -> bool:
+    """Return whether ``handler`` is the SIGINT handler of ``asyncio.run`` and cancels the task that calls this."""
+    return (
+        isinstance(handler, partial)
+        and isinstance(getattr(handler.func, "__self__", None), asyncio.Runner)
+        and asyncio.current_task() in handler.keywords.values()
+    )
+
+
 class _SignalHandlers:
     """Send the last report when SIGTERM or SIGINT stops the server. The signal then takes its usual effect.
 
-    Without these handlers, the lifespan of the server does not exit in the following cases, and
-    the last report is lost:
+    Without these handlers, the last report is lost or late in the following cases:
 
-    - stdio: SIGTERM ends the process at once. After SIGINT, the server waits for the thread
-      that reads the standard input, until the MCP client closes the standard input.
-    - HTTP: uvicorn closes its connections, puts the earlier handlers back and raises the signal
-      again. SIGTERM then ends the process.
+    - SIGTERM on stdio ends the process at once.
+    - SIGTERM on HTTP ends the process after uvicorn has closed the connections, because uvicorn then
+      puts the earlier handler back and raises the signal again.
+    - SIGINT on stdio stops the server, but the lifespan exits only when the MCP client closes the standard
+      input, because a thread reads it. The client can end the process before that.
 
     SIGTERM still ends the process with the status of that signal, at most ``budget`` seconds later.
-    The handlers are not installed when the program that runs this server handles SIGTERM itself, and
-    a handler that this program installs later stays in place. On Windows, another process can only end
+
+    Nothing is reported after the last report, so a signal is taken over only when it stops the
+    server. In every other case its handler is not touched, and the last report is sent when the lifespan
+    exits:
+
+    - Neither signal is taken over when the program that runs this server handles SIGTERM itself.
+    - SIGTERM is not taken over in process 1 of a container, where it has no effect by default.
+    - SIGINT is taken over only on stdio, and only from ``asyncio.run`` when it cancels the task that
+      runs the server. This is the case for the ``infrahub-mcp`` command and for ``fastmcp run``. Any other handler
+      belongs to a program that can continue after SIGINT. This includes Python's own handler: it stops
+      the event loop with a ``KeyboardInterrupt``, so no report could be sent, and the program can
+      catch the exception and run the event loop again.
+
+    A handler that the program installs later stays in place. On Windows, another process can only end
     this one without a signal, and there is no report then.
     """
 
-    def __init__(self, reporter: TelemetryReporter, budget: float) -> None:
+    def __init__(self, reporter: TelemetryReporter, transport: Transport, budget: float) -> None:
         self._reporter = reporter
+        self._is_stdio = transport == "stdio"
         self._budget = budget
         self._loop = asyncio.get_running_loop()
         self._tasks: list[asyncio.Task[None]] = []
@@ -696,8 +718,9 @@ class _SignalHandlers:
             return
         if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:
             return
-        signal.signal(signal.SIGTERM, self._on_sigterm)
-        if callable(self._previous_on_sigint):
+        if os.getpid() != 1:
+            signal.signal(signal.SIGTERM, self._on_sigterm)
+        if self._is_stdio and _cancels_current_task(self._previous_on_sigint):
             signal.signal(signal.SIGINT, self._on_sigint)
 
     def __exit__(self, *_: object) -> None:
@@ -748,9 +771,6 @@ class _SignalHandlers:
 
     @staticmethod
     def _end_process(*_: object) -> None:
-        """End the process with SIGTERM.
-
-        Returns only when the server is process 1 of a container: SIGTERM then has no effect by default.
-        """
+        """End the process with SIGTERM."""
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
         signal.raise_signal(signal.SIGTERM)

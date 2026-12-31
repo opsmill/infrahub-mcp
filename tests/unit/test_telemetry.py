@@ -7,6 +7,7 @@ such a server through the SDK. The reporting intervals are shortened, never the 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gc
 import hashlib
 import json
@@ -17,19 +18,25 @@ import socket
 import subprocess  # noqa: S404 - process exit and simultaneous starts need real processes
 import sys
 import time
+from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import anyio
 import pytest
+from fastmcp import Client, FastMCP
 from infrahub_sdk import Config, InfrahubClient
 from infrahub_sdk.recorder import JSONRecorder
 
 from infrahub_mcp import telemetry
 from infrahub_mcp.config import ServerConfig
+from infrahub_mcp.context import AppContext
+from infrahub_mcp.middleware import UsageTelemetryMiddleware
 from infrahub_mcp.server import _config as server_config
 from infrahub_mcp.server import mcp
+from infrahub_mcp.session_branch import SessionBranches
 from infrahub_mcp.telemetry import (
     DeploymentId,
     TelemetryReporter,
@@ -47,7 +54,7 @@ from infrahub_mcp.telemetry import (
 from tests.utils import INFRAHUB_ID, eventually, infrahub_information
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import AsyncGenerator, Callable, Iterator
 
     from tests.utils import LocalServer
 
@@ -1086,6 +1093,32 @@ class TestUsageReporting:
         values: dict[str, Any] = {"telemetry_optout": False, "telemetry_endpoint": endpoint.url, **settings}
         return ServerConfig(**values)
 
+    @asynccontextmanager
+    async def _client_of_a_host_program(self, endpoint: LocalServer) -> AsyncGenerator[Client]:
+        """Run a server in this process, with the usage reporting of the real one."""
+        config = self._config(endpoint)
+
+        @asynccontextmanager
+        async def lifespan(server: FastMCP) -> AsyncGenerator[AppContext]:
+            async with usage_reporting(config, "streamable-http", None) as reporter:
+                yield AppContext(client=None, config=config, session_branches=SessionBranches(), telemetry=reporter)
+
+        server = FastMCP("in-process", lifespan=lifespan)
+
+        @server.tool
+        def get_nodes() -> str:
+            return "nodes"
+
+        server.add_middleware(UsageTelemetryMiddleware())
+        async with Client(server) as client:
+            yield client
+
+    @staticmethod
+    def _calls(endpoint: LocalServer) -> list[int]:
+        """Return the number of tool calls in each report."""
+        usages = [report["usage"] or {"tools": {}} for report in endpoint.reports]
+        return [sum(tool["calls"] for tool in usage["tools"].values()) for usage in usages]
+
     async def test_reports_while_the_context_is_open(self, endpoint: LocalServer, infrahub: LocalServer) -> None:
         async with usage_reporting(self._config(endpoint), "stdio", _client(infrahub)) as reporter:
             assert reporter is not None
@@ -1151,6 +1184,23 @@ class TestUsageReporting:
         finally:
             signal.signal(number, before)
 
+    async def test_sigint_is_not_handled_on_http(self, endpoint: LocalServer) -> None:
+        """uvicorn stops the server after SIGINT, and the lifespan then sends the last report."""
+        on_sigint = signal.getsignal(signal.SIGINT)
+        async with usage_reporting(self._config(endpoint), "streamable-http", None):
+            assert signal.getsignal(signal.SIGINT) is on_sigint
+            assert signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL
+
+    async def test_sigterm_is_not_handled_in_process_1(
+        self, endpoint: LocalServer, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """In process 1 of a container, SIGTERM has no effect by default, so a stdio server continues to run."""
+        on_sigint = signal.getsignal(signal.SIGINT)
+        monkeypatch.setattr(os, "getpid", lambda: 1)
+        async with usage_reporting(self._config(endpoint), "stdio", None):
+            assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+            assert signal.getsignal(signal.SIGINT) is not on_sigint
+
     async def test_signals_of_the_host_program_are_not_changed(self, endpoint: LocalServer) -> None:
         """For example, uvicorn handles both signals when an operator runs the server as an ASGI application."""
 
@@ -1166,6 +1216,45 @@ class TestUsageReporting:
         finally:
             signal.signal(signal.SIGTERM, before)
         assert endpoint.reports[-1]["usage"] is not None
+
+    @pytest.mark.parametrize("host", ["own-handler", "handler-of-the-event-loop", "keyboard-interrupt", "asyncio-run"])
+    async def test_server_in_a_host_program_that_continues_after_sigint(self, endpoint: LocalServer, host: str) -> None:
+        """The program runs the server with ``Client(server)``. The last report contains the calls after SIGINT."""
+        before = signal.getsignal(signal.SIGINT)
+        try:
+            if host == "own-handler":
+                signal.signal(signal.SIGINT, lambda *_: None)
+            elif host == "handler-of-the-event-loop":
+                asyncio.get_running_loop().add_signal_handler(signal.SIGINT, lambda: None)
+            elif host == "keyboard-interrupt":
+                signal.signal(signal.SIGINT, signal.default_int_handler)
+            async with self._client_of_a_host_program(endpoint) as client:
+                await eventually(lambda: endpoint.requests)
+                await client.call_tool("get_nodes", {})
+                # Python and ``asyncio.run`` stop the program with an exception, which the program can catch.
+                with contextlib.suppress(KeyboardInterrupt, asyncio.CancelledError):
+                    signal.raise_signal(signal.SIGINT)
+                    await asyncio.sleep(0.05)
+                await client.call_tool("get_nodes", {})
+        finally:
+            asyncio.get_running_loop().remove_signal_handler(signal.SIGINT)
+            signal.signal(signal.SIGINT, before)
+        assert self._calls(endpoint) == [0, 2]
+
+    async def test_schedule_continues_after_sigint_in_a_host_program(
+        self, endpoint: LocalServer, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(telemetry, "TelemetryTimings", partial(TelemetryTimings, report_interval=0.05))
+        before = signal.signal(signal.SIGINT, lambda *_: None)
+        try:
+            async with self._client_of_a_host_program(endpoint) as client:
+                await eventually(lambda: endpoint.requests)
+                signal.raise_signal(signal.SIGINT)
+                await asyncio.sleep(0.05)
+                await client.call_tool("get_nodes", {})
+                await eventually(lambda: sum(self._calls(endpoint)) == 1)
+        finally:
+            signal.signal(signal.SIGINT, before)
 
     async def test_outside_the_main_thread(self, endpoint: LocalServer) -> None:
         async def serve() -> None:
