@@ -5,6 +5,9 @@ compatibility: Requires spec-kit project structure with .specify/ directory
 metadata:
   author: opsmill
   source: opsmill:commands/extract.md
+  version: 1.5.3
+user-invocable: true
+disable-model-invocation: false
 ---
 
 ## User Input
@@ -104,6 +107,8 @@ Scan `research.md` for implementation patterns that establish **repeatable, pres
 - New error handling conventions → `dev/guidelines/python.md`
 - New API design conventions → `dev/guidelines/python.md` (or a new file under `dev/guidelines/` if needed)
 - New testing patterns → relevant guidelines file
+
+Read the target file before you choose it: when it sends a topic to another guideline file, put the convention in that file.
 
 Only extract patterns that are **prescriptive** (should be followed in future code). Do NOT extract patterns that are merely **descriptive** of how this specific feature works — those belong in knowledge.
 
