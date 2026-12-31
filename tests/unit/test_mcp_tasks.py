@@ -16,10 +16,8 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
-import httpx2
 import pytest
 from fastmcp import Client, Context, FastMCP
-from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from fastmcp_tasks import ToolTask, call_tool_task
 from fastmcp_tasks.client import _send_cancel, _send_get, _send_update
@@ -33,7 +31,6 @@ from infrahub_sdk.exceptions import (
     URLNotFoundError,
 )
 from mcp import MCPError
-from starlette.middleware import Middleware
 
 from infrahub_mcp import mcp_tasks
 from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token
@@ -47,9 +44,8 @@ from infrahub_mcp.mcp_tasks import (
     Wait,
     infrahub_client,
 )
-from infrahub_mcp.server import _CredentialsPassthroughASGI
 from infrahub_mcp.session_branch import get_session_branch, resolve_session_branch
-from tests.unit.conftest import make_app_context, make_request_context
+from tests.unit.conftest import make_app_context, make_request_context, serve_http
 
 _ADDRESS = "http://infrahub.test"
 _OUTAGE_ERRORS = [
@@ -105,25 +101,8 @@ def _server(app_ctx: AppContext, *tools: Tool, request_tool: Tool | None = None)
 @asynccontextmanager
 async def _serve_http(app_ctx: AppContext, *tools: Tool, request_tool: Tool | None = None) -> AsyncGenerator[Connect]:
     """Run the server over HTTP, and yield a function that builds a client with the given headers."""
-    app = _server(app_ctx, *tools, request_tool=request_tool).http_app(
-        middleware=[Middleware(_CredentialsPassthroughASGI, header=app_ctx.config.token_passthrough_header)]
-    )
-
-    def http_client(
-        headers: dict[str, str] | None = None,
-        timeout: httpx2.Timeout | None = None,
-        auth: httpx2.Auth | None = None,
-        **options: Any,
-    ) -> httpx2.AsyncClient:
-        transport = httpx2.ASGITransport(app=app)
-        return httpx2.AsyncClient(transport=transport, headers=headers, timeout=timeout, auth=auth, **options)
-
-    def connect(headers: dict[str, str]) -> Client:
-        return Client(
-            StreamableHttpTransport("http://127.0.0.1/mcp", headers=headers, httpx_client_factory=http_client)
-        )
-
-    async with app.lifespan(app):
+    server = _server(app_ctx, *tools, request_tool=request_tool)
+    async with serve_http(server, app_ctx.config) as connect:
         yield connect
 
 

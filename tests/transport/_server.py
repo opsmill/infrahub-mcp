@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -118,6 +120,22 @@ async def _infrahub_task(task_id: str, *, with_logs: bool) -> dict[str, object]:
     return {"InfrahubTask": {"edges": [{"node": node}]}}
 
 
+def _infrahub_events(variables: dict[str, Any]) -> dict[str, object]:
+    """Return the events of Infrahub that a test wrote to a file next to the events file, one on each line.
+
+    The file stays when the server stops, as the events of Infrahub do.
+    """
+    stored = _EVENTS.with_name("infrahub-events.jsonl")
+    since = datetime.fromisoformat(variables["since"])
+    nodes = [json.loads(line) for line in stored.read_text(encoding="utf-8").splitlines()] if stored.exists() else []
+    edges = [
+        {"node": node}
+        for node in nodes
+        if node["event"] in variables["event_type"] and since <= datetime.fromisoformat(node["occurred_at"])
+    ]
+    return {"InfrahubEvent": {"count": len(edges), "edges": edges}}
+
+
 class _SDK:
     address = "http://infrahub.test"
 
@@ -138,17 +156,19 @@ class _SDK:
         return "test-version"
 
     async def execute_graphql(
-        self, query: str, variables: dict[str, list[str]] | None = None, branch_name: str | None = None
+        self, query: str, variables: dict[str, Any] | None = None, branch_name: str | None = None
     ) -> dict[str, object]:
         await asyncio.sleep(0)
         if "InfrahubTask" in query and variables is not None:
             return await _infrahub_task(variables["ids"][0], with_logs="logs" in query)
+        if "InfrahubEvent" in query and variables is not None:
+            return _infrahub_events(variables)
         _record("graphql-executed")
         return {}
 
 
 def main() -> None:
-    """Keep CLI, lifespan, middleware and transport real; replace only the SDK and the polling interval."""
+    """Keep CLI, lifespan, middleware and transport real; replace only the SDK and the time to wait for Infrahub."""
     _record(f"pid:{os.getpid()}")
     try:
         with (

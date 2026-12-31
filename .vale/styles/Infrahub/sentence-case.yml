@@ -22,6 +22,7 @@ exceptions:
   - CI
   - CLAUDE.md
   - CLI
+  - Claude Code
   - Claude Desktop
   - Copilot
   - Codespaces

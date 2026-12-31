@@ -20,6 +20,7 @@ from infrahub_mcp.connection import (
 from infrahub_mcp.constants import AUTH_MODE_OIDC
 from infrahub_mcp.context import AppContext, publish_app_context
 from infrahub_mcp.infrahub_errors import infrahub_error_message
+from infrahub_mcp.mcp_events import InfrahubEventsExtension
 from infrahub_mcp.mcp_tasks import InfrahubTasksExtension
 from infrahub_mcp.middleware import (
     configure_middleware,
@@ -77,6 +78,9 @@ configure_middleware(mcp, _config)
 
 # MCP tasks — tools that wait for Infrahub run in the background when the client supports it
 mcp.add_extension(InfrahubTasksExtension(_config))
+
+# MCP events — an agent subscribes to the changes in Infrahub when the client supports it
+mcp.add_extension(InfrahubEventsExtension(_config))
 
 
 @mcp.custom_route("/health", methods=["GET"])
@@ -229,7 +233,10 @@ When changes are ready:
 
 1. Call `get_branch_diff` to review them.
 2. Call `propose_changes(title, description)` to open a proposed change for human review.
-3. Call `wait_for_proposed_change_checks` with the returned `id`, then tell the user whether the checks passed \
+3. If the user wants you to continue after the merge and your client supports MCP events, subscribe now to \
+`infrahub.proposed_change.merged` with the returned `id` as `proposed_change_id`. Then read the `state` of the \
+proposed change once with `query_graphql`, because the subscription does not report an earlier merge.
+4. Call `wait_for_proposed_change_checks` with this `id`, then tell the user whether the checks passed \
 and why any of them failed.
 
 ## Safety rules

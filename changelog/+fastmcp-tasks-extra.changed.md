@@ -1,1 +1,1 @@
-Installing `infrahub-mcp` now requires `fastmcp[tasks]>=4.2.11`. It no longer installs `authlib`, because FastMCP no longer uses it.
+Installing `infrahub-mcp` now requires `fastmcp[events,tasks]>=4.2.12,<4.3`. It no longer installs `authlib`, because FastMCP no longer uses it. The requirement has an upper limit because the API of `fastmcp-events` is experimental and can change in any release.

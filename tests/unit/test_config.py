@@ -46,6 +46,7 @@ class TestServerConfig:
         assert config.oidc_user_claim == "email"
         assert config.token_passthrough_header == "Authorization"  # noqa: S105
         assert config.task_timeout == 3600
+        assert config.event_poll_interval == 30
 
     def test_frozen(self) -> None:
         with patch.dict(os.environ, {}, clear=True):
@@ -264,6 +265,22 @@ class TestLoadConfig:  # noqa: PLR0904
         with (
             patch.dict(os.environ, {"INFRAHUB_MCP_TASK_TIMEOUT": value}, clear=True),
             pytest.raises(ValueError, match="task_timeout"),
+        ):
+            load_config()
+
+    # --- MCP events ---
+
+    @pytest.mark.parametrize("seconds", [5, 60, 3600])
+    def test_event_poll_interval(self, seconds: int) -> None:
+        with patch.dict(os.environ, {"INFRAHUB_MCP_EVENT_POLL_INTERVAL": str(seconds)}, clear=True):
+            config = load_config()
+        assert config.event_poll_interval == seconds
+
+    @pytest.mark.parametrize("value", ["4", "3601", "one minute"])
+    def test_event_poll_interval_invalid(self, value: str) -> None:
+        with (
+            patch.dict(os.environ, {"INFRAHUB_MCP_EVENT_POLL_INTERVAL": value}, clear=True),
+            pytest.raises(ValueError, match="event_poll_interval"),
         ):
             load_config()
 

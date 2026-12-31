@@ -338,6 +338,38 @@ class TestAuditMiddleware:
         assert result == "data"
         assert any("resource_read" in r.message for r in caplog.records)
 
+    @pytest.mark.parametrize(
+        ("message", "event"),
+        [
+            pytest.param({"name": "infrahub.node.created"}, "'infrahub.node.created'", id="name"),
+            pytest.param({"name": "a\nresource_read uri=b"}, "'a\\nresource_read uri=b'", id="line-break"),
+            pytest.param({"name": "a" * 5000}, f"'{'a' * 99}", id="long-name"),
+            pytest.param({"name": 5}, "5", id="not-a-text"),
+            pytest.param({}, "None", id="no-name"),
+            pytest.param(None, "None", id="no-parameters"),
+        ],
+    )
+    async def test_logs_poll_of_events_with_the_unchecked_name_of_the_client(
+        self, caplog: pytest.LogCaptureFixture, message: Any, event: str
+    ) -> None:
+        middleware = AuditMiddleware(user_claim="email")
+        ctx = MiddlewareContext(message=message, method="events/poll")
+
+        with (
+            caplog.at_level(logging.INFO, logger="infrahub_mcp.middleware"),
+            patch("infrahub_mcp.middleware.get_user_from_token", return_value="alice-example.com"),
+        ):
+            result = await middleware.on_request(ctx, AsyncMock(return_value="events"))
+
+        assert result == "events"
+        assert [r.getMessage() for r in caplog.records] == [f"events_poll event={event} user=alice-example.com"]
+
+    async def test_does_not_log_other_requests_twice(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.INFO, logger="infrahub_mcp.middleware"):
+            await AuditMiddleware().on_request(_make_tool_context("get_nodes"), AsyncMock())
+
+        assert not caplog.records
+
 
 # ---------------------------------------------------------------------------
 # MetricsMiddleware

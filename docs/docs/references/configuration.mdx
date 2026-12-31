@@ -52,9 +52,30 @@ When this time has passed, the tool returns `finished: false` and the agent can 
 
 The server keeps its tasks in memory, so a restart ends the tasks that are running, and a server with several replicas needs a load balancer that always sends a client to the same replica. See [Limits of MCP tasks](../use-cases/generators-and-checks.mdx#limits-of-mcp-tasks).
 
+## MCP events
+
+A client that supports [MCP events](https://modelcontextprotocol.io/extensions/events/overview) can subscribe to the changes in Infrahub, such as an update of a node or the merge of a proposed change. The client then polls the MCP server for each of its subscriptions, and your agent receives the changes made since the previous poll. [React to changes in Infrahub](../use-cases/react-to-changes.mdx) describes the workflow and the clients that support it, and the [Methods reference](./methods.mdx#events) lists the event types. Events require Infrahub 1.4.0 or later.
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `INFRAHUB_MCP_EVENT_POLL_INTERVAL` | Time in seconds that the client waits between two polls of a subscription (5–3600) | `30` |
+
+Your agent usually receives an event at the first poll after Infrahub stored it. In tests with Infrahub 1.12.7, this took up to about 6 seconds for a single change, and up to 24 seconds for a merge of 3,000 nodes. With the default value, an event therefore usually arrives less than 40 seconds after the change. Decrease the value when your agent must react faster. Increase it when many agents subscribe: every poll sends at least one query to Infrahub, and counts for the [rate limit](#rate-limiting).
+
+The value also decides how long a subscription continues while Infrahub is unavailable: this time plus 5 minutes, counted from the time until which its events were read. After that, the poll returns an error, and the client can subscribe again from where it stopped.
+
+The server keeps no subscription, because the client sends its position with each poll. The server can therefore restart, and it can run with several replicas behind a load balancer.
+
+A subscription can miss an event without a notice in two cases:
+
+- **Infrahub stores the event more than 2 minutes after the change.** Each poll reads the last 2 minutes again to find the events that were stored late, and nothing before them. This can happen when the task manager of Infrahub was stopped for longer than about one minute while nodes were changed. It could also happen after a merge of a very large number of nodes.
+- **The clock of the MCP server is ahead of the clock of Infrahub.** The subscription can then miss the changes that are made directly after its start, for as long as the difference. The 2 minutes that each poll reads again also become shorter by the same difference: when the clock is 30 seconds ahead, the subscription can miss an event that Infrahub stores more than 90 seconds after the change. Synchronize both clocks, for example with NTP.
+
 ## Rate limiting
 
-Token bucket rate limiter that protects the server from abuse. Disabled by default. Requests that read or cancel an [MCP task](#mcp-tasks) are not counted.
+Token bucket rate limiter that protects the server from abuse. Disabled by default. The limit applies to all callers together. Requests that read or cancel an [MCP task](#mcp-tasks) are not counted.
+
+Each poll of a subscription to [MCP events](#mcp-events) (`events/poll`) counts as one request. For example, 60 subscriptions with the default interval of 30 seconds send 2 requests per second. Set a limit that leaves room for the tool calls of your agents too. A large merge or import increases the number of polls and of queries to Infrahub for some minutes, because one poll reads at most about 500 events, so leave room for these polls too.
 
 | Variable | Description | Default |
 | --- | --- | --- |
@@ -123,7 +144,9 @@ In `token-passthrough` and `basic-passthrough`, a cache hit validates the caller
 
 The cache holds one full schema for each branch it has served, plus the GraphQL SDL of the branches whose SDL was read, so `INFRAHUB_MCP_SCHEMA_CACHE_MAX_BRANCHES` bounds how much memory it can take. This matters most with the default `INFRAHUB_MCP_BRANCH_PATTERN`, which gives every session its own branch: without a limit, a long-running server would keep a schema for every session it ever served. When the limit is reached, the branch that has gone longest without a read is dropped, and the next read of that branch fetches its schema again. A branch with a fetch in flight is never dropped. Raise the limit if your agents work across more branches than that at once, or set it to `0` to remove it.
 
-Schema changes made upstream are *detected* within `schema_cache_ttl + one /summary round-trip` of the change; the new schema is served once the full re-fetch that a hash difference triggers completes. Setting `INFRAHUB_MCP_SCHEMA_CACHE_ENABLED=false` reverts to the pre-feature baseline: a full schema re-fetch on every request in passthrough modes, and in the shared-client modes (`none`, `oidc`) a per-client SDK cache that is populated once and never revalidated.
+Schema changes made upstream are *detected* within `schema_cache_ttl + one /summary round-trip` of the change; the new schema is served once the full re-fetch that a hash difference triggers completes. Setting `INFRAHUB_MCP_SCHEMA_CACHE_ENABLED=false` reverts to the pre-feature baseline: a full schema re-fetch on every request in passthrough modes, and in the shared-client modes (`none`, `oidc`) a per-client SDK cache that is populated once and never revalidated, except by a poll of MCP events.
+
+A client that subscribes to the [node events](./methods.mdx#node-events) of a generic also receives the events of a kind that was added to this generic a few seconds earlier. For this, a poll that reads an event of another kind than the kind of its subscription checks the schema once with `/api/schema/summary`, even within `INFRAHUB_MCP_SCHEMA_CACHE_TTL` and when `INFRAHUB_MCP_SCHEMA_CACHE_ENABLED` is `false`. The poll never uses a stale schema. When this check fails, the poll returns no event and a later poll returns the events, as [while Infrahub is unavailable](#mcp-events).
 
 Cache effectiveness is observable through the [Prometheus metrics](#prometheus-metrics) endpoint via the `infrahub_mcp_schema_cache_*_total` counters.
 
@@ -252,7 +275,7 @@ The server applies middleware in registration order. The full stack when all fea
 | 10 | **AuthMiddleware** — scope-based write tool authorization (HTTP only) | no |
 | 11 | **TokenPassthroughMiddleware** — fail-closed gate for token/basic passthrough modes | no |
 | 12 | **ReadOnlyMiddleware** — tag-based write tool blocking | no |
-| 13 | **AuditMiddleware** — structured audit trail for tool/resource access | yes |
+| 13 | **AuditMiddleware** — structured audit trail for tool calls, resource reads and polls of MCP events | yes |
 | 14 | **ResponseCachingMiddleware** — TTL-based response caching (schema URIs excluded when the [schema cache](#schema-cache) is on) | no |
 | 15 | **DereferenceRefsMiddleware** — inline `$ref` in JSON schemas | no |
 | 16 | **PingMiddleware** — periodic keepalive pings | no |

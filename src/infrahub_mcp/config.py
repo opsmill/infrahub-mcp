@@ -103,6 +103,8 @@ class ServerConfig(BaseSettings):
             waits for Infrahub. Past it, the tool returns what it knows and the agent
             can call it again. A finished result stays available for one more hour, unless
             10,000 newer tasks have started in a passthrough mode.
+        event_poll_interval: Time in seconds that a client subscribed to MCP events waits
+            between two polls. Each poll sends at least one query to Infrahub.
     """
 
     model_config = SettingsConfigDict(
@@ -148,6 +150,7 @@ class ServerConfig(BaseSettings):
     schema_cache_max_staleness_seconds: int = Field(default=900, ge=0)
     schema_cache_max_branches: int = Field(default=64, ge=0)
     task_timeout: int = Field(default=3600, ge=60, le=86_400)
+    event_poll_interval: int = Field(default=30, ge=5, le=3600)
 
     @property
     def log_level_debug(self) -> bool:

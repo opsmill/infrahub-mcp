@@ -129,11 +129,12 @@ When OIDC is enabled, the authenticated user identity flows into two features:
 
 ### Audit logs
 
-Every tool call and resource read includes the user identity in structured log output:
+Every tool call, resource read and poll of [MCP events](#mcp-events) includes the user identity in structured log output:
 
 ```text
 INFO  tool_call tool=get_nodes user=alice@example.com
 INFO  resource_read uri=infrahub://schema user=alice@example.com
+INFO  events_poll event='infrahub.node.created' user=alice@example.com
 ```
 
 The claim used for identity is configurable via `INFRAHUB_MCP_OIDC_USER_CLAIM` (default: `email`). Common alternatives include `sub` (subject ID) or `preferred_username`.
@@ -169,6 +170,25 @@ For any other caller, the server answers that the task was not found, as it does
 A task calls Infrahub after the request that started it has ended. In the `token-passthrough` and `basic-passthrough` modes, the task uses the credentials of that request, so each user still works in Infrahub with their own account.
 
 In every authentication mode, the server keeps the headers of the request in memory, without encryption, with the task. In the `oidc` mode, it also keeps the access token of the user. It removes them when the task expires, not when the task ends: by default, 2 hours and 15 minutes after the client last read the task (the value of `INFRAHUB_MCP_TASK_TIMEOUT` plus 1 hour and 15 minutes). The server does not write this copy to disk or to another service. In the `oidc` mode, the server also stores the access token on local disk, encrypted, as part of the [OAuth state](../getting-started/authentication.mdx#step-2-configure-the-mcp-server), whether or not the client uses MCP tasks.
+
+## MCP events
+
+With a client that supports [MCP events](https://modelcontextprotocol.io/extensions/events/overview), an agent subscribes to the changes in Infrahub, and its client polls the server for them. See [React to changes in Infrahub](../use-cases/react-to-changes.mdx) for the workflow.
+
+### Who can receive an event
+
+Each poll is a request of its own, with the credentials of the caller. For events, the server keeps neither a subscription nor the credentials of the caller between two polls.
+
+| Mode | Who can subscribe | Account that reads the events in Infrahub |
+| --- | --- | --- |
+| `none` | Anyone who can reach the server. | The shared account of the server. |
+| `oidc` | Every user who is signed in. The write scope is not required. | The shared account of the server. |
+| `token-passthrough` | A caller with a valid API token. | The account of the token in each poll. |
+| `basic-passthrough` | A caller with a valid username and password. | The account in each poll. |
+
+When the credentials of a user are no longer accepted, for example because their API token was deleted, their next poll returns an error and they receive no more events.
+
+Infrahub does not check whether an account can view the node of an event: its documentation says that [the permission framework does not apply to the activity log](https://docs.infrahub.app/deploy-manage/run-observe/activity-log), which contains the same events. A subscriber can therefore learn that a node was changed, with its ID, its kind, its branch and the names of the changed attributes and relationships, even when their account cannot view this node. For this reason, the server never puts the value of an attribute in an event. The agent reads the values with a tool, and Infrahub then checks the permissions of the account.
 
 ## Read-only mode
 

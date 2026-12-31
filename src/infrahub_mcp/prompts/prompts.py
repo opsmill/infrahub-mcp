@@ -159,6 +159,10 @@ To list every node that changed on the session branch, call `get_branch_diff`.
 ### Step 4 — Propose for review
 Call `propose_changes(title=..., description=...)` to open a proposed change for human review.
 
+If the user wants you to continue after the merge and your client supports MCP events, subscribe now to \
+`infrahub.proposed_change.merged` with the returned `id` as `proposed_change_id`. Then read the `state` of the \
+proposed change once with `query_graphql`, because the subscription does not report an earlier merge.
+
 ### Step 5 — Wait for the checks
 Call `wait_for_proposed_change_checks(proposed_change_id=<id returned by propose_changes>)`, then tell the user \
 whether the checks passed and why any of them failed. `finished: false` is not a success: follow the `message` of \

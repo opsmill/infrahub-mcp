@@ -94,6 +94,8 @@ Changes to MCP functionality typically span all three object types:
 - **Resources** (`src/infrahub_mcp/resources/`)
 - **Prompts** (`src/infrahub_mcp/prompts/`)
 
+A client can also subscribe to MCP event types (`src/infrahub_mcp/mcp_events.py`). The payload of an event MUST NOT contain the value of an attribute, because Infrahub does not check view permissions for events ([ADR 0014](dev/adr/0014-mcp-events-by-polling.md)).
+
 ## Middleware
 
 The stack is composed once at startup via `configure_middleware()` in `middleware.py`. Keep all middleware classes there; do not scatter them. Wire activation through `ServerConfig` flags. The 17-layer ordering (outermost → innermost) and rationale live in [dev/knowledge/architecture.md](dev/knowledge/architecture.md) and [dev/adr/0002-middleware-stack-ordering.md](dev/adr/0002-middleware-stack-ordering.md).

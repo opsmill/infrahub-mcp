@@ -5,9 +5,11 @@ description = "MCP server to interact with Infrahub"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
-    # 4.2.11 restarts a task worker that stops unexpectedly; before it, the server kept
-    # accepting tasks that never ended. mcp_tasks.py also needs execution_ttl (4.2.0).
-    "fastmcp[tasks]>=4.2.11",
+    # The MCP tasks need 4.2.11, which restarts a task worker that stops unexpectedly; before
+    # it, the server kept accepting tasks that never ended. fastmcp-events is experimental and
+    # its API can change in any release, so the range starts at the release that is tested here
+    # and stops before 4.3: an installation with pip or uvx does not read uv.lock.
+    "fastmcp[events,tasks]>=4.2.12,<4.3",
     "mcp>=2.0",
     "infrahub-sdk==1.25.0",
     "pydantic>=2.10,<3",

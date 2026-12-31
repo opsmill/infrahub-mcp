@@ -13,6 +13,7 @@ All writes are branch-isolated and require human approval before merging — age
 - **Make changes on isolated branches** — all writes happen on an auto-created session branch (`mcp/session-YYYYMMDD-<hex>`), so the default branch is never modified directly.
 - **Submit changes for human review** — when edits are ready, call `propose_changes` to open a Proposed Change (the Infrahub equivalent of a pull request) for approval before merging.
 - **Run Generators and follow the checks** — the agent runs a Generator on the session branch, lists what changed, and tells you whether the checks of the proposed change passed. With a client that supports MCP tasks, the agent continues to work while it waits for Infrahub.
+- **React to changes in Infrahub** — with a client that supports MCP events, the agent continues its work when a proposed change is merged, or when a node is created, updated or deleted.
 - **Run arbitrary GraphQL queries** — for advanced use cases, execute any GraphQL query or mutation directly against the Infrahub API.
 
 ## Who this is for
@@ -35,6 +36,7 @@ All writes are branch-isolated and require human approval before merging — age
   - `wait_for_task` waits until an Infrahub task ends, and `wait_for_proposed_change_checks` waits until Infrahub has run the checks of a proposed change. Both return the result.
 - **Tools (write)**: `node_upsert` creates or updates nodes and sets their relationships, `node_delete` deletes nodes, `mutate_graphql` runs GraphQL mutations, `run_generator` starts a Generator, `propose_changes` opens a Proposed Change for human review, and `reset_session_branch` starts a new session branch or switches to another one. `node_upsert`, `node_delete`, `mutate_graphql` and `run_generator` write to the session branch, which the server creates on the first such write unless one was selected with `reset_session_branch`. `propose_changes` opens a proposed change from that branch.
 - **Resources** — `infrahub://schema` lists all available kinds, `infrahub://schema/{kind}` returns full attribute/filter details, `infrahub://graphql-schema` exposes the GraphQL SDL, `infrahub://branches` lists all branches.
+- **Event types** — a client that supports MCP events can subscribe to the changes of nodes, branches, proposed changes and validators, for example `infrahub.proposed_change.merged`.
 - **Prompts**:
   - `infrahub_agent` is a system prompt that describes the branch-per-session workflow and the available tools.
   - `answer_infra_question` gives an agent the steps to answer a question from Infrahub data.
@@ -43,7 +45,7 @@ All writes are branch-isolated and require human approval before merging — age
 - **Middleware** — 17-layer production middleware stack with rate limiting, retry with exponential backoff, response caching, scope-based auth, OpenTelemetry tracing, Prometheus metrics, and read-only mode — all opt-in via environment variables.
 - **Infrastructure** — Dockerfile for container deployment, Docker Compose sidecar configuration, Streamable HTTP transport support, `/health` and `/metrics` endpoints.
 
-See the [Methods reference](./references/methods.mdx) for the parameters and behavior of every tool.
+See the [Methods reference](./references/methods.mdx) for the parameters and behavior of every tool, and for the event types.
 
 ## Start here
 
@@ -55,7 +57,7 @@ See the [Methods reference](./references/methods.mdx) for the parameters and beh
 ## Go deeper
 
 - **Deployment** — [Docker Compose](./guides/docker-compose.mdx) sidecar next to Infrahub, or [Kubernetes with Helm](./guides/kubernetes.mdx).
-- **Use cases** — [Troubleshooting queries](./use-cases/troubleshooting-queries.mdx), [natural language to GraphQL](./use-cases/natural-language-graphql.mdx), [cross-system correlation](./use-cases/cross-system-correlation.mdx), [compliance analysis](./use-cases/compliance-analysis.mdx), [brownfield onboarding](./use-cases/brownfield-onboarding.mdx), [safe changes via branch isolation](./use-cases/safe-changes-branch-isolation.mdx), and [running a Generator and waiting for the checks](./use-cases/generators-and-checks.mdx).
+- **Use cases** — [Troubleshooting queries](./use-cases/troubleshooting-queries.mdx), [natural language to GraphQL](./use-cases/natural-language-graphql.mdx), [cross-system correlation](./use-cases/cross-system-correlation.mdx), [compliance analysis](./use-cases/compliance-analysis.mdx), [brownfield onboarding](./use-cases/brownfield-onboarding.mdx), [safe changes via branch isolation](./use-cases/safe-changes-branch-isolation.mdx), [running a Generator and waiting for the checks](./use-cases/generators-and-checks.mdx), and [reacting to changes in Infrahub](./use-cases/react-to-changes.mdx).
 - **Integrations** — [Claude Desktop](./integrations/claude-desktop.mdx), [Claude Code](./integrations/claude-code.mdx), [Cursor](./integrations/cursor.mdx), [VS Code](./integrations/vscode.mdx), [OpenAI Agents SDK](./integrations/openai-agents-sdk.mdx), [Claude Agent SDK](./integrations/claude-agent-sdk.mdx).
 - **Reference** — [Authentication architecture](./references/authentication.mdx), [configuration](./references/configuration.mdx), [methods](./references/methods.mdx).
 
