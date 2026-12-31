@@ -128,7 +128,7 @@ Execute a read-only GraphQL query against Infrahub. The server rejects mutations
 
 ## Graph traversal
 
-Graph traversal walks the live data graph to find how objects connect. It requires Infrahub 1.10 or later. Node arguments — `source` (both tools) and `destination` (`find_paths` only) — accept either a node UUID or a kind-qualified human-friendly ID (for example `InfraDevice__atl1-edge1`, the form `get_nodes` returns); an unresolvable human-friendly ID returns an error pointing at `get_nodes`.
+Graph traversal walks the live data graph to find how objects connect. It requires Infrahub 1.10 or later. Node arguments — `source` (both tools) and `destination` (`find_paths` only) — accept either a node UUID or a kind-qualified human-friendly ID (the kind and each part of the human-friendly ID, joined with `__`, for example `InfraDevice__atl1-edge1`). When a human-friendly ID matches no node, the error tells the agent to read the `id` of the node with `query_graphql`.
 
 <!-- vale off -->
 ### find_paths

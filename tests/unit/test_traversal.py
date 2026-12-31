@@ -234,18 +234,18 @@ async def test_find_paths_impl_version_error_raises_toolerror() -> None:
 
 async def test_find_paths_impl_resolution_error_raises_toolerror() -> None:
     client = AsyncMock()
-    with pytest.raises(ToolError, match="get_nodes"):
+    with pytest.raises(ToolError, match="Read the `id` of the node on the same branch with query_graphql"):
         await _find_paths_impl(_make_ctx(client), "bad-ref", UUID_B, None, None, None, None)
 
 
 async def test_find_paths_impl_graphql_error_raises_toolerror() -> None:
     client = AsyncMock()
     client.traverse_paths = AsyncMock(side_effect=GraphQLError([{"message": "node not found"}]))
-    with pytest.raises(ToolError, match="get_nodes"):
+    with pytest.raises(ToolError, match="Read the `id` of the node on the same branch with query_graphql"):
         await _find_paths_impl(_make_ctx(client), UUID_A, UUID_B, None, None, None, None)
 
 
 async def test_find_reachable_impl_resolution_error_raises_toolerror() -> None:
     client = AsyncMock()
-    with pytest.raises(ToolError, match="get_nodes"):
+    with pytest.raises(ToolError, match="Read the `id` of the node on the same branch with query_graphql"):
         await _find_reachable_impl(_make_ctx(client), "bad-ref", ["InfraCircuit"], None, None, 20, True)
