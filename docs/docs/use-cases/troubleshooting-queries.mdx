@@ -88,7 +88,7 @@ query {
 | `filters={"name": "leaf-01"}` returns nothing | Use `name__value`, not `name` |
 | Case mismatch (`LEAF-01` vs `leaf-01`) | Add `partial_match=True` or use `search_nodes` |
 | Filtering a relationship as a string | Use the nested `relation__attribute__value` syntax |
-| No results because of the default limit | Pass `limit=-1` to `get_nodes` for all results |
+| Only 50 nodes because of the default limit | Read the next pages with `offset` while `has_more` is true, or pass `limit=-1` to `get_nodes` for all nodes |
 | Wrong branch | Pass `branch=` explicitly or confirm the default via `infrahub://branches` |
 
 ## Related reading
