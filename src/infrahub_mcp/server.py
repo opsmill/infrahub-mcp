@@ -31,6 +31,8 @@ from infrahub_mcp.prompts.prompts import mcp as prompts_mcp
 from infrahub_mcp.resources.branches import mcp as branches_resources_mcp
 from infrahub_mcp.resources.schema import mcp as schema_resources_mcp
 from infrahub_mcp.session_branch import SessionBranches
+from infrahub_mcp.skills.skills import read_mcp as read_skills_mcp
+from infrahub_mcp.skills.skills import write_mcp as write_skills_mcp
 from infrahub_mcp.tools.generators import mcp as generators_mcp
 from infrahub_mcp.tools.generators import write_mcp as generators_write_mcp
 from infrahub_mcp.tools.gql import mcp as graphql_mcp
@@ -273,6 +275,12 @@ if not _config.read_only:
 else:
     # Also hides write prompts (make_infra_change) that would point at missing tools.
     mcp.disable(tags={"write"})
+
+# Skills — workflow guides that a client loads when they match the user's request (opt-in)
+if _config.skills_enabled:
+    mcp.mount(read_skills_mcp)
+    if not _config.read_only:
+        mcp.mount(write_skills_mcp)
 
 
 # ---------------------------------------------------------------------------

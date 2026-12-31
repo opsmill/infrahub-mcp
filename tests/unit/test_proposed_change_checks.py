@@ -1044,6 +1044,22 @@ class TestChecksStartedAgain:
         assert result["started_at"] is None
         assert "Infrahub shows no task of these checks" in result["message"]
 
+    @pytest.mark.parametrize(
+        "first_run", [(), _run({_USER_TESTS: None})], ids=["its tasks are deleted", "it stopped before the end"]
+    )
+    async def test_a_first_run_without_a_run_id_is_never_returned(
+        self, infrahub: FakeInfrahub, first_run: tuple[Task, ...]
+    ) -> None:
+        """An agent can then start the checks again and wait without ``previous_run_id``."""
+        infrahub.shows(Snapshot(first_run, _PASSED_VALIDATORS))
+        _assert_not_finished(await _wait(infrahub))
+        infrahub.shows(Snapshot(first_run + self._second_run(), _PASSED_VALIDATORS), at=infrahub.clock.now + 12)
+
+        result = await _wait(infrahub)
+
+        assert result["run_id"] == self._second_run()[-1].id
+        assert result["result"] == "passed"
+
     async def test_the_previous_run_is_recognized_when_its_last_tasks_have_the_same_creation_time(
         self, infrahub: FakeInfrahub
     ) -> None:

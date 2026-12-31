@@ -38,6 +38,7 @@ from infrahub_mcp.session_branch import (
     reset_or_switch_session_branch,
     resolve_session_branch,
 )
+from infrahub_mcp.tools.session import get_session_info
 from tests.unit.conftest import make_app_context
 
 if TYPE_CHECKING:
@@ -681,6 +682,18 @@ class TestResetSessionBranch:
 
         with pytest.raises(ToolError, match="read-only"):
             await reset_or_switch_session_branch(ctx, "mcp/session-merged")
+
+    async def test_refused_session_branch_stays_the_session_branch(self) -> None:
+        """``get_session_info`` still names the merged branch, without its status."""
+        client = FakeClient()
+        ctx = _make_ctx(_app_ctx(client))
+        await _seed(ctx, client, "mcp/session-merged")
+        client.branch.get = AsyncMock(return_value=_branch(BranchStatus.MERGED))
+
+        with pytest.raises(ToolError, match=r"is read-only \(status MERGED\)"):
+            await reset_or_switch_session_branch(ctx, "mcp/session-merged")
+
+        assert (await get_session_info(ctx))["session_branch"] == "mcp/session-merged"
 
     async def test_reject_branch_resolving_to_default(self) -> None:
         """A target whose resolved branch is is_default is rejected even if the name differs."""

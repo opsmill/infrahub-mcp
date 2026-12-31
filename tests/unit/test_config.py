@@ -34,6 +34,7 @@ class TestServerConfig:
         assert config.prometheus_enabled is False
         assert config.dereference_schemas is False
         assert config.schema_expand_peers is True
+        assert config.skills_enabled is False
         assert config.ping_interval_ms == 0
         assert config.auth_scopes_write == "write"
         assert config.auth_mode == "none"

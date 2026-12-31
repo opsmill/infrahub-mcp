@@ -232,6 +232,27 @@ The JSON format also includes `error_stats` (per-exception-type counts from erro
 | `INFRAHUB_MCP_DEREFERENCE_SCHEMAS` | Inline `$ref` in JSON schemas for clients that do not handle references (for example, VS Code Copilot) | `false` |
 | `INFRAHUB_MCP_PING_INTERVAL_MS` | Send periodic pings to keep HTTP connections alive, in milliseconds (`0` = disabled, max `300000`) | `0` |
 
+## Agent skills
+
+An agent skill is a workflow guide. When your MCP client supports the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview), your agent loads a skill when it matches your request. Disabled by default.
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `INFRAHUB_MCP_SKILLS_ENABLED` | Serve the agent skills to MCP clients (`true`/`false`) | `false` |
+
+The server has two skills:
+
+- `answer-infra-question`: how to answer a question about the infrastructure data in Infrahub.
+- `make-infra-change`: how to make a change on the session branch, verify it, open a proposed change and report the result of its checks. When `INFRAHUB_MCP_READ_ONLY` is `true`, no client receives this skill. In `oidc` mode, only a user whose access token contains every scope in `INFRAHUB_MCP_AUTH_SCOPES_WRITE` receives it.
+
+To use the skills, your client must support the extension and MCP protocol revision 2026-07-28 or later. The [extension support matrix](https://modelcontextprotocol.io/extensions/client-matrix) lists the clients that support it. For Claude Code, see [Using the agent skills](../integrations/claude-code.mdx#using-the-agent-skills).
+
+When you turn skills on:
+
+- A client without skill support does not load them. Its users select the `answer_infra_question` or `make_infra_change` prompt instead, which contains the steps of the same workflow.
+- Every client receives a longer list of resources, because the list also contains the files of the skills.
+- In the `token-passthrough` and `basic-passthrough` modes, a caller that sends no credential receives the names and descriptions of the skills, but not their text.
+
 ## Middleware stack
 
 The server applies middleware in registration order. The full stack when all features are enabled:

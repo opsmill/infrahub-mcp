@@ -45,6 +45,9 @@ class ServerConfig(BaseSettings):
         dereference_schemas: Dereference ``$ref`` in JSON schemas for client compatibility.
         schema_expand_peers: When True, schema detail responses inline one level of related
             peer schemas; when False, relationships are returned as flat peer references.
+        skills_enabled: When True, serve the agent skills of the ``skills`` package through
+            the MCP Skills extension. The skills for changes are left out when ``read_only``
+            is True, and need the write scopes when ``auth_mode=oidc``.
         ping_interval_ms: Ping interval in milliseconds for HTTP sessions (0 disables,
             max 300 000).
         auth_scopes_write: OAuth scopes required for write operations (comma-separated).
@@ -131,6 +134,7 @@ class ServerConfig(BaseSettings):
     prometheus_enabled: bool = False
     dereference_schemas: bool = False
     schema_expand_peers: bool = True
+    skills_enabled: bool = False
     ping_interval_ms: int = Field(default=0, ge=0, le=300_000)
     auth_scopes_write: str = "write"
     auth_mode: AuthMode = "none"

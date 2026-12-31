@@ -16,6 +16,7 @@ Connects AI assistants to Infrahub over the open MCP standard, so agents can rea
   - `tools/` — MCP tool implementations (generators, gql, long_running, nodes, schema, session, traversal, write)
   - `resources/` — MCP resources (branches, schema)
   - `prompts/` — MCP prompt templates (the `infrahub_agent` system prompt is in `server.py`)
+  - `skills/` — Agent skills that the server serves to MCP clients, in `read/` and `write/`
   - `middleware.py` — Full middleware stack (logging, caching, auth, rate limiting, audit)
   - `server.py` — FastMCP server construction and ASGI app
   - `config.py` — `ServerConfig` via pydantic-settings
@@ -30,7 +31,7 @@ Connects AI assistants to Infrahub over the open MCP standard, so agents can rea
 - `development/` — Dockerfile, development docker-compose and Keycloak setup for local OIDC testing
 - `docs/` — User-facing documentation (Docusaurus)
 - `dev/` — Internal developer documentation — see [dev/README.md](dev/README.md)
-- `.agents/` — AI agent skills
+- `.agents/` — AI agent skills for work on this repository
 - `.specify/` — Speckit scaffolding (templates, workflows, extensions)
 
 ## Commands
@@ -88,11 +89,12 @@ Releases are not cut by hand, and merging to `stable` does not prepare one: disp
 
 ## MCP Objects
 
-Changes to MCP functionality typically span all three object types:
+Changes to MCP functionality typically span all four object types:
 
 - **Tools** (`src/infrahub_mcp/tools/`) — write tools MUST be tagged `"write"`
 - **Resources** (`src/infrahub_mcp/resources/`)
 - **Prompts** (`src/infrahub_mcp/prompts/`)
+- **Skills** (`src/infrahub_mcp/skills/`) — a skill that names a write tool MUST be in `write/`, any other skill in `read/`. The folder name MUST equal `name` in the frontmatter of `SKILL.md`, otherwise the server does not start ([ADR 0014](dev/adr/0014-agent-skills-served-by-the-server.md))
 
 ## Middleware
 
