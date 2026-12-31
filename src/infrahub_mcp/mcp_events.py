@@ -140,14 +140,19 @@ class _NodeEvent(_InfrahubEvent):
             ),
         ] = None,
         node_id: Annotated[  # noqa: ARG002
-            _Id | None, Field(description="ID of a node, to get the events of this node only.")
+            _Id | None,
+            Field(
+                description="ID of a node, to get the events of this node only. To find it, read the `id` of the node "
+                "with query_graphql: search_nodes returns labels."
+            ),
         ] = None,
         related_node_id: Annotated[  # noqa: ARG002
             _Id | None,
             Field(
                 description="ID of a peer, to get only the events of the nodes whose relationship with this peer was "
                 "set or changed. For example, with the ID of a site: a new device whose `site` is this site, or a "
-                "device that moves to or from it. An update of only an attribute may not match."
+                "device that moves to or from it. An update of only an attribute may not match. To find the ID, read "
+                "the `id` of the peer with query_graphql: search_nodes returns labels."
             ),
         ] = None,
     ) -> Self:

@@ -106,15 +106,30 @@ Ask the agent to watch one site, and tell it what to do with each new device:
 
 The agent should:
 
-1. **Find the ID of the site**, with `search_nodes(query="atl1", kind="LocationSite")`.
+1. **Find the ID of the site**, with `query_graphql`, because `search_nodes` returns labels and not IDs:
 
-2. **Subscribe to the new devices of this site**, with the event type `infrahub.node.created` and these arguments:
+   ```graphql
+   query {
+     LocationSite(name__value: "atl1") {
+       edges {
+         node {
+           id
+           display_label
+         }
+       }
+     }
+   }
+   ```
+
+   When the query returns several sites, the agent should ask you which one to watch.
+
+2. **Subscribe to the new devices of this site**, with the event type `infrahub.node.created` and these arguments. `related_node_id` is the `id` that the query returned:
 
    ```json
    {"kind": "DcimDevice", "related_node_id": "18a4bf10-3c1d-4d0c-9f55-5b0f7a2e8c33"}
    ```
 
-   `kind` can also be a generic, which matches every kind that inherits from it. `related_node_id` is the ID of a peer: the agent then receives an event only for the devices that were created with this site.
+   `kind` can also be a generic, which matches every kind that inherits from it. With `related_node_id`, which is the ID of a peer, the agent receives an event only for the devices that were created with this site.
 
 3. **Receive an event for each new device:**
 

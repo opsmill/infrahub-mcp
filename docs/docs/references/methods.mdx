@@ -631,6 +631,8 @@ In a payload, `account_id` and `account_name` can be `null`, when Infrahub does 
 - **related_node_id** (string): ID of a peer, to get only the events of the nodes whose relationship with this peer is set, added or removed by the same change
 <!-- vale on -->
 
+To find the ID of a node or a peer, read its `id` with `query_graphql`: `search_nodes` returns labels and not IDs.
+
 With the ID of a site as `related_node_id`, the agent receives an event for a new device whose `site` is this site, and for a device that moves to or from it. An update that changes only an attribute of the device usually does not name its site, so it does not match. It can match when `site` is a relationship of kind Parent: Infrahub then names the site when the request that updated the device did not contain `site`, and does not name it after a merge or a rebase. To get every update of a node, use `node_id`.
 
 A change of a node with several hundred peers may not match either, because Infrahub limits the number of peers that one event names.
