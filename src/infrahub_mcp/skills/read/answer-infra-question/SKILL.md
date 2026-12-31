@@ -24,7 +24,7 @@ If the kind does not exist, the error lists the valid kinds. Choose one of them.
 ## 3. Read the nodes
 
 - **List nodes:** `get_nodes(kind="LocationSite", filters={"name__value": "atl1"})`. It returns display labels. Add `include_attributes=true` to get the attribute values and the display labels of the peers.
-- **Count nodes:** `get_nodes(kind="LocationSite", limit=1)`. Report `total_count`, not the length of the list. The value `-1` means that the count failed.
+- **Count nodes:** `get_nodes(kind="LocationSite", limit=1)`. Report `total_count`, not the length of the list. The value `-1` means that the count failed: report the total as unknown.
 - **Find a node from a part of a value:** `search_nodes(query="atl", kind="LocationSite")`. It returns at most 10 display labels, or up to 100 with `limit`, and does not say whether more nodes match.
 - **Find how two nodes are connected:** `find_paths(source="<node ID>", destination="<node ID>")`. It returns at most 10 paths: if there are 10, tell the user that there can be more.
 - **Find what depends on a node, or what a failure affects:** `find_reachable(source="<node ID>", target_kinds=["InfraDevice"])`. It returns at most 20 nodes, or up to 200 with `max_results`.
@@ -33,7 +33,7 @@ If the kind does not exist, the error lists the valid kinds. Choose one of them.
 
 ### Do not report a partial list as complete
 
-`get_nodes` returns 50 nodes unless you pass `limit`. Unless `has_more` is false, read the next page with `offset`, or tell the user that the list is partial and give `total_count`.
+`get_nodes` returns 50 nodes unless you pass `limit`. Unless `has_more` is false, read the next page with `offset`, or tell the user that the list is partial and give `total_count`. If `has_more` is null, the count failed: stop at the first page that has no nodes, and report the total as unknown, never as `-1`.
 
 When a result of `search_nodes` or `find_reachable` reaches its maximum, call the tool again with a higher maximum, or tell the user that there can be more nodes.
 

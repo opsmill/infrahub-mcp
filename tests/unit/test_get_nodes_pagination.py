@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastmcp.exceptions import ToolError
-from infrahub_sdk.exceptions import NodeNotFoundError
+from infrahub_sdk.exceptions import GraphQLError, NodeNotFoundError
 
 from infrahub_mcp.tools.nodes import get_nodes
 
@@ -53,6 +53,18 @@ async def test_has_more_is_none_when_total_count_unavailable() -> None:
     assert result["has_more"] is None
     assert result["total_count"] == -1
     assert result["count"] == 2
+
+
+async def test_empty_page_is_the_only_sign_of_the_end_when_the_count_query_fails() -> None:
+    client = MagicMock(count=AsyncMock(side_effect=GraphQLError(errors=[])), all=AsyncMock(return_value=[]))
+
+    with (
+        patch("infrahub_mcp.tools.nodes.get_client", return_value=client),
+        patch("infrahub_mcp.tools.nodes.resolve_kind_schema", AsyncMock(return_value=MagicMock(kind="LocationSite"))),
+    ):
+        result = await get_nodes(ctx=_make_ctx(), kind="LocationSite", offset=50)
+
+    assert result == {"nodes": [], "count": 0, "total_count": -1, "has_more": None, "offset": 50, "limit": 50}
 
 
 @pytest.mark.asyncio

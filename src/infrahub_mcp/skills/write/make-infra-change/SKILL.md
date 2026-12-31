@@ -11,12 +11,20 @@ A change to a branch-agnostic kind, attribute or relationship takes effect on ev
 
 ## 1. Check the session branch
 
-Call `get_session_info()` before the first write.
+Call `get_session_info()` each time the user asks for a change.
 
 - If `session_branch` is null, the first write creates a session branch.
 - If you did not write to `session_branch` in this conversation, it can contain other changes. Ask the user whether to continue on it, or to start a new one with `reset_session_branch()`.
-- If you already opened a proposed change from `session_branch`, ask the same question. A person can have merged it, and reads on a merged branch return old data.
-- If the user names a branch, call `reset_session_branch(branch="<branch>")`. If this call fails, stop and report the error. Do not write to another branch.
+- If you already opened a proposed change from `session_branch`, ask the same question.
+- If the user names a branch, continue on that branch.
+
+To continue on a branch, even one that you wrote to in this conversation, call `reset_session_branch(branch="<branch>")` before you read a node on it. A person can have merged or deleted the branch. `get_session_info` does not show this, and reads on a merged branch return old data.
+
+- If the call fails because the branch is read-only, the branch is merged or being deleted. Ask the user whether to start a new one with `reset_session_branch()`.
+- If the call fails for another reason, stop and report the error. Do not write to another branch.
+- If `created` is true, the branch did not exist, and the call created it. Tell the user that it does not contain earlier changes.
+
+When you continue on a new branch, do not use what you read before. Find the nodes again as in step 3 before you ask for a confirmation or write.
 
 When a session branch exists, pass it as `branch` to `get_schema`, `get_nodes`, `search_nodes` and `query_graphql`. Without `branch`, they read the default branch.
 
@@ -71,9 +79,13 @@ The list leaves out changes to a branch-agnostic kind, attribute or relationship
 
 ## 7. Open the proposed change and report its checks
 
-1. Call `propose_changes(title="...", description="...")` once, after you verify all the changes. It fails if the branch already has an open proposed change. That one includes your new writes: start its checks again as described below. Find its ID with `get_nodes(kind="CoreProposedChange", filters={"source_branch__value": "<session branch>", "state__value": "open"}, include_attributes=true)`.
+1. Call `propose_changes(title="...", description="...")` once, after you verify all the changes. It fails if the branch already has an open proposed change. That one includes your new writes: find its ID with `get_nodes(kind="CoreProposedChange", filters={"source_branch__value": "<session branch>", "state__value": "open"}, include_attributes=true)`, then start its checks again as described below.
 2. Call `wait_for_proposed_change_checks(proposed_change_id="<ID>")`. If `finished` is false, this is not a success: the result is not known yet. Do what the `message` says.
 3. Call `get_branch_diff()` again, because the checks can change nodes on the branch.
 4. Give the user the ID of the proposed change, its source branch, the changes, and the `result` of the checks with the reason of each failure. Do not merge it, even if the checks passed.
 
-If you write to the branch after the proposed change is open, Infrahub does not run the checks again, so their last result does not cover the new writes. Start them as the description of `wait_for_proposed_change_checks` says, and pass the last `run_id` as `previous_run_id`.
+If you write to the branch after the proposed change is open, Infrahub does not run the checks again, so their last result does not cover the new writes. Start them again:
+
+1. If you do not have the `run_id` of the last result, call `wait_for_proposed_change_checks(proposed_change_id="<ID>")` first. While `finished` is false, `run_id` is null: do what the `message` says. If it tells you to start the checks again, continue without a `run_id`.
+2. Start the checks as the description of `wait_for_proposed_change_checks` says.
+3. Continue with step 2 of the list above, and pass the `run_id` as `previous_run_id`. Without it, you can get the old result.

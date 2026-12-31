@@ -153,6 +153,7 @@ _WRITE_TEXTS = _texts("write")
 _RESULT_FIELDS = {
     "cardinality",
     "count",
+    "created",
     "finished",
     "has_more",
     "index",
