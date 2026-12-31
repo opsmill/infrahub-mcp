@@ -64,6 +64,7 @@ x-infrahub-mcp-config: &infrahub_mcp_config
   INFRAHUB_MCP_DEREFERENCE_SCHEMAS: ${INFRAHUB_MCP_DEREFERENCE_SCHEMAS:-false}
   INFRAHUB_MCP_PING_INTERVAL_MS: ${INFRAHUB_MCP_PING_INTERVAL_MS:-0}
   INFRAHUB_MCP_AUTH_SCOPES_WRITE: ${INFRAHUB_MCP_AUTH_SCOPES_WRITE:-}
+  INFRAHUB_MCP_TASK_TIMEOUT: ${INFRAHUB_MCP_TASK_TIMEOUT:-3600}
 
 services:
   infrahub-mcp:
@@ -80,6 +81,12 @@ services:
 ```
 
 Replace `infrahub-server` with the service name of your Infrahub instance. Every variable falls back to a sensible default; override the ones you care about in a `.env` file or your deployment pipeline.
+
+## Run one container, or send each client to the same container
+
+The MCP server keeps its [MCP tasks](../use-cases/generators-and-checks.mdx#what-you-experience-while-infrahub-works) and the session branch of each caller in the memory of one container, and containers do not share them. Run one container. If you run several behind a load balancer, configure the load balancer to always send a client to the same container. Otherwise tasks fail, and a write can create a second session branch.
+
+When the container restarts, the tasks that are running end. The work continues in Infrahub, and the agent can call the same tool again to get the result, with the same Infrahub ID or, for `get_branch_diff`, with the name of the branch.
 
 ## Choose a credential model
 

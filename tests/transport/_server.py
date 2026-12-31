@@ -15,9 +15,11 @@ from opentelemetry import trace
 
 from infrahub_mcp import _cli
 
+_EVENTS = Path(os.environ["MCP_TEST_EVENTS"])
+
 
 def _record(event: str) -> None:
-    with Path(os.environ["MCP_TEST_EVENTS"]).open("a", encoding="utf-8") as stream:
+    with _EVENTS.open("a", encoding="utf-8") as stream:
         stream.write(f"{event}\n")
 
 
@@ -93,6 +95,29 @@ class _Branches:
         return {_DEFAULT_BRANCH: SimpleNamespace(name=_DEFAULT_BRANCH, is_default=True)}
 
 
+async def _infrahub_task(task_id: str, *, with_logs: bool) -> dict[str, object]:
+    """Return a task that runs until a file named after its ID exists next to the events file.
+
+    With a file named ``<ID>-unanswered``, the query never gets an answer.
+    """
+    if _EVENTS.with_name(f"{task_id}-unanswered").exists():
+        _record("infrahub-task-read")
+        await asyncio.Event().wait()
+    node: dict[str, object] = {"id": task_id}
+    if with_logs:
+        line = {"message": "Finished in state Completed('Ran on 3 nodes')", "severity": "info"}
+        node["logs"] = {"edges": [{"node": line}]}
+    else:
+        _record("infrahub-task-read")
+        node |= {
+            "title": "Run generator widgets",
+            "workflow": "request-generator-definition-run",
+            "state": "COMPLETED" if _EVENTS.with_name(task_id).exists() else "RUNNING",
+            "branch": "session-branch",
+        }
+    return {"InfrahubTask": {"edges": [{"node": node}]}}
+
+
 class _SDK:
     address = "http://infrahub.test"
 
@@ -112,17 +137,24 @@ class _SDK:
     async def get_version(self) -> str:
         return "test-version"
 
-    async def execute_graphql(self, query: str, branch_name: str | None = None) -> dict[str, object]:
-        _record("graphql-executed")
+    async def execute_graphql(
+        self, query: str, variables: dict[str, list[str]] | None = None, branch_name: str | None = None
+    ) -> dict[str, object]:
         await asyncio.sleep(0)
+        if "InfrahubTask" in query and variables is not None:
+            return await _infrahub_task(variables["ids"][0], with_logs="logs" in query)
+        _record("graphql-executed")
         return {}
 
 
 def main() -> None:
-    """Keep CLI, lifespan, middleware and transport real; replace only the SDK."""
+    """Keep CLI, lifespan, middleware and transport real; replace only the SDK and the polling interval."""
     _record(f"pid:{os.getpid()}")
     try:
-        with patch("infrahub_mcp.connection.InfrahubClient", return_value=_SDK()):
+        with (
+            patch("infrahub_mcp.connection.InfrahubClient", return_value=_SDK()),
+            patch("infrahub_mcp.infrahub_tasks._FIRST_POLL_SECONDS", 0.05),
+        ):
             _cli.main()
     except KeyboardInterrupt:
         # Uvicorn re-raises SIGINT after completing its graceful shutdown.

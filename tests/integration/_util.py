@@ -2,8 +2,34 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from fastmcp_tasks import call_tool_task
+
+if TYPE_CHECKING:
+    from fastmcp import Client
+    from infrahub_sdk import InfrahubClient
+
+# Without it, an operation that never ends would use the whole time of the CI job.
+_MAX_WAIT_SECONDS = 300
+
+
+async def require_infrahub(client: InfrahubClient, minimum: tuple[int, int]) -> None:
+    """Skip the test when Infrahub is older than ``minimum``."""
+    running = await client.get_version()
+    major, minor = running.split(".")[:2]
+    if (int(major), int(minor)) < minimum:
+        pytest.skip(f"requires Infrahub {minimum[0]}.{minimum[1]} or later, this is {running}")
+
+
+async def run_as_task(client: Client, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Call a tool as an MCP task, and return its result."""
+    async with asyncio.timeout(_MAX_WAIT_SECONDS):
+        handle = await call_tool_task(client, tool, arguments)
+        return (await handle.result()).data
 
 
 def tool_text(result: Any) -> str:

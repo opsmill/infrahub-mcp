@@ -57,9 +57,17 @@ Constitution Principles IV (Type Safety) and VII (Simplicity).
 ## Error Handling
 
 - Raise specific exceptions; avoid bare `except:`.
-- Infrahub SDK exceptions (`AuthenticationError`,
-  `ServerNotReachableError`, `ServerNotResponsiveError`) MUST be
-  caught and translated to MCP-appropriate errors.
+- Wrap the requests that a tool sends to Infrahub in `explain_errors()`
+  (`errors.py`), or in `explain_write_errors()` (`session_branch.py`) for a
+  write on the session branch, with the next step that fits the tool. Do not
+  write an `except GraphQLError` block, unless the error text needs a value
+  that only the tool has.
+- Do not catch the other Infrahub SDK and `httpx` exceptions
+  (`ServerNotReachableError`, `AuthenticationError`, `BranchNotFoundError`, …)
+  to change their text: `infrahub_errors.py` holds one text for all tools and
+  resources. Add a new exception to that module, not to a tool. A tool catches
+  one only to say that its request may have had an effect, or how to continue,
+  as `run_generator`, `node_upsert` and `get_branch_diff` do.
 - Internal details MUST NOT leak in error messages to clients.
 
 ## Docstrings

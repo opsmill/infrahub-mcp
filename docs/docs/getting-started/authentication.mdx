@@ -74,7 +74,7 @@ Clients include their credentials in the request header:
 Authorization: Basic <base64(username:password)>
 ```
 
-The server decodes the header per request, constructs a fresh `InfrahubClient` with those credentials, and resets the per-request context after the call so credentials are never shared between requests.
+The server decodes the header per request, constructs a fresh `InfrahubClient` with those credentials, and resets the per-request context after the call, so credentials are never shared between users. An [MCP task](../references/authentication.mdx#credentials-in-mcp-tasks) keeps the credentials of the request that started it, in memory, because it calls Infrahub after that request has ended.
 
 :::note
 Basic passthrough requires Streamable HTTP transport, same as token passthrough.
@@ -145,7 +145,7 @@ In `oidc` mode, only users whose token contains the `write` scope can call write
 export INFRAHUB_MCP_AUTH_SCOPES_WRITE=infrahub:write
 ```
 
-For users without the required scope, tools tagged `write` (`node_upsert`, `node_delete`, `propose_changes`, `mutate_graphql`, `reset_session_branch`) are:
+For users without the required scope, tools tagged `write` (`node_upsert`, `node_delete`, `propose_changes`, `mutate_graphql`, `run_generator`, `reset_session_branch`) are:
 
 1. **Hidden from discovery** — users without the required scope never see write tools in `tools/list`.
 2. **Blocked at call time** — even if a client hardcodes a tool name, the call is rejected.

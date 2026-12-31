@@ -198,18 +198,19 @@ async def test_refuses_a_value_that_infrahub_would_read_as_graphql(node_id: str 
     assert infrahub.mutations == []
 
 
-async def test_refuses_the_id_of_a_node_in_the_data_of_a_new_node() -> None:
+@pytest.mark.parametrize("name", ["id", "hfid"])
+async def test_refuses_the_id_of_a_node_in_the_data_of_a_new_node(name: str) -> None:
     """The agent wants to update a node, and a new one would be a second node."""
     infrahub = FakeInfrahub()
 
     with pytest.raises(ToolError, match=r"(?s)Nothing was saved.*as a parameter of node_upsert"):
-        await node_upsert(ctx=_ctx(infrahub), kind=_DEVICE, data={"name": "leaf-1", "id": f"$a{_OTHER_MUTATION}"})
+        await node_upsert(ctx=_ctx(infrahub), kind=_DEVICE, data={"name": "leaf-1", name: f"$a{_OTHER_MUTATION}"})
 
     assert infrahub.mutations == []
 
 
-@pytest.mark.parametrize("name", ["data", "node", "hfid", "value", "tags", "branch", "kind", "timeout", "unknown"])
-async def test_reports_a_name_that_is_not_an_attribute_of_the_new_node(name: str) -> None:
+@pytest.mark.parametrize("name", ["data", "node", "branch", "kind", "timeout", "unknown"])
+async def test_reports_a_name_that_is_not_a_field_of_the_new_node(name: str) -> None:
     """The SDK gives a meaning to some of these names, and could write their value into the mutation."""
     infrahub = FakeInfrahub()
 
@@ -242,6 +243,31 @@ async def test_saves_objects_and_lists() -> None:
 
 _TEXT = f'$a]) {{ count }} }} mutation M {{ {_MERGE} }} query Q {{ DcimDevice(ids: ["x"'
 _KEY = f"a: 1}}) {{ count }} }} mutation M {{ {_MERGE} }} query Q {{ DcimDevice(settings__value: {{b"
+
+
+@pytest.mark.parametrize("node_id", [None, _NODE_ID], ids=["create", "update"])
+@pytest.mark.parametrize("name", ["value", "tags"], ids=["cardinality-one", "cardinality-many"])
+@pytest.mark.parametrize(
+    "peer",
+    [
+        pytest.param(f"$a{_OTHER_MUTATION}", id="text"),
+        pytest.param(f"{_DEVICE}__$a{_OTHER_MUTATION}", id="hfid"),
+        pytest.param(f"{_DEVICE}(ids: [1]) {{ count }} }} mutation M {{ {_MERGE} }} query Q {{ X__leaf-1", id="kind"),
+        pytest.param([f"$a{_OTHER_MUTATION}"], id="list"),
+        pytest.param([_NODE_ID, f"{_DEVICE}__{_TEXT}"], id="hfid-in-list"),
+        pytest.param({"id": f"$a{_OTHER_MUTATION}"}, id="object"),
+        pytest.param({f"a: 1{_OTHER_MUTATION}": 1}, id="key"),
+    ],
+)
+async def test_refuses_a_peer_that_infrahub_would_read_as_graphql(node_id: str | None, name: str, peer: object) -> None:
+    infrahub = FakeInfrahub()
+
+    with pytest.raises(ToolError, match=r"(?s)Nothing was saved") as raised:
+        await node_upsert(ctx=_ctx(infrahub), kind=_DEVICE, id=node_id, data={"name": "leaf-1", name: peer})
+
+    assert "not found" not in str(raised.value)  # the agent could create a second peer
+    assert infrahub.mutations == []
+    assert not any("Merge" in document for document in infrahub.documents)
 
 
 @pytest.mark.parametrize(

@@ -10,8 +10,8 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.connection import get_client, get_config
-from infrahub_mcp.errors import kind_not_found, raise_tool_error
-from infrahub_mcp.schema import get_schema_catalog, get_schema_detail
+from infrahub_mcp.errors import raise_tool_error
+from infrahub_mcp.schema import get_schema_catalog, get_schema_detail, kind_not_found
 
 mcp: FastMCP = FastMCP(name="Infrahub Schema")
 

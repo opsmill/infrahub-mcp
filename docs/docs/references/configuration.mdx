@@ -40,9 +40,21 @@ The [Docker image](../guides/docker.mdx) reads `MCP_HOST` (default `0.0.0.0`) an
 | `INFRAHUB_MCP_LOG_LEVEL` | Set to `debug` to log tool errors with their tracebacks. `info`, `warning` and `error` behave the same | `info` |
 | `INFRAHUB_MCP_SCHEMA_EXPAND_PEERS` | When `true`, `get_schema` returns one level of each relationship's peer schema inline. The `expand` argument of `get_schema` overrides it per call | `true` |
 
+## MCP tasks
+
+The tools `wait_for_task`, `wait_for_proposed_change_checks` and `get_branch_diff` wait for work that Infrahub does in the background. For a client that supports [MCP tasks](https://modelcontextprotocol.io/extensions/tasks/overview), they run as tasks: the agent continues to work, and the result arrives later. For any other client, one call waits up to 50 seconds, whatever the value of this variable.
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `INFRAHUB_MCP_TASK_TIMEOUT` | Longest time in seconds that a tool call running as an MCP task waits for Infrahub (60–86400) | `3600` |
+
+When this time has passed, the tool returns `finished: false` and the agent can call it again: the work continues in Infrahub. Increase the value when your Generators or the checks of your proposed changes take longer than one hour. The result of a task stays available for at least one hour after the task has finished, with one exception: in the `token-passthrough` and `basic-passthrough` authentication modes, a client can read a task only until 10,000 newer tasks have started on the server, for all callers together. After that, the server answers that the task was not found, and the agent can call the tool again.
+
+The server keeps its tasks in memory, so a restart ends the tasks that are running, and a server with several replicas needs a load balancer that always sends a client to the same replica. See [Limits of MCP tasks](../use-cases/generators-and-checks.mdx#limits-of-mcp-tasks).
+
 ## Rate limiting
 
-Token bucket rate limiter that protects the server from abuse. Disabled by default.
+Token bucket rate limiter that protects the server from abuse. Disabled by default. Requests that read or cancel an [MCP task](#mcp-tasks) are not counted.
 
 | Variable | Description | Default |
 | --- | --- | --- |
@@ -66,10 +78,10 @@ When the MCP server cannot connect to Infrahub, for example during a restart, it
 
 The server makes a new attempt when both conditions are true:
 
-- The request reads a resource, or calls a tool that only reads data. A write tool, such as `node_upsert`, runs once.
+- The request reads a resource, or calls a tool that only reads data. A write tool, such as `node_upsert`, runs once. So do `wait_for_task`, `wait_for_proposed_change_checks` and `get_branch_diff`: once they have started to wait, they already [continue when Infrahub is unavailable for up to two minutes](./methods.mdx#diffs-tasks-and-checks), and a new attempt would start the wait of up to 50 seconds again.
 - The connection to Infrahub is refused, is lost, or is not established within `INFRAHUB_CONNECT_TIMEOUT` seconds (10 by default).
 
-When Infrahub accepts the connection but does not answer within `INFRAHUB_TIMEOUT` seconds, or answers with an HTTP error other than 429, your agent receives the error at once. When Infrahub answers with HTTP 429 (too many requests), the Infrahub SDK sends the request again up to 10 times, whatever the value of `INFRAHUB_MCP_RETRY_MAX_ATTEMPTS`.
+For the resources and all the other tools, when Infrahub accepts the connection but does not answer within `INFRAHUB_TIMEOUT` seconds, or answers with an HTTP error other than 429, your agent receives the error at once. When Infrahub answers with HTTP 429 (too many requests), the Infrahub SDK sends the request again up to 10 times, whatever the value of `INFRAHUB_MCP_RETRY_MAX_ATTEMPTS`.
 
 With `INFRAHUB_MCP_RETRY_MAX_ATTEMPTS=3`, the delays are 1, 2 and 4 seconds. When nothing answers at the address of Infrahub, each connection of an attempt can also take up to `INFRAHUB_CONNECT_TIMEOUT` seconds. One attempt can open more than one connection, for example one to check the cached schema and one for the query. Choose values that keep the total below the time that your MCP client waits for an answer.
 
@@ -170,7 +182,7 @@ access token contains every scope in `INFRAHUB_MCP_AUTH_SCOPES_WRITE`. The check
 The server does not check scopes in the `none`, `token-passthrough` and `basic-passthrough` modes.
 
 ```bash
-# Require "infrahub:write" scope for node_upsert, node_delete, etc.
+# Require "infrahub:write" scope for node_upsert, node_delete, run_generator, etc.
 INFRAHUB_MCP_AUTH_SCOPES_WRITE=infrahub:write
 ```
 
@@ -207,6 +219,8 @@ Metrics exposed:
 - `infrahub_mcp_schema_cache_revalidate_failure_total` — transient revalidation/re-fetch failure. The stale entry is served unless the read fails closed (circuit broken, or a passthrough caller whose own credential check failed)
 - `infrahub_mcp_schema_cache_circuit_break_total` — schema cache entry newly marked unsafe (consecutive-failure or absolute-staleness threshold crossed). Counts breaker trips, not reads rejected while tripped
 
+For a tool call that runs as an [MCP task](#mcp-tasks), the metrics of `tools/call` cover only the start of the task: the latency does not include the wait, and an error of the tool is not counted in `infrahub_mcp_errors_total` or `error_stats`.
+
 Schema cache counters are aggregate (no per-branch labels) to avoid Prometheus cardinality blow-up from session-branch auto-creation. Per-branch detail appears in `WARN`/`ERROR` log lines for revalidation failures and circuit-break activations so operators can correlate metric movements with specific branches via log search.
 
 The JSON format also includes `error_stats` (per-exception-type counts from error handling) and `cache` statistics when caching is enabled.
@@ -230,9 +244,9 @@ The server applies middleware in registration order. The full stack when all fea
 | 2 | **MetricsMiddleware** — request/error/latency counters for `/metrics` | yes |
 | 3 | **OTelTracingMiddleware** — OpenTelemetry spans | no |
 | 4 | **ToolResultErrorHandlingMiddleware** — exception-to-MCP-error mapping with error tracking; an error raised while a tool runs, invalid arguments and an OIDC scope denial return a result with `isError: true`, and an unknown tool returns JSON-RPC `-32602` outside OIDC and read-only mode | yes |
-| 5 | **InfrahubConnectionMiddleware** — errors with a remediation hint when Infrahub is unreachable, not responding or rejects the credentials; on a tool call they return a result with `isError: true` | yes |
-| 6 | **RateLimitingMiddleware** — token bucket rate limiting; a request counts once, whatever the number of attempts | no |
-| 7 | **SafeRetryMiddleware** — sends a request again, with exponential backoff, when the server cannot connect to Infrahub; retries only tools annotated as idempotent or read-only | no |
+| 5 | **InfrahubConnectionMiddleware** — errors with a remediation hint when Infrahub is unreachable, does not respond, answers with an HTTP 5xx status or without JSON, limits the number of requests or rejects the credentials, or when the branch does not exist; on a tool call they return a result with `isError: true` | yes |
+| 6 | **TaskAwareRateLimitingMiddleware** — token bucket rate limiting; a request counts once, whatever the number of attempts, and the requests that read or cancel an MCP task are not counted | no |
+| 7 | **SafeRetryMiddleware** — sends a request again, with exponential backoff, when the server cannot connect to Infrahub; retries only tools annotated as idempotent or read-only, except the tools that wait for Infrahub | no |
 | 8 | **StructuredLoggingMiddleware** — JSON logs with token estimates | yes |
 | 9 | **DetailedTimingMiddleware** — per-operation timing breakdown | yes |
 | 10 | **AuthMiddleware** — scope-based write tool authorization (HTTP only) | no |

@@ -144,7 +144,20 @@ def _make_client(address: str) -> InfrahubClient:
 
 
 @pytest.fixture(scope="session")
-def infrahub_container(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+def remote_repositories(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Return the directory whose Git repositories Infrahub can clone.
+
+    Docker would create a missing directory as root, and no test could write to it.
+    """
+    directory = (
+        tmp_path_factory.mktemp("infrahub") / PROJECT_ENV_VARIABLES["INFRAHUB_TESTING_LOCAL_REMOTE_GIT_DIRECTORY"]
+    )
+    directory.mkdir()
+    return directory
+
+
+@pytest.fixture(scope="session")
+def infrahub_container(remote_repositories: Path) -> Iterator[str]:
     """Start one Infrahub stack for the whole session; yield its base address.
 
     Fails fast (no traceback noise) when Docker is unavailable (FR-007, edge:
@@ -160,8 +173,7 @@ def infrahub_container(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str
         )
 
     version = os.getenv("INFRAHUB_TESTING_IMAGE_VER") or testcontainers_version
-    directory = Path(tmp_path_factory.mktemp("infrahub"))
-    compose = InfrahubDockerCompose.init(directory=directory, version=version)
+    compose = InfrahubDockerCompose.init(directory=remote_repositories.parent, version=version)
 
     try:
         compose.start()

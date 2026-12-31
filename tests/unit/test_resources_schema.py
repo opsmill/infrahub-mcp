@@ -16,13 +16,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
-from infrahub_sdk.exceptions import BranchNotFoundError
 from mcp import MCPError
 
 from infrahub_mcp.resources import schema as schema_resources
 
 SDL_URI = "infrahub://graphql-schema"
-CATALOG_URI = "infrahub://schema"
 
 
 async def _read_error(uri: str) -> str:
@@ -31,23 +29,6 @@ async def _read_error(uri: str) -> str:
         with pytest.raises(MCPError) as excinfo:
             await client.read_resource(uri)
     return str(excinfo.value)
-
-
-async def test_graphql_schema_wraps_gone_branch_like_schema_catalog() -> None:
-    """A gone branch surfaces as the siblings' ``Branch not found`` message, not FastMCP's generic wrapper."""
-    with patch.object(
-        schema_resources, "get_cached_graphql_sdl", AsyncMock(side_effect=BranchNotFoundError(identifier="gone"))
-    ):
-        sdl_message = await _read_error(SDL_URI)
-    with patch.object(
-        schema_resources, "get_schema_catalog", AsyncMock(side_effect=BranchNotFoundError(identifier="gone"))
-    ):
-        catalog_message = await _read_error(CATALOG_URI)
-
-    assert sdl_message.startswith("Branch not found: ")
-    assert "'gone'" in sdl_message
-    assert "Error reading resource" not in sdl_message
-    assert sdl_message == catalog_message
 
 
 async def test_graphql_schema_passes_tool_error_message_through() -> None:

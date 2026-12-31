@@ -18,7 +18,6 @@ import contextvars
 import logging
 import secrets
 import time
-from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, override
 
 import pydantic_core
@@ -51,8 +50,7 @@ from fastmcp.server.middleware.response_limiting import (
 )
 from fastmcp.server.middleware.timing import DetailedTimingMiddleware
 from fastmcp.tools.base import InputRequiredToolResult, ToolResult
-from httpx import ConnectError as HttpxConnectError
-from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError, ServerNotResponsiveError
+from infrahub_sdk.exceptions import ServerNotReachableError
 from mcp import MCPError
 
 from infrahub_mcp.auth import get_passthrough_basic, get_passthrough_token, get_user_from_token
@@ -63,6 +61,7 @@ from infrahub_mcp.constants import (
     AUTH_MODE_TOKEN_PASSTHROUGH,
     PASSTHROUGH_AUTH_MODES,
 )
+from infrahub_mcp.infrahub_errors import find_infrahub_error
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -190,6 +189,10 @@ class ReadOnlyMiddleware(Middleware):
             "get_session_info",
             "find_paths",
             "find_reachable",
+            "wait_for_task",
+            "wait_for_proposed_change_checks",
+            "get_branch_diff",
+            "get_generators",
         }
     )
 
@@ -352,40 +355,10 @@ class ToolResultErrorHandlingMiddleware(ErrorHandlingMiddleware):
 # ---------------------------------------------------------------------------
 
 
-def _connection_error_message(exc: BaseException) -> tuple[int, str] | None:
-    """Return the JSON-RPC code and actionable message for an Infrahub connection error."""
-    if isinstance(exc, ServerNotReachableError):
-        return -32002, f"Infrahub is unreachable at {exc.address}. Check that the instance is running."
-    if isinstance(exc, ServerNotResponsiveError):
-        return -32002, (
-            f"Infrahub is not responding: {str(exc).rstrip('.')}. "
-            "Check that the instance is running and not overloaded."
-        )
-    if isinstance(exc, AuthenticationError):
-        # The SDK raises AuthenticationError for both a 401 and a 403 response from Infrahub.
-        status_code = getattr(getattr(exc.__cause__, "response", None), "status_code", None)
-        if status_code == HTTPStatus.FORBIDDEN:
-            return -32001, (
-                f"Infrahub returned a 403 Forbidden error — {exc}. "
-                "Check that the account behind the credentials has permission for this operation."
-            )
-        return -32001, (
-            f"Infrahub returned a 401 Unauthorized error — {exc}. "
-            "Check your credentials (API token, username/password, or passthrough header)."
-        )
-    if isinstance(exc, (ConnectionError, HttpxConnectError)):
-        return -32002, (
-            f"Cannot connect to Infrahub: {exc}. Check that INFRAHUB_ADDRESS is correct and the instance is reachable."
-        )
-    return None
-
-
 class InfrahubConnectionMiddleware(Middleware):
-    """Catch Infrahub SDK connection errors and return actionable messages.
+    """Replace an error whose cause does not depend on the tool with its message in ``infrahub_errors``.
 
-    Handles ``ServerNotReachableError``, ``ServerNotResponsiveError``,
-    ``AuthenticationError``, ``ConnectionError``, and ``HttpxConnectError``
-    instead of leaking raw SDK messages to the client.
+    The client then reads what to check, instead of the message of the SDK.
 
     FastMCP wraps an exception raised in a tool in ``ToolError(...) from exc``
     before the middleware chain sees it, so the error's ``__cause__`` is checked
@@ -417,12 +390,9 @@ class InfrahubConnectionMiddleware(Middleware):
         except MCPError:
             raise
         except Exception as exc:
-            for original in (exc, exc.__cause__):
-                if original is not None and (found := _connection_error_message(original)) is not None:
-                    break
-            else:
+            if (found := find_infrahub_error(exc)) is None:
                 raise
-            code, message = found
+            original, code, message = found
             if context.method == "tools/call":
                 raise ToolError(message) from original
             raise MCPError(code=code, message=message) from original
@@ -717,7 +687,9 @@ class SafeRetryMiddleware(RetryMiddleware):
     Extends FastMCP's ``RetryMiddleware`` with an ``on_call_tool`` override
     that checks ``ToolAnnotations.idempotent_hint`` or ``read_only_hint`` before
     retrying.  Non-safe tool calls (e.g. ``node_upsert`` without an id) are
-    passed through without retries to avoid duplicate side effects.
+    passed through without retries to avoid duplicate side effects. So are the
+    tools that can run as an MCP task: they limit the time of a call, tolerate a
+    lost connection while they wait, and a retry would start that time again.
 
     Other MCP methods (resource reads, prompt gets, list operations) are
     always safe to retry and use the parent class behavior.
@@ -739,10 +711,12 @@ class SafeRetryMiddleware(RetryMiddleware):
         context: MiddlewareContext[mt.CallToolRequestParams],
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
-        # Retry only a tool annotated as idempotent or read-only
+        # Retry only a tool annotated as idempotent or read-only, and that does not wait for Infrahub
         tool = await _resolve_tool(context)
         annotations = tool.annotations if tool is not None else None
         if not (annotations and (annotations.idempotent_hint or annotations.read_only_hint)):
+            return await call_next(context)
+        if tool is not None and tool.task_config.supports_tasks():
             return await call_next(context)
 
         # Run the parent retry loop around the rest of the tool call chain
@@ -847,6 +821,19 @@ def get_caching_middleware() -> Any | None:
     return _caching_middleware
 
 
+class TaskAwareRateLimitingMiddleware(RateLimitingMiddleware):
+    """Rate limiting that does not count the ``tasks/*`` requests.
+
+    A refused read ends the wait in the client while the task continues, and these requests do not call Infrahub.
+    """
+
+    @override
+    async def on_request(self, context: MiddlewareContext[Any], call_next: CallNext[Any, Any]) -> Any:
+        if (context.method or "").startswith("tasks/"):
+            return await call_next(context)
+        return await super().on_request(context, call_next)
+
+
 def configure_middleware(mcp: Any, config: ServerConfig) -> None:  # pylint: disable=too-many-statements
     """Register the full middleware stack on the FastMCP server.
 
@@ -860,7 +847,8 @@ def configure_middleware(mcp: Any, config: ServerConfig) -> None:  # pylint: dis
       a tool call ``FastMCPError`` stays an ``isError`` tool result, and an
       unknown tool returns JSON-RPC ``-32602``
     - **InfrahubConnectionMiddleware** — friendly Infrahub SDK error messages
-    - **RateLimitingMiddleware** — token bucket rate limiting (conditional)
+    - **TaskAwareRateLimitingMiddleware** — token bucket rate limiting,
+      except for the requests that read or cancel an MCP task (conditional)
     - **SafeRetryMiddleware** — exponential backoff for transient failures,
       retrying only idempotent or read-only tools (conditional)
     - **StructuredLoggingMiddleware** — JSON logs with token estimates
@@ -907,7 +895,7 @@ def configure_middleware(mcp: Any, config: ServerConfig) -> None:  # pylint: dis
     if config.rate_limit_rps > 0:
         burst = config.rate_limit_burst if config.rate_limit_burst > 0 else int(config.rate_limit_rps * 2)
         mcp.add_middleware(
-            RateLimitingMiddleware(
+            TaskAwareRateLimitingMiddleware(
                 max_requests_per_second=config.rate_limit_rps,
                 burst_capacity=burst,
                 global_limit=True,
