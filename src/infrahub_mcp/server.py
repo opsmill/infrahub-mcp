@@ -5,17 +5,10 @@ from importlib.metadata import version
 from typing import TYPE_CHECKING, Any
 
 from fastmcp import Context, FastMCP
-from infrahub_sdk.exceptions import AuthenticationError, ServerNotReachableError, ServerNotResponsiveError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from infrahub_mcp.auth import (
-    create_auth_provider,
-    reset_passthrough_basic,
-    reset_passthrough_token,
-    set_passthrough_basic,
-    set_passthrough_token,
-)
+from infrahub_mcp.auth import create_auth_provider, passthrough_credentials
 from infrahub_mcp.config import ServerConfig, load_config
 from infrahub_mcp.connection import (
     create_shared_client,
@@ -25,7 +18,9 @@ from infrahub_mcp.connection import (
     validate_startup,
 )
 from infrahub_mcp.constants import AUTH_MODE_OIDC
-from infrahub_mcp.context import AppContext
+from infrahub_mcp.context import AppContext, publish_app_context
+from infrahub_mcp.infrahub_errors import infrahub_error_message
+from infrahub_mcp.mcp_tasks import InfrahubTasksExtension
 from infrahub_mcp.middleware import (
     configure_middleware,
     get_caching_middleware,
@@ -37,7 +32,10 @@ from infrahub_mcp.resources.branches import mcp as branches_resources_mcp
 from infrahub_mcp.resources.schema import mcp as schema_resources_mcp
 from infrahub_mcp.session_branch import SessionBranches
 from infrahub_mcp.telemetry import Transport, usage_reporting
+from infrahub_mcp.tools.generators import mcp as generators_mcp
+from infrahub_mcp.tools.generators import write_mcp as generators_write_mcp
 from infrahub_mcp.tools.gql import mcp as graphql_mcp
+from infrahub_mcp.tools.long_running import mcp as long_running_mcp
 from infrahub_mcp.tools.nodes import mcp as nodes_mcp
 from infrahub_mcp.tools.schema import mcp as schema_tools_mcp
 from infrahub_mcp.tools.session import mcp as session_mcp
@@ -62,7 +60,9 @@ async def app_lifespan(server: FastMCP) -> AsyncGenerator[AppContext]:
     # FastMCP sets the transport of an HTTP server per request, so it is not set here.
     transport: Transport = "stdio" if Context(server).transport == "stdio" else "streamable-http"
     async with usage_reporting(_config, transport, client) as telemetry:
-        yield AppContext(client=client, config=_config, session_branches=SessionBranches(), telemetry=telemetry)
+        app_ctx = AppContext(client=client, config=_config, session_branches=SessionBranches(), telemetry=telemetry)
+        publish_app_context(app_ctx)
+        yield app_ctx
 
 
 logger = logging.getLogger(__name__)
@@ -79,6 +79,9 @@ mcp: FastMCP = FastMCP(
 # Middleware stack — structured logging, timing, error handling, audit, read-only enforcement
 configure_middleware(mcp, _config)
 
+# MCP tasks — tools that wait for Infrahub run in the background when the client supports it
+mcp.add_extension(InfrahubTasksExtension(_config))
+
 
 @mcp.custom_route("/health", methods=["GET"])
 async def health_check(request: Request) -> JSONResponse:  # noqa: ARG001
@@ -89,10 +92,8 @@ async def health_check(request: Request) -> JSONResponse:  # noqa: ARG001
     credentials exist so we only verify the Infrahub address is configured.
     Returns 200 when healthy, 503 when unhealthy.
     """
-    address = infrahub_address() or ""
-
     if is_passthrough(_config.auth_mode):
-        if not address:
+        if not infrahub_address():
             return JSONResponse(
                 {"status": "unhealthy", "reason": "INFRAHUB_ADDRESS is not configured"},
                 status_code=503,
@@ -104,21 +105,14 @@ async def health_check(request: Request) -> JSONResponse:  # noqa: ARG001
         client = create_shared_client(_config.auth_mode)
         assert client is not None  # noqa: S101
         await client.get_version()
-    except ServerNotReachableError:
-        logger.warning("Health check failed: Infrahub unreachable at %s", address)
-        return JSONResponse(
-            {"status": "unhealthy", "reason": f"Infrahub unreachable at {address}"},
-            status_code=503,
-        )
-    except (ServerNotResponsiveError, AuthenticationError) as exc:
-        logger.warning("Health check failed: %s", exc)
-        return JSONResponse(
-            {"status": "unhealthy", "reason": str(exc)},
-            status_code=503,
-        )
-    except Exception:
-        logger.exception("Health check failed")
-        return JSONResponse({"status": "unhealthy"}, status_code=503)
+    except Exception as exc:
+        found = infrahub_error_message(exc)
+        if found is None:
+            logger.exception("Health check failed")
+            return JSONResponse({"status": "unhealthy"}, status_code=503)
+        _, reason = found
+        logger.warning("Health check failed: %s", reason)
+        return JSONResponse({"status": "unhealthy", "reason": reason}, status_code=503)
     else:
         return JSONResponse({"status": "healthy"})
 
@@ -196,7 +190,16 @@ def infrahub_agent() -> str:
         '- **`find_paths`** — shortest path(s) between two nodes ("how are these connected?"). '
         "Requires Infrahub 1.10+.\n"
         "- **`find_reachable`** — nodes of given kinds reachable from a source "
-        '("what\'s the blast radius?"). Requires Infrahub 1.10+.\n\n'
+        '("what\'s the blast radius?"). Requires Infrahub 1.10+.\n'
+        "- **`get_session_info`** — get the name of your session branch, if you have one.\n"
+        "- **`get_generators`** — list the generators, or the nodes that one generator can run for.\n"
+        "- **`get_branch_diff`** — list the nodes added, updated or removed on a branch, "
+        "compared with the default branch.\n"
+        "- **`wait_for_task`** — wait until an Infrahub task ends, and return its result.\n"
+        "- **`wait_for_proposed_change_checks`** — wait until Infrahub has run the checks of a proposed change, "
+        "and return their result.\n\n"
+        "When one of the last three tools returns `finished: false`, its result is not known yet: "
+        "follow its `message`. Start the operation again only when the `message` says so.\n\n"
         'For "what is connected to X" or impact analysis, prefer `find_paths`/`find_reachable` '
         "over hand-built deep GraphQL queries."
     )
@@ -205,9 +208,13 @@ def infrahub_agent() -> str:
         prompt += """
 
 ### Write
-- **`node_upsert`** — create or update a node. Omit `id`/`hfid` to create; supply one to update.
+- **`node_upsert`** — create or update a node, with its attributes and relationships. Omit `id`/`hfid` to create; \
+supply one to update. An update replaces the peer of a relationship of cardinality one, and adds peers to a \
+relationship of cardinality many without removing the others.
 - **`node_delete`** — delete a node by `id` or `hfid`.
-- **`mutate_graphql`** — execute a GraphQL mutation.
+- **`mutate_graphql`** — execute a GraphQL mutation, for example to remove a peer.
+- **`run_generator`** — start a generator on your session branch, then call `wait_for_task` with the returned \
+`task_id`. A generator also deletes the nodes that it created earlier and no longer creates.
 - **`propose_changes`** — open a proposed change from your session branch to the default branch for human review.
 - **`reset_session_branch`** — reset or switch your session branch: call with no arguments to start \
 fresh (the next write creates a new branch), or pass a branch name to switch to it (created if it \
@@ -222,12 +229,18 @@ If your session branch is merged or deleted, the next write automatically recove
 onto a fresh branch — you do not need to restart. Use `reset_session_branch` to
 switch branches deliberately.
 
-When changes are ready: call `propose_changes(title, description)` to open a proposed change for human review.
+When changes are ready:
+
+1. Call `get_branch_diff` to review them.
+2. Call `propose_changes(title, description)` to open a proposed change for human review.
+3. Call `wait_for_proposed_change_checks` with the returned `id`, then tell the user whether the checks passed \
+and why any of them failed.
 
 ## Safety rules
 
 - Never modify the default branch directly.
-- Prefer `node_upsert` over raw GraphQL mutations for simple attribute changes.
+- Never merge a proposed change, even when its checks passed: a human reviews it and merges it in Infrahub.
+- Prefer `node_upsert` over raw GraphQL mutations to set attributes and relationships.
 - Always confirm with the user before deleting nodes."""
     else:
         prompt += """
@@ -235,8 +248,8 @@ When changes are ready: call `propose_changes(title, description)` to open a pro
 ## Read-only mode
 
 This server is running in **read-only mode**. Write operations (node creation,
-updates, deletions, and GraphQL mutations) are disabled. Only queries and
-schema discovery are available."""
+updates, deletions, generator runs, and GraphQL mutations) are disabled. Only the
+read tools are available."""
 
     return prompt
 
@@ -254,10 +267,13 @@ mcp.mount(nodes_mcp)
 mcp.mount(session_mcp)
 mcp.mount(schema_tools_mcp)
 mcp.mount(traversal_mcp)
+mcp.mount(long_running_mcp)
+mcp.mount(generators_mcp)
 
 # Write tools — hidden in read-only mode
 if not _config.read_only:
     mcp.mount(write_mcp)
+    mcp.mount(generators_write_mcp)
 else:
     # Also hides write prompts (make_infra_change) that would point at missing tools.
     mcp.disable(tags={"write"})
@@ -268,22 +284,11 @@ else:
 # ---------------------------------------------------------------------------
 
 
-_BEARER_PREFIX = "bearer "
-_BASIC_PREFIX = "basic "
-
-
 class _CredentialsPassthroughASGI:
     """ASGI middleware that extracts caller credentials from an HTTP header.
 
-    Recognised header shapes:
-
-    - ``Bearer <token>`` or raw token → stored in the token ContextVar.
-    - ``Basic <base64(user:pass)>`` → decoded into a ``(user, pass)`` tuple
-      and stored in the basic-auth ContextVar.
-
-    Non-HTTP scopes (e.g. websocket lifespan) are passed through unchanged.
-    Both ContextVars are reset in ``finally`` so values cannot leak between
-    requests sharing the same async context.
+    ``passthrough_credentials`` holds the recognised header shapes. Non-HTTP
+    scopes (e.g. websocket lifespan) are passed through unchanged.
     """
 
     def __init__(self, app: "ASGIApp", *, header: str = "Authorization") -> None:
@@ -291,48 +296,12 @@ class _CredentialsPassthroughASGI:
         self._header = header.lower().encode("latin-1")
 
     async def __call__(self, scope: dict, receive: Any, send: Any) -> None:  # type: ignore[type-arg]
-        token_reset = None
-        basic_reset = None
-        if scope["type"] == "http":
-            headers = dict(scope.get("headers", []))
-            raw = headers.get(self._header, b"").decode("latin-1").strip()
-            lowered = raw[: len(_BASIC_PREFIX)].lower()
-            if lowered == _BASIC_PREFIX:
-                credentials = _decode_basic(raw[len(_BASIC_PREFIX) :].strip())
-                if credentials is not None:
-                    basic_reset = set_passthrough_basic(credentials)
-            else:
-                token = (
-                    raw[len(_BEARER_PREFIX) :].strip() if raw[: len(_BEARER_PREFIX)].lower() == _BEARER_PREFIX else raw
-                )
-                if token:
-                    token_reset = set_passthrough_token(token)
-        try:
+        if scope["type"] != "http":
             await self._app(scope, receive, send)
-        finally:
-            if token_reset is not None:
-                reset_passthrough_token(token_reset)
-            if basic_reset is not None:
-                reset_passthrough_basic(basic_reset)
-
-
-def _decode_basic(encoded: str) -> tuple[str, str] | None:
-    """Decode a Base64 ``Basic`` credential into ``(username, password)``.
-
-    Returns ``None`` when the value is not valid Base64 or does not contain
-    a ``:`` separator; the caller treats that as "no credential present".
-    """
-    import base64  # noqa: PLC0415
-    import binascii  # noqa: PLC0415
-
-    try:
-        decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
-    except (ValueError, binascii.Error, UnicodeDecodeError):
-        return None
-    user, sep, password = decoded.partition(":")
-    if not sep:
-        return None
-    return user, password
+            return
+        headers = dict(scope.get("headers", []))
+        with passthrough_credentials(headers.get(self._header, b"").decode("latin-1")):
+            await self._app(scope, receive, send)
 
 
 _OAUTH_DISCOVERY_SEGMENTS = (

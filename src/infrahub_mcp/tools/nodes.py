@@ -11,8 +11,8 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from infrahub_mcp.connection import get_client
-from infrahub_mcp.errors import raise_tool_error, refuse_unquoted_text, resolve_kind_schema
-from infrahub_mcp.schema import get_filter_list
+from infrahub_mcp.errors import explain_errors, raise_tool_error, refuse_unquoted_text
+from infrahub_mcp.schema import get_filter_list, resolve_kind_schema
 from infrahub_mcp.utils import convert_node_to_dict, get_node_label
 
 if TYPE_CHECKING:
@@ -244,15 +244,9 @@ async def get_nodes(  # pylint: disable=too-many-arguments,too-many-positional-a
     sdk_limit = None if limit == -1 else limit
     sdk_offset = offset if offset > 0 else None
 
-    try:
+    async with explain_errors(ctx, f"Check the provided filters against infrahub://schema/{kind}."):
         nodes = await _fetch_nodes(
             client, schema, branch, filters, partial_match, include_attributes, sdk_limit, sdk_offset
-        )
-    except GraphQLError as exc:
-        await raise_tool_error(
-            ctx=ctx,
-            error=exc,
-            remediation=f"Check the provided filters against infrahub://schema/{kind}.",
         )
 
     if total_count > 0:
@@ -264,7 +258,8 @@ async def get_nodes(  # pylint: disable=too-many-arguments,too-many-positional-a
     has_more: bool | None = total_count > offset + len(nodes) if total_count >= 0 else None
 
     if include_attributes:
-        dicts = [await convert_node_to_dict(obj=node, branch=branch, include_id=True) for node in nodes]
+        async with explain_errors(ctx, "Call get_nodes again, or without include_attributes."):
+            dicts = [await convert_node_to_dict(obj=node, branch=branch, include_id=True) for node in nodes]
         await ctx.debug(f"Retrieved {len(dicts)} nodes of kind {kind} with attributes (request_id={req_id!r})")
         node_data: list[str] | str = toon.encode(dicts)
     else:
@@ -353,7 +348,7 @@ async def search_nodes(
 
     schema = await resolve_kind_schema(ctx, client, kind, branch)
 
-    try:
+    async with explain_errors(ctx):
         nodes = await client.filters(
             kind=schema.kind,
             branch=branch,
@@ -363,8 +358,6 @@ async def search_nodes(
             order=Order(disable=True),
             limit=limit,
         )
-    except GraphQLError as exc:
-        await raise_tool_error(ctx=ctx, error=exc)
 
     results: list[str] = [get_node_label(obj, include_kind=True) for obj in nodes[:limit]]
     await ctx.debug(f"Found {len(results)} matches in {kind}: query_len={len(query)} (request_id={req_id!r})")

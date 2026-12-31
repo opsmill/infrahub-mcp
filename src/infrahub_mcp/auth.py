@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import hmac
 import json
 import logging
 import re
 import secrets
+from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import TYPE_CHECKING, Any
 
 from infrahub_mcp.constants import AUTH_MODE_OIDC
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from fastmcp.server.auth import OIDCProxy
 
     from infrahub_mcp.config import ServerConfig
@@ -51,8 +56,6 @@ def create_auth_provider(config: ServerConfig) -> OIDCProxy | None:
         kwargs["client_secret"] = client_secret
     else:
         # Public client: send only the client ID to the upstream token endpoint.
-        # FastMCP before 4.1.3 defaults to client_secret_basic even without a secret
-        # (PrefectHQ/fastmcp#5879), and pyproject.toml allows fastmcp>=4.1.0.
         kwargs["token_endpoint_auth_method"] = "none"  # noqa: S105
     if jwt_signing_key:
         kwargs["jwt_signing_key"] = jwt_signing_key
@@ -110,6 +113,59 @@ def reset_passthrough_basic(token: Token[tuple[str, str] | None]) -> None:
 def get_passthrough_basic() -> tuple[str, str] | None:
     """Read the passthrough (username, password) pair for the current async task."""
     return _passthrough_basic.get()
+
+
+_BEARER_PREFIX = "bearer "
+_BASIC_PREFIX = "basic "
+
+
+@contextmanager
+def passthrough_credentials(header_value: str) -> Generator[None]:
+    """Expose the credentials of a passthrough header until the block ends.
+
+    Recognised header shapes:
+
+    - ``Bearer <token>`` or raw token → stored in the token ContextVar.
+    - ``Basic <base64(user:pass)>`` → decoded into a ``(user, pass)`` tuple
+      and stored in the basic-auth ContextVar.
+
+    Both ContextVars are reset at the end of the block, so values cannot leak
+    between requests or tasks that share an async context.
+    """
+    token_reset = None
+    basic_reset = None
+    raw = header_value.strip()
+    if raw[: len(_BASIC_PREFIX)].lower() == _BASIC_PREFIX:
+        credentials = decode_basic(raw[len(_BASIC_PREFIX) :].strip())
+        if credentials is not None:
+            basic_reset = set_passthrough_basic(credentials)
+    else:
+        token = raw[len(_BEARER_PREFIX) :].strip() if raw[: len(_BEARER_PREFIX)].lower() == _BEARER_PREFIX else raw
+        if token:
+            token_reset = set_passthrough_token(token)
+    try:
+        yield
+    finally:
+        if token_reset is not None:
+            reset_passthrough_token(token_reset)
+        if basic_reset is not None:
+            reset_passthrough_basic(basic_reset)
+
+
+def decode_basic(encoded: str) -> tuple[str, str] | None:
+    """Decode a Base64 ``Basic`` credential into ``(username, password)``.
+
+    Returns ``None`` when the value is not valid Base64 or does not contain
+    a ``:`` separator; the caller treats that as "no credential present".
+    """
+    try:
+        decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+    except (ValueError, binascii.Error, UnicodeDecodeError):
+        return None
+    user, sep, password = decoded.partition(":")
+    if not sep:
+        return None
+    return user, password
 
 
 # ---------------------------------------------------------------------------

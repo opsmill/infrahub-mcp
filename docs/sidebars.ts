@@ -31,6 +31,7 @@ const sidebars: SidebarsConfig = {
         'use-cases/compliance-analysis',
         'use-cases/brownfield-onboarding',
         'use-cases/safe-changes-branch-isolation',
+        'use-cases/generators-and-checks',
       ],
     },
     {

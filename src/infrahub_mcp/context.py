@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -27,7 +28,8 @@ class AppContext:  # pylint: disable=too-many-instance-attributes  # context agg
     ``client`` is the shared Infrahub client (``None`` in the passthrough modes),
     ``config`` the validated server configuration, and ``session_branches`` the
     state of each caller's session branch, owned by ``infrahub_mcp.session_branch``.
-    Other modules never read the attributes of ``session_branches``.
+    Other modules never read the attributes of ``session_branches``. ``stopping`` is
+    set when the server shuts down, so that a tool call that waits for Infrahub ends.
     ``default_branch``, ``default_branch_lock`` and ``default_branch_unreachable``
     cache the instance's default branch name and the last failed connection while
     looking it up; they are owned by ``infrahub_mcp.connection.get_default_branch``.
@@ -39,6 +41,7 @@ class AppContext:  # pylint: disable=too-many-instance-attributes  # context agg
     client: InfrahubClient | None
     config: ServerConfig
     session_branches: SessionBranches
+    stopping: asyncio.Event = field(default_factory=asyncio.Event)
     telemetry: TelemetryReporter | None = None
     default_branch: str | None = None
     default_branch_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -50,12 +53,34 @@ class AppContext:  # pylint: disable=too-many-instance-attributes  # context agg
     _schema_sdl_locks: KeyedLocks = field(default_factory=KeyedLocks)
 
 
+# Set by the lifespan before FastMCP starts the task worker, which copies the context.
+_server_app_context: ContextVar[AppContext | None] = ContextVar("_server_app_context", default=None)
+
+
+def publish_app_context(app_ctx: AppContext) -> None:
+    """Make ``app_ctx`` available to the tool calls that run as background tasks."""
+    _server_app_context.set(app_ctx)
+
+
+def get_published_app_context() -> AppContext | None:
+    """Return the context that the server lifespan published, if there is one."""
+    return _server_app_context.get()
+
+
+def runs_as_task(ctx: Context) -> bool:
+    """Return whether the tool runs as a background MCP task, after its request was answered."""
+    return ctx.request_context is None and ctx.is_background_task
+
+
 def get_app_context(ctx: Context) -> AppContext:
-    """Return the ``AppContext`` of the current request."""
-    if ctx.request_context is None:
+    """Return the ``AppContext`` of the current request or background task."""
+    if ctx.request_context is not None:
+        request_app_ctx: AppContext = ctx.request_context.lifespan_context
+        return request_app_ctx
+    app_ctx = get_published_app_context()
+    if app_ctx is None or not runs_as_task(ctx):
         msg = "request_context must not be None"
         raise RuntimeError(msg)
-    app_ctx: AppContext = ctx.request_context.lifespan_context
     return app_ctx
 
 
@@ -68,9 +93,9 @@ def validated_session_id(ctx: Context) -> str | None:
     auth provider authenticated the request (``auth_mode=oidc``). In the passthrough
     modes it does not, so any caller can send another caller's session id;
     ``infrahub_mcp.session_branch`` puts the caller identity first for that reason. The id is
-    ``None`` for stdio, stateless HTTP and the 2026-07-28 protocol. The SDK exposes
-    the connection on the session only as ``_connection`` (FastMCP reads it the
-    same way).
+    ``None`` for stdio, stateless HTTP and the 2026-07-28 protocol, and in a background
+    task, which has no request. The SDK exposes the connection on the session only as
+    ``_connection`` (FastMCP reads it the same way).
     """
     session = getattr(ctx.request_context, "session", None)
     connection = getattr(session, "_connection", None)

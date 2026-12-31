@@ -6,6 +6,8 @@ These tests mock out Infrahub interactions so they run without a live server.
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastmcp.exceptions import ToolError
+from infrahub_sdk.exceptions import NodeNotFoundError
 
 from infrahub_mcp.tools.nodes import get_nodes
 
@@ -95,3 +97,20 @@ async def test_has_more_false_on_exact_page_boundary() -> None:
 
     assert result["has_more"] is False
     assert result["total_count"] == 4
+
+
+async def test_error_about_a_peer_says_how_to_get_the_nodes() -> None:
+    """With include_attributes, the SDK reads the peers after the nodes."""
+    ctx = _make_ctx()
+    ctx.error = AsyncMock()
+    deleted = NodeNotFoundError(identifier="peer-1")
+
+    with (
+        patch("infrahub_mcp.tools.nodes.get_client"),
+        patch("infrahub_mcp.tools.nodes.resolve_kind_schema", AsyncMock(return_value=MagicMock(kind="LocationSite"))),
+        patch("infrahub_mcp.tools.nodes._get_total_count", AsyncMock(return_value=1)),
+        patch("infrahub_mcp.tools.nodes._fetch_nodes", AsyncMock(return_value=[_make_node("a")])),
+        patch("infrahub_mcp.tools.nodes.convert_node_to_dict", AsyncMock(side_effect=deleted)),
+        pytest.raises(ToolError, match=r"Remediation: Call get_nodes again, or without include_attributes\.$"),
+    ):
+        await get_nodes(ctx=ctx, kind="LocationSite", include_attributes=True)

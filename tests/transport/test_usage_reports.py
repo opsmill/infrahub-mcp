@@ -189,9 +189,14 @@ async def test_stdio_server_reports_its_start_and_its_usage(launch: Callable[...
     assert "sage report" not in log.replace(STARTUP_LINE, ""), "the content of the reports is for the debug level"
 
 
-@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
+@pytest.mark.parametrize(
+    ("number", "exit_status"),
+    # After SIGINT, FastMCP suppresses the cancellation of the server when it stops the worker of the MCP tasks,
+    # so the process ends without an error. The status is the same when reporting is off.
+    [(signal.SIGTERM, -signal.SIGTERM), (signal.SIGINT, 0)],
+)
 async def test_http_server_sends_the_last_report_before_a_signal_ends_it(
-    launch: Callable[..., Awaitable[ServerProcess]], number: signal.Signals
+    launch: Callable[..., Awaitable[ServerProcess]], number: signal.Signals, exit_status: int
 ) -> None:
     """uvicorn raises the signal again as soon as it has closed the connections."""
     server = await launch("streamable-http", read_only="true")
@@ -199,7 +204,7 @@ async def test_http_server_sends_the_last_report_before_a_signal_ends_it(
     async with _http_client(server, "unused") as client:
         await client.call_tool("query_graphql", QUERY)
     server.process.send_signal(number)
-    assert await server.exit_status() == -number
+    assert await server.exit_status() == exit_status
 
     startup, last = server.endpoint.reports
     assert (startup["transport"], startup["read_only"]) == ("streamable-http", True)

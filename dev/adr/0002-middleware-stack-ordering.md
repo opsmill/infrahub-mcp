@@ -3,8 +3,8 @@
 **Status:** Accepted
 **Date:** 2026-04-21
 **Author:** @bkohler
-**Updated:** 2026-11-09 — layer order, class names and activation brought in line with `configure_middleware()` in `src/infrahub_mcp/middleware.py`
-**Updated:** 2026-12-28 — `RateLimitingMiddleware` moved outside `SafeRetryMiddleware`
+**Updated:** 2026-12-25 — layer order, class names and activation brought in line with `configure_middleware()` in `src/infrahub_mcp/middleware.py`
+**Updated:** 2026-12-28 — `TaskAwareRateLimitingMiddleware` moved outside `SafeRetryMiddleware`
 **Updated:** 2026-12-30 — `UsageTelemetryMiddleware` added after `MetricsMiddleware` ([ADR 0015](0015-anonymous-usage-reporting.md))
 
 ## Context
@@ -23,8 +23,8 @@ Compose an 18-layer middleware stack once at startup via a single `configure_mid
 4. `OTelTracingMiddleware` — OpenTelemetry spans
 5. `ToolResultErrorHandlingMiddleware` — exception translation
 6. `InfrahubConnectionMiddleware` — SDK error handling
-7. `RateLimitingMiddleware` — token-bucket throttling
-8. `SafeRetryMiddleware` — transient failure retry, skipping non-idempotent tool calls
+7. `TaskAwareRateLimitingMiddleware` — token-bucket throttling, except for the requests that read or cancel an MCP task
+8. `SafeRetryMiddleware` — transient failure retry, skipping non-idempotent tool calls and the tools that wait for Infrahub
 9. `StructuredLoggingMiddleware` — JSON logs
 10. `DetailedTimingMiddleware` — timing breakdown
 11. `AuthMiddleware` — OIDC scope enforcement
@@ -51,7 +51,7 @@ Eight layers are always registered: request ID, metrics, error handling, Infrahu
 
 ### Negative
 
-- The stack is composed in one file (`middleware.py`, ~1,100 lines): 11 of the 18 classes are defined there and 7 are imported from FastMCP — large but intentionally centralized
+- The stack is composed in one file (`middleware.py`, ~1,100 lines): 12 of the 18 classes are defined there and 6 are imported from FastMCP — large but intentionally centralized
 - Ordering bugs are subtle — moving a layer can silently change behavior (for example, caching before auth would bypass auth)
 
 ### Neutral
