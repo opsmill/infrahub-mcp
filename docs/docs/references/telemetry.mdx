@@ -175,7 +175,7 @@ The report is sent in a JSON document with three more fields:
 
 OpsMill can also link the reports of the MCP server to an IP address in this way. When Infrahub sends a usage report, the OpsMill endpoint forwards the deployment ID and the full source IP address of that request to a service of another company. This is the address from which Infrahub sends its reports, not the address of the machine that runs the MCP server. The endpoint does not forward the reports of the MCP server to that service.
 
-To prevent this link, [turn reporting off](#turn-reporting-off) on the MCP server. When you turn off only the reports of Infrahub, the reports that Infrahub sent earlier can still be linked.
+To prevent this link, [turn reporting off](#turn-reporting-off) on the MCP server before you start it for the first time. The reports that the MCP server sent earlier can still be linked. When you turn off only the reports of Infrahub, the reports that Infrahub sent earlier can still be linked, too.
 
 ## Data that is never in a report
 
@@ -342,7 +342,7 @@ The endpoint stores the fields of the report, together with this data about the 
 - The country and the network number (ASN) of the source address.
 - The `payload_format` of the report.
 
-The endpoint receives the full source address with the request, as every HTTPS server does, and shortens it before it stores the report. The endpoint runs on Cloudflare, and its request logs are turned on. This page describes the stored reports only, not the request logs.
+The endpoint receives the full source address with the request, as every HTTPS server does, and shortens it before it stores the report. The endpoint runs on Cloudflare, and its request logs are turned on. This page does not describe the content of the request logs.
 
 OpsMill can also link the reports to the full IP address from which Infrahub sends its own reports, as described in [Link to the reports of Infrahub](#link-to-the-reports-of-infrahub).
 
