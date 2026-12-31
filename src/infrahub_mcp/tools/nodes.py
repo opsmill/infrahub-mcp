@@ -53,20 +53,32 @@ async def _fetch_nodes(  # noqa: PLR0913, PLR0917
     limit: int | None,
     offset: int | None,
 ) -> list[Any]:
-    """Fetch nodes from Infrahub, delegating offset/limit directly to the SDK."""
+    """Fetch at most ``limit`` nodes from ``offset``, or all nodes from ``offset`` when ``limit`` is ``None``."""
+    if limit == 0:
+        return []  # The SDK replaces a limit of 0 with the size of its pages
     kwargs: dict[str, Any] = {
         "kind": schema.kind,
         "branch": branch,
-        "offset": offset,
-        "limit": limit,
-        "parallel": True,
         "order": Order(disable=True),
         "populate_store": True,
         "prefetch_relationships": include_attributes,
     }
     if filters:
-        return await client.filters(**kwargs, partial_match=partial_match, **filters)
-    return await client.all(**kwargs)
+        kwargs |= {"partial_match": partial_match, **filters}
+    query = client.filters if filters else client.all
+
+    # The SDK reads page after page only without a limit and an offset. With one of them, it reads a single page,
+    # and its parallel mode sends the same limit and offset in the request of every page.
+    if limit is not None:
+        return await query(**kwargs, limit=limit, offset=offset)
+    if offset is None:
+        return await query(**kwargs, parallel=True)
+    nodes: list[Any] = []
+    while True:
+        page = await query(**kwargs, limit=client.pagination_size, offset=offset + len(nodes))
+        nodes.extend(page)
+        if len(page) < client.pagination_size:
+            return nodes
 
 
 async def _get_total_count(
